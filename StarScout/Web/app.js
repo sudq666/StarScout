@@ -1,5 +1,5 @@
 /*
- * StarScout 1.1.1 — clean-room browser layer.
+ * StarScout 1.1.2 — clean-room browser layer.
  *
  * Original implementation authored from the 2026-12-20 rewrite brief, product screenshots and
  * black-box behaviour notes. No older StarScout web code or third-party project code is reused.
@@ -339,7 +339,7 @@
   }
 
   function attemptGitHub(target) {
-    return fetchWithTimeout(target, { method: 'GET', headers: { Accept: 'application/vnd.github+json' } }, Core.net.githubMs)
+    return fetchWithTimeout(target, { method: 'GET', headers: { Accept: 'application/vnd.github+json' }, cache: 'no-store' }, Core.net.githubMs)
       .then(function (res) {
         var status = Number(res && res.status) || 0;
         if (responseIsOk(res)) {
@@ -358,8 +358,7 @@
 
   /**
    * Unified GitHub GET. Direct → 9s timeout. Retryable failures (network / 5xx / 429) fall back
-   * once to https://gh-proxy.com/<original URL>. Other 4xx responses stay deterministic.
-   * Successful JSON bodies are memoised for this session only.
+   * through every preset mirror in turn; a deterministic 4xx stays thrown. Successful JSON bodies are memoised for this session only.
    */
   Core.requestGitHub = function (url) {
     if (!url) return Promise.reject(makeGitHubError('network', 0, true));
@@ -369,16 +368,22 @@
       return data;
     }, function (directError) {
       if (directError && directError.noRetry) throw directError;
-      var mirrorTarget = MIRROR_PRESETS[0] + url;
-      return attemptGitHub(mirrorTarget).then(function (data) {
-        ghMemo.set(url, data);
-        return data;
-      }, function (mirrorError) {
-        if (directError && directError.kind === 'ratelimit') throw directError;
-        if (mirrorError && (mirrorError.kind === 'ratelimit' || mirrorError.kind === 'notfound')) throw mirrorError;
-        if (directError && directError.kind === 'notfound') throw directError;
-        throw makeGitHubError('network', (mirrorError && mirrorError.status) || (directError && directError.status) || 0, true);
+      if (directError && directError.kind === 'notfound') throw directError;
+      // 直连失败后串行遍历镜像候选；任一成功即返回，镜像确定性 4xx 直接抛出，全部失败再回抛原始直连错误。
+      var mirrors = Core.mirrorOptions();
+      var chain = Promise.reject(directError);
+      mirrors.forEach(function (prefix) {
+        chain = chain.catch(function (prev) {
+          return attemptGitHub(prefix + url).then(function (data) {
+            ghMemo.set(url, data);
+            return data;
+          }, function (mirrorError) {
+            if (mirrorError && (mirrorError.kind === 'ratelimit' || mirrorError.kind === 'notfound')) throw mirrorError;
+            throw prev || mirrorError;
+          });
+        });
       });
+      return chain;
     });
   };
 
@@ -2768,7 +2773,12 @@
       return '<div class="st-setting-row st-update-hint"><div class="st-setting-info"><strong>发现新版本 ' + escapeHtml(res.latestVersion) + '</strong><span>请在 App 外准备好网络与侧载环境后再前往下载</span></div></div>';
     }
     if (res && !res.hasUpdate) {
-      return '<div class="st-setting-row"><div class="st-setting-info"><span>当前已是最新版本</span></div></div>';
+      var localVer = Catalog.RELEASE.version;
+      var remoteVer = res.latestVersion ? (' · 远端 ' + res.latestVersion) : '';
+      var latestLabel = res.reason === 'latest'
+        ? ('当前已是最新版本（本地 ' + localVer + remoteVer + '）')
+        : '检查完成，暂无更新';
+      return '<div class="st-setting-row"><div class="st-setting-info"><span>' + escapeHtml(latestLabel) + '</span></div></div>';
     }
     return '';
   }
@@ -2783,6 +2793,11 @@
     var opt = opts || {};
     var silent = !!opt.silent;
     if (runtime.update.checking) return Promise.resolve(runtime.update.result);
+    // 手动强制复查：同时清空会话内的响应内存缓存与镜像选择缓存，确保重新发请求、重选可用镜像。
+    if (opt.force) {
+      try { Core.ghMemo.clear(); } catch (err) { /* noop */ }
+      try { Core.resetMirror(); } catch (err) { /* noop */ }
+    }
     var cached = readUpdateCache();
     if (!opt.force && cached) {
       runtime.update.result = cached.result;

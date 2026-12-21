@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /*
- * StarScout 1.1.1 clean-room regression suite.
+ * StarScout 1.1.2 clean-room regression suite.
  * Runs the real data.js + app.js inside a Node vm sandbox with mocked fetch/DOM-less runtime.
  * No third-party packages. Usage: node tests/run-tests.mjs
  */
@@ -64,9 +64,9 @@ const POOL = [
 
 // ── Catalog layer ────────────────────────────────────────────────────────────────────────────────
 group('catalog');
-await test('release constant is 1.1.1 build 5', () => {
-  assert.equal(Data.RELEASE.version, '1.1.1'); assert.equal(Data.RELEASE.build, 5);
-  assert.match(Data.RELEASE.label, /1\.1\.1/);
+await test('release constant is 1.1.2 build 6', () => {
+  assert.equal(Data.RELEASE.version, '1.1.2'); assert.equal(Data.RELEASE.build, 6);
+  assert.match(Data.RELEASE.label, /1\.1\.2/);
 });
 await test('14 taxonomy chips: 全部 + 13 categories', () => {
   assert.equal(Data.TAXONOMY.length, 14);
@@ -223,20 +223,20 @@ await test('500 direct then 200 mirror succeeds', async () => {
   Core.net.fetchImpl = async (url) => { calls.push(url); if (url.startsWith('https://gh-proxy.com/')) return jsonResponse([{ tag_name: 'v1' }], 200); return jsonResponse({}, 500); };
   assert.deepEqual(await Core.requestGitHub('https://api.github.com/repos/a/b/releases'), [{ tag_name: 'v1' }]); assert.equal(calls.length, 2);
 });
-await test('500 on both routes normalises to network', async () => {
+await test('500 on all routes normalises to network', async () => {
   resetNetwork(); const calls = [];
   Core.net.fetchImpl = async (url) => { calls.push(url); return jsonResponse({}, 500); };
-  await assert.rejects(() => Core.requestGitHub('https://api.github.com/x'), err => err.kind === 'network'); assert.equal(calls.length, 2);
+  await assert.rejects(() => Core.requestGitHub('https://api.github.com/x'), err => err.kind === 'network'); assert.equal(calls.length, 3);
 });
 await test('network rejection falls back to mirror', async () => {
   resetNetwork(); const calls = [];
   Core.net.fetchImpl = async (url) => { calls.push(url); if (url.startsWith('https://gh-proxy.com/')) return jsonResponse({ via: 'mirror' }); throw new Error('ECONNRESET'); };
   assert.deepEqual(await Core.requestGitHub('https://api.github.com/repos/a/b'), { via: 'mirror' }); assert.equal(calls.length, 2);
 });
-await test('network failure on both routes is network kind', async () => {
+await test('network failure on all routes is network kind', async () => {
   resetNetwork(); const calls = [];
   Core.net.fetchImpl = async (url) => { calls.push(url); throw new Error('offline'); };
-  await assert.rejects(() => Core.requestGitHub('https://api.github.com/x'), err => err.kind === 'network'); assert.equal(calls.length, 2);
+  await assert.rejects(() => Core.requestGitHub('https://api.github.com/x'), err => err.kind === 'network'); assert.equal(calls.length, 3);
 });
 await test('9s github timeout is enforced and also falls back', async () => {
   resetNetwork(); const calls = [];
@@ -244,7 +244,7 @@ await test('9s github timeout is enforced and also falls back', async () => {
   Core.net.fetchImpl = (url, opts) => { calls.push(url); return new Promise((resolve, reject) => { if (opts.signal) opts.signal.addEventListener('abort', () => reject(new Error('aborted'))); }); };
   const started = Date.now();
   await assert.rejects(() => Core.requestGitHub('https://api.github.com/slow'), err => err.kind === 'network');
-  assert.equal(calls.length, 2); assert.ok(Date.now() - started >= 45, 'should wait for both timeouts');
+  assert.equal(calls.length, 3); assert.ok(Date.now() - started >= 75, 'should wait for all timeouts');
 });
 await test('successful JSON is memoised for the session', async () => {
   resetNetwork(); let calls = 0;
@@ -693,7 +693,7 @@ await test('restoreMemory defaults and corrupt values are safe', () => {
 // ── Summary ──────────────────────────────────────────────────────────────────────────────────────
 const passed = results.filter(r => r.ok).length;
 const failed = results.length - passed;
-const report = { generatedAt: new Date().toISOString(), suite: 'StarScout 1.1.1 clean-room Node vm regression', total: results.length, passed, failed, results };
+const report = { generatedAt: new Date().toISOString(), suite: 'StarScout 1.1.2 clean-room Node vm regression', total: results.length, passed, failed, results };
 fs.writeFileSync(path.join(here, 'last-results.json'), JSON.stringify(report, null, 2) + '\n', 'utf8');
 console.log('\n' + passed + ' passed, ' + failed + ' failed, ' + results.length + ' total');
 process.exitCode = failed ? 1 : 0;
