@@ -1,0 +1,148 @@
+plugins { id 'com.android.application' }
+
+// ── 签名：从 keystore.properties 读取（该文件不入库），缺失时回退 debug 签名 ──────────
+def keystoreProps = new Properties()
+def keystorePropsFile = rootProject.file('keystore.properties')
+if (keystorePropsFile.exists()) {
+    keystorePropsFile.withInputStream { keystoreProps.load(it) }
+}
+def hasReleaseKey = keystoreProps['storeFile'] != null
+
+// ── 从 iOS 源派生二进制资源，仓库里只存文本 ──────────────────────────────────
+def iosRoot = rootProject.file('../StarScout')
+def webAssetsDir = file('src/main/assets/web')
+def resRoot = file('src/main/res')
+
+def copyTree = { File src, File dst ->
+    if (!src.exists()) return
+    src.eachFileRecurse { File f ->
+        if (f.isFile()) {
+            def rel = src.toPath().relativize(f.toPath()).toString()
+            def out = new File(dst, rel)
+            out.parentFile.mkdirs()
+            out.bytes = f.bytes
+        }
+    }
+}
+
+def writeScaled = { File srcFile, File outFile, int size, double ratio ->
+    def src = javax.imageio.ImageIO.read(srcFile)
+    def img = new java.awt.image.BufferedImage(size, size, java.awt.image.BufferedImage.TYPE_INT_ARGB)
+    def g = img.createGraphics()
+    g.setRenderingHint(java.awt.RenderingHints.KEY_INTERPOLATION, java.awt.RenderingHints.VALUE_INTERPOLATION_BICUBIC)
+    g.setRenderingHint(java.awt.RenderingHints.KEY_RENDERING, java.awt.RenderingHints.VALUE_RENDER_QUALITY)
+    g.setRenderingHint(java.awt.RenderingHints.KEY_ANTIALIASING, java.awt.RenderingHints.VALUE_ANTIALIAS_ON)
+    if (ratio >= 0.999) {
+        g.drawImage(src, 0, 0, size, size, null)
+    } else {
+        int inner = (int) Math.round(size * ratio)
+        int off = (int) ((size - inner) / 2)
+        g.drawImage(src, off, off, inner, inner, null)
+    }
+    g.dispose()
+    outFile.parentFile.mkdirs()
+    javax.imageio.ImageIO.write(img, 'png', outFile)
+}
+
+tasks.register('syncIosAssets') {
+    group = 'starscout'
+    description = '把 iOS 的 Web 资产与启动图标派生到 Android 工程，避免仓库保存二进制文件'
+    doLast {
+        def iosWeb = new File(iosRoot, 'Web')
+        if (!iosWeb.exists()) {
+            logger.lifecycle("[StarScout] 未找到 ${iosWeb}，跳过资产同步")
+            return
+        }
+        // Web 资产逐字节复制，保证与 iOS 版一致
+        copyTree(iosWeb, webAssetsDir)
+
+        def appIcon = new File(iosRoot, 'Assets.xcassets/AppIcon.appiconset/icon-1024.png')
+        if (!appIcon.exists()) {
+            logger.lifecycle('[StarScout] 未找到启动图标源，跳过图标生成')
+            return
+        }
+        def densities = ['mdpi': 1.0d, 'hdpi': 1.5d, 'xhdpi': 2.0d, 'xxhdpi': 3.0d, 'xxxhdpi': 4.0d]
+        densities.each { name, scale ->
+            int launcher = (int) Math.round(48 * scale)
+            writeScaled(appIcon, new File(resRoot, "mipmap-${name}/ic_launcher.png"), launcher, 1.0d)
+            writeScaled(appIcon, new File(resRoot, "mipmap-${name}/ic_launcher_round.png"), launcher, 1.0d)
+            // adaptive icon 前景：108dp 画布，内容占 66%
+            int fg = (int) Math.round(108 * scale)
+            writeScaled(appIcon, new File(resRoot, "drawable-${name}/ic_launcher_foreground.png"), fg, 0.66d)
+        }
+        logger.lifecycle('[StarScout] 已从 iOS 源同步 Web 资产与图标')
+    }
+}
+
+afterEvaluate {
+    tasks.matching {
+        it.name.startsWith('merge') && (it.name.endsWith('Assets') || it.name.endsWith('Resources'))
+    }.configureEach { dependsOn 'syncIosAssets' }
+}
+
+android {
+    namespace 'com.starscout.app'
+    compileSdk 35
+
+    defaultConfig {
+        applicationId 'com.starscout.app'
+        minSdk 26
+        targetSdk 35
+        versionCode 6
+        versionName '1.1.2'
+        ndk { abiFilters 'armeabi-v7a', 'arm64-v8a' }
+        resourceConfigurations += ['zh', 'en']
+    }
+
+    signingConfigs {
+        release {
+            if (hasReleaseKey) {
+                storeFile rootProject.file(keystoreProps['storeFile'])
+                storePassword keystoreProps['storePassword']
+                keyAlias keystoreProps['keyAlias']
+                keyPassword keystoreProps['keyPassword']
+            }
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    buildFeatures { buildConfig true }
+
+    androidResources {
+        noCompress 'onnx', 'spm', 'bin'
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+            signingConfig hasReleaseKey ? signingConfigs.release : signingConfigs.debug
+        }
+    }
+
+    packagingOptions {
+        jniLibs { useLegacyPackaging false }
+    }
+}
+
+dependencies {
+    implementation 'androidx.appcompat:appcompat:1.7.0'
+    implementation 'androidx.core:core:1.13.1'
+    implementation 'androidx.webkit:webkit:1.12.1'
+    implementation 'androidx.browser:browser:1.8.0'
+    implementation 'com.microsoft.onnxruntime:onnxruntime-android:1.20.0'
+}
+
+// Kotlin 1.8+ 已把 jdk7/jdk8 产物并入 stdlib，剔除旧模块避免重复类
+configurations.all {
+    exclude group: 'org.jetbrains.kotlin', module: 'kotlin-stdlib-jdk7'
+    exclude group: 'org.jetbrains.kotlin', module: 'kotlin-stdlib-jdk8'
+    resolutionStrategy {
+        force 'org.jetbrains.kotlin:kotlin-stdlib:1.9.24'
+    }
+}

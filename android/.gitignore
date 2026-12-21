@@ -1,0 +1,34 @@
+# Gradle / IDE
+.gradle/
+build/
+local.properties
+*.iml
+.idea/
+captures/
+
+# 签名与密钥
+*.jks
+*.keystore
+keystore.properties
+
+# ── 以下均由脚本或构建任务从 iOS 源派生，不入库 ───────────────────────────────
+# Web 资产：逐字节来自 ../StarScout/Web
+app/src/main/assets/web/
+
+# 离线翻译模型：scripts/prepare.ps1 下载
+app/src/main/assets/mt/*.onnx
+
+# 分词词表：scripts/build_tokenizer.py / build_target_vocab.py 生成
+app/src/main/assets/mt/*.bin
+
+# 启动图标：构建时由 ../StarScout/Assets.xcassets/AppIcon.appiconset/icon-1024.png 缩放到生成
+app/src/main/res/mipmap-*/ic_launcher.png
+app/src/main/res/mipmap-*/ic_launcher_round.png
+app/src/main/res/drawable/ic_launcher_foreground.png
+app/src/main/res/drawable-*/ic_launcher_foreground.png
+
+# 产物
+*.apk
+*.aab
+*.ap_
+*.dex
