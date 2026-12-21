@@ -87,7 +87,7 @@ final class NativeBridgeScript {
     try {
       var note = document.querySelector('.st-download-note');
       if (note && note.textContent.indexOf('Safari') >= 0) {
-        note.textContent = '\\u26A0\\uFE0F 点击下载将在系统浏览器中打开；IPA / APK / PC 安装包需在对应系统上安装。';
+        note.textContent = '\u26A0\uFE0F 点击下载将在系统浏览器中打开；IPA / APK / PC 安装包需在对应系统上安装。';
       }
     } catch (e) {}
     // 版本标识同样来自共用资产（RELEASE.label 写的是「iOS 浏览版」），安卓上就地改写。
