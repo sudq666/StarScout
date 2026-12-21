@@ -1,0 +1,91 @@
+plugins { id 'com.android.application' }
+
+// ── 从 TV Web 源目录把前端资产同步到 assets（仓库内不重复保存二进制）──────────────
+def tvWebDir = rootProject.file('../StarScout/Web')
+def webAssetsDir = file('src/main/assets/web')
+
+// 手机端专用文件不进入 TV 包
+def excludedWebFiles = ['index.html', 'app.js', 'manifest.json']
+
+def copyTvWeb = { File src, File dst ->
+    if (!src.exists()) return
+    src.eachFileRecurse { File f ->
+        if (f.isFile()) {
+            def rel = src.toPath().relativize(f.toPath()).toString()
+            if (excludedWebFiles.contains(f.name)) return
+            def out = new File(dst, rel)
+            out.parentFile.mkdirs()
+            out.bytes = f.bytes
+        }
+    }
+}
+
+tasks.register('syncTvAssets') {
+    group = 'starscout'
+    description = '把 TV 前端资产同步到 Android assets'
+    doLast {
+        if (!tvWebDir.exists()) {
+            logger.lifecycle("[StarScoutTV] 未找到 ${tvWebDir}，跳过资产同步")
+            return
+        }
+        copyTvWeb(tvWebDir, webAssetsDir)
+        logger.lifecycle('[StarScoutTV] 已同步 TV 前端资产')
+    }
+}
+
+afterEvaluate {
+    tasks.matching {
+        it.name.startsWith('merge') && (it.name.endsWith('Assets') || it.name.endsWith('Resources'))
+    }.configureEach { dependsOn 'syncTvAssets' }
+}
+
+android {
+    namespace 'com.starscout.tv'
+    compileSdk 35
+
+    defaultConfig {
+        applicationId 'com.starscout.tv'
+        minSdk 26
+        targetSdk 35
+        // 版本号与手机端对齐（Info.plist: 1.1.7 / 11）
+        versionCode 11
+        versionName '1.1.7'
+        ndk { abiFilters 'armeabi-v7a', 'arm64-v8a' }
+        resourceConfigurations += ['zh', 'en']
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    buildFeatures { buildConfig true }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            shrinkResources false
+            // 无正式密钥时回退 debug 签名，保证产物可直接安装
+            signingConfig signingConfigs.debug
+        }
+    }
+
+    packagingOptions {
+        jniLibs { useLegacyPackaging false }
+    }
+}
+
+dependencies {
+    implementation 'androidx.appcompat:appcompat:1.7.0'
+    implementation 'androidx.core:core:1.13.1'
+    implementation 'androidx.webkit:webkit:1.12.1'
+}
+
+// 剔除 Kotlin 旧 jdk7/jdk8 模块避免重复类，统一 stdlib 版本
+configurations.all {
+    exclude group: 'org.jetbrains.kotlin', module: 'kotlin-stdlib-jdk7'
+    exclude group: 'org.jetbrains.kotlin', module: 'kotlin-stdlib-jdk8'
+    resolutionStrategy {
+        force 'org.jetbrains.kotlin:kotlin-stdlib:1.9.24'
+    }
+}
