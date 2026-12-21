@@ -588,6 +588,18 @@ await test('android TV asset wins for androidtv and generic apk for android', ()
   assert.equal(Core.matchAssetForPlatform(assets, 'android').name, 'StarScout-Android.apk');
   assert.equal(Core.matchAssetForPlatform([{ name: 'StarScout-iOS.ipa', browser_download_url: 'https://x/i.ipa' }], 'android'), null);
 });
+await test('versioned asset names (platform first) still match by extension and keyword', () => {
+  const assets = [
+    { name: 'StarScout-iOS-1.1.2.ipa', size: 2654552, browser_download_url: 'https://github.com/sudq666/StarScout/releases/download/v1.1.2/StarScout-iOS-1.1.2.ipa' },
+    { name: 'StarScout-Android-1.1.2.apk', size: 3000000, browser_download_url: 'https://github.com/sudq666/StarScout/releases/download/v1.1.2/StarScout-Android-1.1.2.apk' },
+    { name: 'StarScout-AndroidTV-1.1.2.apk', size: 3100000, browser_download_url: 'https://github.com/sudq666/StarScout/releases/download/v1.1.2/StarScout-AndroidTV-1.1.2.apk' }
+  ];
+  const ios = Core.matchAssetForPlatform(assets, 'ios');
+  assert.equal(ios.name, 'StarScout-iOS-1.1.2.ipa');
+  assert.match(ios.url, /StarScout-iOS-1\.1\.2\.ipa$/);
+  assert.equal(Core.matchAssetForPlatform(assets, 'android').name, 'StarScout-Android-1.1.2.apk');
+  assert.equal(Core.matchAssetForPlatform(assets, 'androidtv').name, 'StarScout-AndroidTV-1.1.2.apk');
+});
 await test('checkForUpdate fetches the latest self release and reports the update', async () => {
   resetNetwork();
   Core.net.fetchImpl = async () => jsonResponse({

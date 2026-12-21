@@ -1,4 +1,4 @@
-# Codemagic 构建定义 —— StarScout 免签名 IPA（TrollStore 侧载）
+# Codemagic 构建定义 —— StarScout 免签名 IPA（未签名，按需侧载安装）
 #
 # workflow id `build-starscout-ipa` 保持不变：历史构建、通知与外部触发都按这个 id 定位。
 # 具体步骤落在 ci/ 下的 shell 脚本里，方便本地与 CI 复用同一份构建逻辑：
@@ -7,7 +7,7 @@
 
 workflows:
   build-starscout-ipa:
-    name: StarScout IPA (TrollStore)
+    name: StarScout IPA
     instance_type: mac_mini_m2
     max_build_duration: 60
     environment:

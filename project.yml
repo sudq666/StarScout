@@ -3,7 +3,7 @@
 # 生成：仓库根目录执行 `xcodegen generate`，得到 StarScout.xcodeproj；该工程为
 #       生成物，不入库，避免 pbxproj 冲突。
 # 约定：
-#   1) 全程不签名。产物是免签名 .app，交给 TrollStore 侧载，故签名相关设置一律关闭。
+#   1) 全程不签名。产物是免签名 .app，交由用户自己惯用的侧载方式安装，故签名相关设置一律关闭。
 #   2) Web 前端以 folder reference（type: folder）整目录拷入 .app，保留子目录结构与
 #      相对路径，manifest / 图标 / 资源才能按 index.html 的写法正常引用。
 # 写法：设置块用内联映射（flow mapping）集中声明，一组相关的键放在一行，便于比对差异。

@@ -107,7 +107,17 @@ project.yml / codemagic.yaml
 1. 用 GitHub 登录 [Codemagic](https://codemagic.io/)，添加仓库 `sudq666/StarScout`。
 2. 选择 workflows → `build-starscout-ipa`，分支 `main`。
 3. 配置见 [codemagic.yaml](codemagic.yaml)：`brew install xcodegen` → `xcodegen generate` → `xcodebuild archive`（`CODE_SIGNING_ALLOWED=NO`）→ `zip -D -qry StarScout.ipa Payload`。
-4. 产物为 TrollStore / 侧载可安装的未签名 IPA。
+4. 产物为未签名 IPA，用你自己惯用的侧载方式覆盖安装即可。
+
+### Release 安装包命名
+
+上传到 GitHub Release 的安装包按「平台在前、版本号在后」命名，下载下来即可区分版本：
+
+- iOS：`StarScout-iOS-<版本号>.ipa`，如 `StarScout-iOS-1.1.2.ipa`
+- Android 手机：`StarScout-Android-<版本号>.apk`
+- Android TV：`StarScout-AndroidTV-<版本号>.apk`
+
+App 内按扩展名（`.ipa` / `.apk` / `.aab`）与平台关键词匹配安装包，文件名带不带版本号都能正确识别、不串链。
 
 ### 本地预览 Web 层
 
@@ -121,7 +131,7 @@ python -m http.server 8080
 
 ```bash
 node --check StarScout/Web/app.js && node --check StarScout/Web/data.js
-node tests/run-tests.mjs          # 62 passed
+node tests/run-tests.mjs          # 69 passed
 node tests/static-checks.mjs      # 19 passed
 ```
 
