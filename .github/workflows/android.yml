@@ -70,12 +70,12 @@ jobs:
         run: |
           mkdir -p out
           cp android/app/build/outputs/apk/release/app-release.apk \
-             out/StarScout-Android-1.1.6-universal.apk
+             out/StarScout-Android-1.1.7-universal.apk
           ls -lh out
 
       - uses: actions/upload-artifact@v4
         with:
-          name: StarScout-Android-1.1.6
+          name: StarScout-Android-1.1.7
           path: out/*.apk
           retention-days: 14
 
