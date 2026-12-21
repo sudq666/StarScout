@@ -17,9 +17,10 @@ import ai.onnxruntime.OrtEnvironment;
 import ai.onnxruntime.OrtSession;
 
 /**
- * 设备端离线翻译（B 档：内置 ONNX 模型，装完即离线）。
+ * 设备端离线翻译（模型按需下载，与 iOS 的「系统语言包」同构）。
  *
- * 模型来自 Xenova/opus-mt-en-zh 的 int8 量化 ONNX，纯 CPU 推理，不联网。
+ * 推理用 Xenova/opus-mt-en-zh 的 int8 量化 ONNX，纯 CPU、不联网；
+ * 模型不进 APK，首次需要翻译时由 {@link ModelStore} 下载到私有目录。
  * 解码走 KV cache 增量路径：首步用完整 decoder 产出 logits + present，
  * 后续每步只喂 1 个 token + 缓存，避免每步重算整段序列。
  */
@@ -29,13 +30,11 @@ final class TranslationService {
         INSTALLED, NEEDS_DOWNLOAD, UNSUPPORTED
     }
 
-    private static final String ENCODER = "encoder_model_quantized.onnx";
-    private static final String DECODER = "decoder_model_quantized.onnx";
-    private static final String DECODER_PAST = "decoder_with_past_model_quantized.onnx";
+    private static final String ENCODER = ModelStore.ENCODER;
+    private static final String DECODER = ModelStore.DECODER;
+    private static final String DECODER_PAST = ModelStore.DECODER_PAST;
     private static final String TOKENIZER = "tokenizer.bin";
     private static final String TARGET_VOCAB = "target_vocab.bin";
-    private static final long MIN_ENCODER_BYTES = 40L * 1024 * 1024;
-    private static final long MIN_DECODER_BYTES = 40L * 1024 * 1024;
     private static final long MIN_PAST_BYTES = 40L * 1024 * 1024;
 
     private static final int MAX_SOURCE_TOKENS = 512;
@@ -45,6 +44,7 @@ final class TranslationService {
 
     private final Context ctx;
     private final File modelDir;
+    private final ModelStore store;
 
     private volatile State state = State.NEEDS_DOWNLOAD;
     private volatile String lastError;
@@ -59,8 +59,13 @@ final class TranslationService {
 
     TranslationService(Context context) {
         this.ctx = context.getApplicationContext();
-        this.modelDir = new File(this.ctx.getFilesDir(), "mt");
+        this.store = new ModelStore(this.ctx);
+        this.modelDir = store.dir();
         refreshState();
+    }
+
+    ModelStore models() {
+        return store;
     }
 
     State state() {
@@ -71,9 +76,8 @@ final class TranslationService {
         return lastError;
     }
 
-    private void refreshState() {
-        boolean ok = size(new File(modelDir, ENCODER)) >= MIN_ENCODER_BYTES
-                && size(new File(modelDir, DECODER)) >= MIN_DECODER_BYTES
+    void refreshState() {
+        boolean ok = store.isInstalled()
                 && size(new File(modelDir, TOKENIZER)) > 0
                 && size(new File(modelDir, TARGET_VOCAB)) > 0;
         state = ok ? State.INSTALLED : State.NEEDS_DOWNLOAD;
@@ -83,7 +87,10 @@ final class TranslationService {
         return f.isFile() ? f.length() : 0L;
     }
 
-    /** 把内置模型从 assets 释放到私有目录，返回是否可用。可重复调用。 */
+    /**
+     * 只负责把无人可替代的分词词表从 assets 释放到私有目录（1.4MB，几乎瞬时）。
+     * 三个 ONNX 由 {@link ModelStore#downloadAll} 按需下载，不在包里。
+     */
     synchronized boolean prepare() {
         try {
             refreshState();
@@ -92,20 +99,12 @@ final class TranslationService {
                 lastError = "无法创建模型目录";
                 return false;
             }
-            copyAsset("mt/" + ENCODER, new File(modelDir, ENCODER), MIN_ENCODER_BYTES);
-            copyAsset("mt/" + DECODER, new File(modelDir, DECODER), MIN_DECODER_BYTES);
             copyAsset("mt/" + TOKENIZER, new File(modelDir, TOKENIZER), 1024);
             copyAsset("mt/" + TARGET_VOCAB, new File(modelDir, TARGET_VOCAB), 1024);
-            // 增量解码模型缺失时仍可工作（只是慢），因此不计入可用性判定
-            try {
-                copyAsset("mt/" + DECODER_PAST, new File(modelDir, DECODER_PAST), MIN_PAST_BYTES);
-            } catch (IOException ignored) {
-            }
             refreshState();
             return state == State.INSTALLED;
         } catch (IOException e) {
-            lastError = "释放模型失败：" + e.getMessage();
-            state = State.NEEDS_DOWNLOAD;
+            lastError = "释放词表失败：" + e.getMessage();
             return false;
         }
     }
