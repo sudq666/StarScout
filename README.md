@@ -1,0 +1,121 @@
+# StarScout · iOS 原生版
+
+**版本 1.0.1（build 1）** — Clean-Room 全新实现。StarScout（星探）是一款只读的 GitHub 开源应用浏览器：发现优质项目、搜索筛选、查看详情与版本资产、收藏、最近查看，并用本地 WKWebView 原生壳交付 iOS。
+
+> 图标沿用用户的原创「星空猫」AI 图标，未替换、未重新设计。
+
+## 1.0.1 更新亮点
+
+- **禁用页面缩放**：内嵌壳页面不再响应双击放大与双指捏合，viewport 锁定 1:1，原生 WebView 缩放比例锁为 1、禁用捏合手势，避免浏览中误触把排版撑开。
+- **新增「清理浏览缓存」**：设置 → 数据里一键清除可重新加载的 README、版本信息、标签与资产识别缓存；不影响收藏、偏好、最近查看、搜索记录与已存译文。
+- **收敛下载入口**：详情页安装包条目上不再重复放直链「下载 ↗」，下载统一走「版本与下载」底弹里的原链接 / 镜像，页面更清爽。
+
+## 功能特性
+
+### 发现
+
+- 顶栏品牌、数据源角标（`GitHub 实时` / `内置精选（离线）`）、主题切换、强调色循环、快捷搜索。
+- 三榜：热门 / 最新 / 最近更新；14 个分类 chip（全部 + 13 类）。
+- 列表 / 双列网格切换；18 款独立内置精选离线兜底；骨架屏、空状态、首次欢迎卡、最近查看横滑条、回到顶部按钮。
+
+### 搜索
+
+- 即时本地过滤；点击「搜索」或回车才请求 GitHub 在线搜索并记录统计。
+- 分类多选（OR）、语言单选（在线查询中切换语言会重新请求 GitHub）、排序单选（再点取消回到默认星标最多）。
+- 有发布版 / 有 IPA / 隐藏已看三个开关按 AND 叠加；一键重置筛选；结果计数。
+- 关键词 ≥2 字符走仓库搜索，`owner/repo` 直查仓库 API；结果池本地重排；输入变化或重新搜索清空旧池，并用请求序号防止竞态旧响应覆盖新结果。
+- 搜索建议：累计统计、历史词、热门词（输入关键词后自动隐藏）。
+
+### 详情
+
+- 真实 GitHub 头像（失败回退首字母渐变）、`owner / repo`、版本标签、收藏心形、开发者入口。
+- `#ipaCheck` 安装检测：按 iOS → Android → macOS → Windows → Linux 归类最新版本资产；识别 `/ipa/.tipa/.apk/.aab/.dmg/.pkg/.exe/.msi/.msix/.AppImage/.deb/.rpm/.flatpak/.snap` 以及文件名里的平台关键词；疑似 iOS 压缩包单独归类；每平台最多列 5 个文件并显示大小与下载入口。
+- 安装方式线索：TestFlight、App Store、AltStore / 侧载 / 自签名、TrollStore、越狱源、Google Play、F-Droid、Microsoft Store、Homebrew、Flathub，并提取对应链接。
+- 简介与 README 翻译：仅走设备端离线引擎，进度显示、代码块绝不送出且原样保留、可切回原文；离线不可用时保留原文，不发任何网络请求。
+- 六大统计格（星标 / 复刻 / 发布数 / Issue / 语言 / 协议）。
+- 「版本与下载 ⇩」主按钮、豆包 / 复制链接 / 分享、下载提示、全平台资产磁贴（原链接 / 镜像）。
+- 自动加载 README（raw.githubusercontent.com 依次尝试 7 种文件名）；长文折叠 / 展开；关闭自动加载后可手动重试。
+
+### 版本与下载
+
+- 底部弹层：tag、最新徽标、日期、Markdown 更新说明（首条默认展开，其余可点开）、全部资产文件名、大小、原链接、镜像、在 GitHub 查看此版本。
+- 错误分类：404 仓库不存在 / 删除 / 改名（确定性错误不重试镜像）；403 / 429 GitHub API 限流；其他网络不可用（直连 + 镜像都失败）。限流与网络错误提供重试。
+- 镜像：`https://gh-proxy.com/`、`https://gh.llkk.cc/` 并行 `no-cors` 探测（3 秒超时），先连通者胜出，缓存 5 分钟，全失败回退主镜像；`ss-mirror` 可强制指定。
+- 下载前 toast「正在选择可用镜像…」；原生环境下载先试 `x-safari-https://`，1.2 秒未离开回落 `https://`。
+
+### 收藏 / 最近 / 设置
+
+- 收藏：详情页心形、长按卡片移除、检查更新（最新 tag 与已读 seen 比较）、有新版本徽标与 Tab 角标、导出 `JSON`、导入收藏弹层（校验并去重合并）。
+- 最近：首页横滑条与最近页，记录打开过的完整应用快照，去重前移，一键清空。
+- 设置：深色模式、字号小 / 中 / 大（`--font-scale` 0.90 / 1 / 1.14）、4 套强调色（蓝 / 黛青 / 紫 / 橙）、自动加载 README（默认开）、自动检查收藏更新（默认关，5 分钟节流）、清空最近查看、清空搜索记录、清理浏览缓存、关于卡（版本 1.0.1 · iOS 浏览版）。
+- 弹层左右滑关闭阈值 70px；主视图不做横向滑动。
+
+## 项目结构
+
+```text
+StarScout/
+├── StarScoutMain.swift          # SwiftUI @main 入口
+├── WebConsoleController.swift   # WKWebView 原生壳与导航路由
+├── Info.plist                   # 1.0.1 / build 1，iOS 15.6+，arm64
+├── Assets.xcassets/             # 沿用星空猫 App 图标
+└── Web/
+    ├── index.html               # 页面骨架
+    ├── styles.css               # 设计系统（st-* 命名，主题/配色变量）
+    ├── data.js                  # 内置目录 + 分类/格式化纯函数
+    ├── app.js                   # StarScoutCore（可单测）+ 浏览器控制器
+    ├── manifest.json
+    └── icons/                   # 图标集
+tests/
+├── run-tests.mjs                # Node vm 回归（62 项）
+├── static-checks.mjs             # ID / CSS 配平 / 本地资产 / 版本静态检查（19 项）
+├── similarity-check.mjs          # 外部基线/上游目录的长行重合率测量
+├── last-results.json
+├── static-results.json
+└── similarity-last-report.json
+docs/
+└── screenshots/                 # 成品界面截图
+LICENSE / THIRD_PARTY_NOTICES.md
+project.yml / codemagic.yaml
+```
+
+## 构建
+
+### 云编译（无需 Mac）
+
+1. 用 GitHub 登录 [Codemagic](https://codemagic.io/)，添加仓库 `sudq666/StarScout`。
+2. 选择 workflows → `build-starscout-ipa`，分支 `main`。
+3. 配置见 [codemagic.yaml](codemagic.yaml)：`brew install xcodegen` → `xcodegen generate` → `xcodebuild archive`（`CODE_SIGNING_ALLOWED=NO`）→ `zip -D -qry StarScout.ipa Payload`。
+4. 产物为 TrollStore / 侧载可安装的未签名 IPA。
+
+### 本地预览 Web 层
+
+```bash
+cd StarScout/Web
+python -m http.server 8080
+# 浏览器打开 http://127.0.0.1:8080/index.html
+```
+
+### 回归测试
+
+```bash
+node --check StarScout/Web/app.js && node --check StarScout/Web/data.js
+node tests/run-tests.mjs          # 62 passed
+node tests/static-checks.mjs      # 19 passed
+```
+
+## 数据兼容
+
+所有持久化键沿用 `ss-` 前缀，JSON 结构保持兼容：
+
+`ss-theme`、`ss-accent`、`ss-favs`、`ss-font`、`ss-layout`、`ss-autoreadme`、`ss-autocheckfav`、`ss-seen`、`ss-recent`、`ss-tags`、`ss-ipa-res`、`ss-rel-count`、`ss-search-stats`、`ss-releases-cache`、`ss-readme-cache`、`ss-onboarded`、`ss-mirror`、`ss-fav-lastcheck`、`ss-searched`、`ss-tr-cache`。
+
+- 会话内存缓存：GitHub JSON、翻译结果、降级标记、镜像胜者（5 分钟）。
+- 持久缓存上限：releases 12 个仓库（完整 release 数组）；README 20 篇（原始 Markdown）。
+
+## 说明
+
+- StarScout 只读展示 GitHub 等平台公开项目的发布信息，不托管、不分发第三方安装包，不携带任何账号或凭据。
+- 匿名 GitHub API 有速率限制；超限时发现页自动使用内置精选，搜索提示稍后再试。
+- 版本沿革见 [HISTORY.md](HISTORY.md)。
+
+License: MIT · Copyright (c) 2026 StarScout contributors · 第三方声明见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。

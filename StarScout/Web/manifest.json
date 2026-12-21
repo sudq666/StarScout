@@ -1,0 +1,17 @@
+{
+  "name": "StarScout · 开源应用浏览",
+  "short_name": "StarScout",
+  "description": "在手机上看 GitHub 优质开源项目：榜单、搜索、收藏与最近记录。",
+  "lang": "zh-CN", "dir": "ltr",
+  "scope": "./", "start_url": "./index.html",
+  "display": "standalone", "prefer_related_applications": false,
+  "orientation": ["portrait"],
+  "background_color": "#0E0F13", "theme_color": "#0E0F13",
+  "categories": ["developer", "utilities"],
+  "icons": [
+    { "src": "icons/icon-152.png", "sizes": "152x152", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-167.png", "sizes": "167x167", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any maskable" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+  ]
+}

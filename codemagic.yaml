@@ -1,0 +1,21 @@
+# Codemagic 构建定义 —— StarScout 免签名 IPA（TrollStore 侧载）
+#
+# workflow id `build-starscout-ipa` 保持不变：历史构建、通知与外部触发都按这个 id 定位。
+# 具体步骤落在 ci/ 下的 shell 脚本里，方便本地与 CI 复用同一份构建逻辑：
+#   ci/install-xcodegen.sh  安装 XcodeGen
+#   ci/build-ipa.sh         生成工程 → 免签名 archive → 组装 Payload → 打包 IPA
+
+workflows:
+  build-starscout-ipa:
+    name: StarScout IPA (TrollStore)
+    instance_type: mac_mini_m2
+    max_build_duration: 60
+    environment:
+      xcode: latest
+    scripts:
+      - name: Install XcodeGen
+        script: bash ci/install-xcodegen.sh
+      - name: Generate project and package unsigned IPA
+        script: bash ci/build-ipa.sh
+    artifacts:
+      - build/*.ipa

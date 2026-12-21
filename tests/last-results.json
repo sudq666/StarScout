@@ -1,0 +1,319 @@
+{
+  "generatedAt": "2026-12-21T02:27:10.915Z",
+  "suite": "StarScout 1.0.1 clean-room Node vm regression",
+  "total": 62,
+  "passed": 62,
+  "failed": 0,
+  "results": [
+    {
+      "group": "catalog",
+      "name": "release constant is 1.0.1 build 1",
+      "ok": true
+    },
+    {
+      "group": "catalog",
+      "name": "14 taxonomy chips: 全部 + 13 categories",
+      "ok": true
+    },
+    {
+      "group": "catalog",
+      "name": "built-in catalogue is fresh and covers every category",
+      "ok": true
+    },
+    {
+      "group": "catalog",
+      "name": "mapRepository produces the compatible app object",
+      "ok": true
+    },
+    {
+      "group": "catalog",
+      "name": "repository reference parsing",
+      "ok": true
+    },
+    {
+      "group": "catalog",
+      "name": "compact numbers / bytes / relative time",
+      "ok": true
+    },
+    {
+      "group": "search",
+      "name": "category multi-select is OR",
+      "ok": true
+    },
+    {
+      "group": "search",
+      "name": "release / IPA / hide-seen flags stack with AND",
+      "ok": true
+    },
+    {
+      "group": "search",
+      "name": "sort: stars default, updated ascending, name alphabetical",
+      "ok": true
+    },
+    {
+      "group": "search",
+      "name": "exact name match has priority over larger non-exact star counts",
+      "ok": true
+    },
+    {
+      "group": "search",
+      "name": "sort chip toggles off back to default stars",
+      "ok": true
+    },
+    {
+      "group": "search",
+      "name": "reset visibility condition only for non-default filters",
+      "ok": true
+    },
+    {
+      "group": "search",
+      "name": "online result pool is reused for local recomputation",
+      "ok": true
+    },
+    {
+      "group": "search",
+      "name": "language switch re-queries GitHub with the new language",
+      "ok": true
+    },
+    {
+      "group": "search",
+      "name": "owner/repo shorthand performs a direct repository lookup",
+      "ok": true
+    },
+    {
+      "group": "search",
+      "name": "search statistics accumulate total/count/timestamp",
+      "ok": true
+    },
+    {
+      "group": "search",
+      "name": "language registry deduplicates and orders by frequency",
+      "ok": true
+    },
+    {
+      "group": "github transport",
+      "name": "404 is deterministic: notfound, no mirror retry",
+      "ok": true
+    },
+    {
+      "group": "github transport",
+      "name": "403 is classified as rate limit and does not hit the mirror",
+      "ok": true
+    },
+    {
+      "group": "github transport",
+      "name": "other 4xx are deterministic as well",
+      "ok": true
+    },
+    {
+      "group": "github transport",
+      "name": "429 direct falls back to gh-proxy mirror and succeeds",
+      "ok": true
+    },
+    {
+      "group": "github transport",
+      "name": "429 on both routes remains ratelimit",
+      "ok": true
+    },
+    {
+      "group": "github transport",
+      "name": "500 direct then 200 mirror succeeds",
+      "ok": true
+    },
+    {
+      "group": "github transport",
+      "name": "500 on both routes normalises to network",
+      "ok": true
+    },
+    {
+      "group": "github transport",
+      "name": "network rejection falls back to mirror",
+      "ok": true
+    },
+    {
+      "group": "github transport",
+      "name": "network failure on both routes is network kind",
+      "ok": true
+    },
+    {
+      "group": "github transport",
+      "name": "9s github timeout is enforced and also falls back",
+      "ok": true
+    },
+    {
+      "group": "github transport",
+      "name": "successful JSON is memoised for the session",
+      "ok": true
+    },
+    {
+      "group": "github transport",
+      "name": "release failure descriptions split 404 / rate limit / network",
+      "ok": true
+    },
+    {
+      "group": "github transport",
+      "name": "README filename candidates are tried in the specified order",
+      "ok": true
+    },
+    {
+      "group": "github transport",
+      "name": "release metadata request shape",
+      "ok": true
+    },
+    {
+      "group": "mirrors",
+      "name": "preset candidates and override normalisation",
+      "ok": true
+    },
+    {
+      "group": "mirrors",
+      "name": "parallel probe picks first responder and caches for 5 minutes",
+      "ok": true
+    },
+    {
+      "group": "mirrors",
+      "name": "all probes failing falls back to primary preset",
+      "ok": true
+    },
+    {
+      "group": "mirrors",
+      "name": "a hanging probe times out (3s setting) and the other still wins",
+      "ok": true
+    },
+    {
+      "group": "mirrors",
+      "name": "ss-mirror override forces that mirror without probing",
+      "ok": true
+    },
+    {
+      "group": "translation",
+      "name": "plain translation with no bridge returns null without fetching",
+      "ok": true
+    },
+    {
+      "group": "translation",
+      "name": "chunker keeps every piece <= 1000 and preserves exact text",
+      "ok": true
+    },
+    {
+      "group": "translation",
+      "name": "README translation: larger chunks, code blocks untouched, progress reported",
+      "ok": true
+    },
+    {
+      "group": "native bridge",
+      "name": "device translation answers before any network call",
+      "ok": true
+    },
+    {
+      "group": "native bridge",
+      "name": "native failure keeps the original text and does not call any remote service",
+      "ok": true
+    },
+    {
+      "group": "native bridge",
+      "name": "chunk failure keeps the original chunk",
+      "ok": true
+    },
+    {
+      "group": "native bridge",
+      "name": "language-pack download posts a prepare command and reports the state",
+      "ok": true
+    },
+    {
+      "group": "native bridge",
+      "name": "result reply carries the offline pack state into the page",
+      "ok": true
+    },
+    {
+      "group": "native bridge",
+      "name": "needs-download failure flags the pack as missing instead of spinning",
+      "ok": true
+    },
+    {
+      "group": "native bridge",
+      "name": "README translation stops and keeps original text when the pack is missing",
+      "ok": true
+    },
+    {
+      "group": "native bridge",
+      "name": "state probe resolves immediately without a bridge",
+      "ok": true
+    },
+    {
+      "group": "native bridge",
+      "name": "translations persist to ss-tr-cache for the next launch",
+      "ok": true
+    },
+    {
+      "group": "markdown",
+      "name": "headings, lists, bold, links, inline code, fenced code and tables render",
+      "ok": true
+    },
+    {
+      "group": "markdown",
+      "name": "raw HTML cannot inject script and common README HTML is softened",
+      "ok": true
+    },
+    {
+      "group": "markdown",
+      "name": "javascript: and data: links are neutralised",
+      "ok": true
+    },
+    {
+      "group": "install detection",
+      "name": "platformOfAsset recognises extensions and keyword names",
+      "ok": true
+    },
+    {
+      "group": "install detection",
+      "name": "asset grouping keeps platform order, caps handled by UI, and archives separate",
+      "ok": true
+    },
+    {
+      "group": "install detection",
+      "name": "install hints detect all listed channels",
+      "ok": true
+    },
+    {
+      "group": "install detection",
+      "name": "full report: platforms, archive, hints and filtered links",
+      "ok": true
+    },
+    {
+      "group": "install detection",
+      "name": "no packages and no hints yields empty report",
+      "ok": true
+    },
+    {
+      "group": "install detection",
+      "name": "iOS archive alone is not counted as an installable IPA",
+      "ok": true
+    },
+    {
+      "group": "persistence",
+      "name": "favorites export → import round trip",
+      "ok": true
+    },
+    {
+      "group": "persistence",
+      "name": "favorites import rejects junk and accepts wrapped objects",
+      "ok": true
+    },
+    {
+      "group": "persistence",
+      "name": "recent list moves duplicates to front and caps length",
+      "ok": true
+    },
+    {
+      "group": "persistence",
+      "name": "restoreMemory reads a complete legacy 1.0.2 localStorage snapshot",
+      "ok": true
+    },
+    {
+      "group": "persistence",
+      "name": "restoreMemory defaults and corrupt values are safe",
+      "ok": true
+    }
+  ]
+}

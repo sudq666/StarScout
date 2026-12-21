@@ -1,0 +1,638 @@
+#!/usr/bin/env node
+/*
+ * StarScout 1.0.1 clean-room regression suite.
+ * Runs the real data.js + app.js inside a Node vm sandbox with mocked fetch/DOM-less runtime.
+ * No third-party packages. Usage: node tests/run-tests.mjs
+ */
+import vm from 'node:vm';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import nodeAssert from 'node:assert/strict';
+// Values created inside the vm realm have different prototypes, so compare their JSON form.
+const plainValue = value => JSON.parse(JSON.stringify(value));
+const assert = {
+  equal: (a, b, msg) => nodeAssert.equal(a, b, msg),
+  notEqual: (a, b, msg) => nodeAssert.notEqual(a, b, msg),
+  ok: (v, msg) => nodeAssert.ok(v, msg),
+  match: (v, re, msg) => nodeAssert.match(v, re, msg),
+  rejects: (fn, check) => nodeAssert.rejects(fn, check),
+  deepEqual: (actual, expected, msg) => nodeAssert.deepStrictEqual(plainValue(actual), plainValue(expected), msg)
+};
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const web = path.join(here, '..', 'StarScout', 'Web');
+const dataSource = fs.readFileSync(path.join(web, 'data.js'), 'utf8');
+const appSource = fs.readFileSync(path.join(web, 'app.js'), 'utf8');
+
+const sandbox = { console, setTimeout, clearTimeout, AbortController, Date, Math, JSON, Map, Set, RegExp, Object, Array, Number, String, Promise };
+sandbox.window = sandbox;
+sandbox.globalThis = sandbox;
+vm.createContext(sandbox);
+vm.runInContext(dataSource, sandbox, { filename: 'data.js' });
+vm.runInContext(appSource, sandbox, { filename: 'app.js' });
+const Data = sandbox.StarScoutData;
+const Core = sandbox.StarScoutCore;
+
+const results = [];
+let currentGroup = '';
+function group(name) { currentGroup = name; }
+async function test(name, fn) {
+  try { await fn(); results.push({ group: currentGroup, name, ok: true }); console.log('  PASS', name); }
+  catch (err) { results.push({ group: currentGroup, name, ok: false, error: err && err.stack || String(err) }); console.log('  FAIL', name, '-', err && err.message || err); }
+}
+function resetNetwork() {
+  Core.net.fetchImpl = null;
+  Core.net.githubMs = 9000; Core.net.readmeMs = 9000; Core.net.probeMs = 3000;
+  Core.net.now = () => Date.now();
+  Core.ghMemo.clear();
+  Core.resetMirror();
+  Core.mirrorOverride = '';
+  Core.resetTranslation();
+}
+function jsonResponse(payload, status = 200) {
+  return { ok: status >= 200 && status < 300, status, json: async () => payload, text: async () => typeof payload === 'string' ? payload : JSON.stringify(payload) };
+}
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+// A small but realistic pool for pure search tests.
+const POOL = [
+  { id: 'alpha/notes', owner: 'alpha', repo: 'notes', name: 'notes', desc: 'AI powered notebook and research assistant', topics: ['ai', 'notes', 'llm'], stars: 100, forks: 3, updatedHours: 5, lang: 'TypeScript', category: 'ai', releases: 2 },
+  { id: 'beta/notes-pro', owner: 'beta', repo: 'notes-pro', name: 'notes-pro', desc: 'A fast Rust note taking tool', topics: ['notes', 'rust'], stars: 500, forks: 9, updatedHours: 50, lang: 'Rust', category: 'efficiency', releases: 0 },
+  { id: 'gamma/notes', owner: 'gamma', repo: 'notes', name: 'notes', desc: 'Notes utility for the command line', topics: ['cli', 'notes', 'grep'], stars: 50, forks: 1, updatedHours: 1, lang: 'Rust', category: 'tools', releases: 1 }
+];
+
+// ── Catalog layer ────────────────────────────────────────────────────────────────────────────────
+group('catalog');
+await test('release constant is 1.0.1 build 1', () => {
+  assert.equal(Data.RELEASE.version, '1.0.1'); assert.equal(Data.RELEASE.build, 1);
+  assert.match(Data.RELEASE.label, /1\.0\.1/);
+});
+await test('14 taxonomy chips: 全部 + 13 categories', () => {
+  assert.equal(Data.TAXONOMY.length, 14);
+  assert.deepEqual(Data.TAXONOMY.map(x => x.key), ['all','network','media','tools','dev','ai','security','system','reading','efficiency','games','education','privacy','design']);
+});
+await test('built-in catalogue is fresh and covers every category', () => {
+  assert.equal(Data.SEED_CATALOG.length, 18);
+  const covered = new Set(Data.SEED_CATALOG.map(a => a.category));
+  for (const key of Data.TAXONOMY.filter(x => x.key !== 'all').map(x => x.key)) assert.ok(covered.has(key), 'missing category ' + key);
+  assert.ok(Data.SEED_CATALOG.every(a => /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(a.id) && a.stars > 0 && a.desc && a.langColor));
+  assert.notEqual(Data.SEED_CATALOG[0].id, 'morluto/rea'); // independent selection, not copied from 1.0.2 data
+});
+await test('mapRepository produces the compatible app object', () => {
+  const rec = Data.toApplicationRecord({ full_name: 'acme/widget', owner: { login: 'acme' }, name: 'widget', description: 'An AI widget with <tags>', topics: ['llm'], stargazers_count: 1200, forks_count: 34, open_issues_count: 5, language: 'Rust', license: { spdx_id: 'MIT' }, default_branch: 'trunk', pushed_at: new Date(Date.now() - 7200000).toISOString() }, Date.now());
+  assert.equal(rec.id, 'acme/widget'); assert.equal(rec.owner, 'acme'); assert.equal(rec.repo, 'widget');
+  assert.equal(rec.category, 'ai'); assert.equal(rec.lang, 'Rust'); assert.equal(rec.langColor, '#dea584');
+  assert.equal(rec.stars, 1200); assert.equal(rec.forks, 34); assert.equal(rec.issues, 5); assert.equal(rec.license, 'MIT');
+  assert.equal(rec.version, 'trunk'); assert.equal(rec.updatedHours, 2); assert.equal(rec.desc, 'An AI widget with <tags>');
+  assert.ok(Array.isArray(rec.topics)); assert.equal(rec.size, '—');
+});
+await test('repository reference parsing', () => {
+  assert.deepEqual(Data.parseRepositoryReference('owner/repo'), { owner: 'owner', repo: 'repo' });
+  assert.deepEqual(Data.parseRepositoryReference('https://github.com/acme/demo.git'), { owner: 'acme', repo: 'demo' });
+  assert.equal(Data.parseRepositoryReference('not a repo'), null);
+});
+await test('compact numbers / bytes / relative time', () => {
+  assert.equal(Data.compactNumber(505330), '505.3k'); assert.equal(Data.compactNumber(203000), '203k'); assert.equal(Data.compactNumber(120741), '120.7k'); assert.equal(Data.compactNumber(999), '999');
+  assert.equal(Data.readableBytes(0), '—'); assert.equal(Data.readableBytes(1024), '1.0 KB'); assert.equal(Data.readableBytes(5 * 1024 * 1024), '5.0 MB');
+  assert.equal(Data.relativeUpdate(0), '刚刚更新'); assert.equal(Data.relativeUpdate(34), '1 天前更新'); assert.equal(Data.relativeUpdate(24 * 65), '2 个月前更新');
+});
+
+// ── Search logic ─────────────────────────────────────────────────────────────────────────────────
+group('search');
+await test('category multi-select is OR', () => {
+  const ids = Core.filterSearchPool(POOL, { categories: new Set(['ai', 'tools']) }).map(a => a.id);
+  assert.deepEqual(ids, ['alpha/notes', 'gamma/notes']);
+  assert.deepEqual(Core.filterSearchPool(POOL, { categories: ['efficiency'] }).map(a => a.id), ['beta/notes-pro']);
+});
+await test('release / IPA / hide-seen flags stack with AND', () => {
+  const ipaMap = { 'alpha/notes': false, 'gamma/notes': true };
+  const both = Core.filterSearchPool(POOL, { requireRelease: true, requireIpa: true, ipaMap }).map(a => a.id);
+  assert.deepEqual(both, ['gamma/notes']);
+  const hidden = Core.filterSearchPool(POOL, { categories: ['ai', 'tools'], requireRelease: true, hideSeen: true, seenMap: { 'gamma/notes': 1 } }).map(a => a.id);
+  assert.deepEqual(hidden, ['alpha/notes']);
+  const none = Core.filterSearchPool(POOL, { requireRelease: true, requireIpa: true, hideSeen: true, seenMap: { 'gamma/notes': 1 }, ipaMap }).length;
+  assert.equal(none, 0);
+});
+await test('sort: stars default, updated ascending, name alphabetical', () => {
+  assert.deepEqual(Core.filterSearchPool(POOL, {}).map(a => a.id), ['beta/notes-pro', 'alpha/notes', 'gamma/notes']);
+  assert.deepEqual(Core.filterSearchPool(POOL, { sortKey: 'updated' }).map(a => a.id), ['gamma/notes', 'alpha/notes', 'beta/notes-pro']);
+  assert.deepEqual(Core.filterSearchPool(POOL, { sortKey: 'name' }).map(a => a.id), ['alpha/notes', 'gamma/notes', 'beta/notes-pro']);
+});
+await test('exact name match has priority over larger non-exact star counts', () => {
+  const ids = Core.filterSearchPool(POOL, { text: 'notes', sortKey: 'stars' }).map(a => a.id);
+  assert.deepEqual(ids.slice(0, 2), ['alpha/notes', 'gamma/notes']);
+  assert.equal(ids[2], 'beta/notes-pro');
+  assert.deepEqual(Core.filterSearchPool(POOL, { text: 'RUST notes-pro', sortKey: 'stars' }).map(a => a.id), ['beta/notes-pro']);
+});
+await test('sort chip toggles off back to default stars', () => {
+  assert.equal(Core.nextSortKey('stars', 'updated'), 'updated');
+  assert.equal(Core.nextSortKey('updated', 'updated'), 'stars');
+  assert.equal(Core.nextSortKey('stars', 'name'), 'name');
+  assert.equal(Core.nextSortKey('name', 'name'), 'stars');
+  assert.equal(Core.nextSortKey('updated', 'stars'), 'stars');
+});
+await test('reset visibility condition only for non-default filters', () => {
+  assert.equal(Core.searchFiltersAreDefault({ categories: new Set(), language: 'all', sortKey: 'stars', requireRelease: false, requireIpa: false, hideSeen: false }), true);
+  assert.equal(Core.searchFiltersAreDefault({ categories: new Set(['ai']), language: 'all', sortKey: 'stars' }), false);
+  assert.equal(Core.searchFiltersAreDefault({ categories: new Set(), language: 'Rust', sortKey: 'stars' }), false);
+  assert.equal(Core.searchFiltersAreDefault({ categories: new Set(), language: 'all', sortKey: 'updated' }), false);
+  assert.equal(Core.searchFiltersAreDefault({ categories: new Set(), language: 'all', sortKey: 'stars', hideSeen: true }), false);
+});
+await test('online result pool is reused for local recomputation', async () => {
+  // One online fetch feeds a pool; filters and sorting afterwards never touch the transport.
+  let calls = 0;
+  Core.net.fetchImpl = async (url) => { calls += 1; assert.match(url, /search\/repositories\?q=clash/); return jsonResponse({ items: [
+    { full_name: 'one/clash', owner: { login: 'one' }, name: 'clash', description: 'proxy tool', topics: ['proxy'], stargazers_count: 20, language: 'Go', pushed_at: new Date().toISOString() },
+    { full_name: 'two/clash-ng', owner: { login: 'two' }, name: 'clash-ng', description: 'proxy gui', topics: ['gui'], stargazers_count: 80, language: 'Rust', default_branch: 'dev', pushed_at: new Date().toISOString() }
+  ] }); };
+  // searchRepositories maps to app records; then feed the pool to several local filter passes.
+  const raw = await Core.apiSearch('clash', {});
+  const pool = raw.items.map(r => Data.toApplicationRecord(r, Date.now()));
+  calls = 0; // from here on only local operations
+  assert.equal(Core.filterSearchPool(pool, { language: 'Go' }).length, 1);
+  assert.equal(Core.filterSearchPool(pool, { categories: [pool[0].category] }).length >= 1, true);
+  assert.equal(Core.filterSearchPool(pool, { sortKey: 'name' }).length, 2);
+  assert.equal(Core.filterSearchPool(pool, { text: 'clash', sortKey: 'updated' })[0].id, 'one/clash');
+  assert.equal(Core.filterSearchPool(pool, { hideSeen: true, seenMap: { 'one/clash': 1 } }).length, 1);
+  assert.equal(calls, 0);
+});
+await test('language switch re-queries GitHub with the new language', async () => {
+  const urls = [];
+  Core.net.fetchImpl = async (url) => { urls.push(url); return jsonResponse({ items: [] }); };
+  await Core.searchRepositories('proxy', 'all');
+  await Core.searchRepositories('proxy', 'Rust');
+  await Core.searchRepositories('proxy', 'Kotlin');
+  assert.equal(urls.length, 3);
+  assert.match(urls[0], /q=proxy&/);
+  assert.match(decodeURIComponent(urls[1]), /language:"Rust"/);
+  assert.match(decodeURIComponent(urls[2]), /language:"Kotlin"/);
+});
+await test('owner/repo shorthand performs a direct repository lookup', async () => {
+  const urls = [];
+  Core.net.fetchImpl = async (url) => { urls.push(url); return jsonResponse({ full_name: 'acme/demo', owner: { login: 'acme' }, name: 'demo', description: 'demo', stargazers_count: 1 }); };
+  const list = await Core.searchRepositories('acme/demo', 'all');
+  assert.equal(urls.length, 1); assert.match(urls[0], /\/repos\/acme\/demo$/); assert.equal(list[0].id, 'acme/demo');
+});
+await test('search statistics accumulate total/count/timestamp', () => {
+  let stats = Core.registerSearchQuery({ total: 0, items: [] }, 'clash', 1000);
+  stats = Core.registerSearchQuery(stats, 'Flutter', 2000);
+  stats = Core.registerSearchQuery(stats, 'clash', 3000);
+  assert.equal(stats.total, 3);
+  assert.deepEqual(stats.items.find(x => x.q === 'clash'), { q: 'clash', count: 2, ts: 3000 });
+  assert.equal(stats.items.find(x => x.q === 'Flutter').count, 1);
+});
+await test('language registry deduplicates and orders by frequency', () => {
+  assert.deepEqual(Core.languagesAcross([[{ lang: 'Rust' }, { lang: 'Go' }, { lang: '—' }], [{ lang: 'Rust' }], [{ lang: 'Rust' }, { lang: 'Go' }]]), ['Rust', 'Go']);
+});
+
+// ── GitHub transport ─────────────────────────────────────────────────────────────────────────────
+group('github transport');
+await test('404 is deterministic: notfound, no mirror retry', async () => {
+  resetNetwork(); const calls = [];
+  Core.net.fetchImpl = async (url) => { calls.push(url); return jsonResponse({ message: 'Not Found' }, 404); };
+  await assert.rejects(() => Core.requestGitHub('https://api.github.com/repos/x/y'), err => err.kind === 'notfound' && err.status === 404 && err.noRetry === true);
+  assert.equal(calls.length, 1);
+});
+await test('403 is classified as rate limit and does not hit the mirror', async () => {
+  resetNetwork(); const calls = [];
+  Core.net.fetchImpl = async (url) => { calls.push(url); return jsonResponse({ message: 'rate limit' }, 403); };
+  await assert.rejects(() => Core.requestGitHub('https://api.github.com/repos/x/y/releases'), err => err.kind === 'ratelimit' && err.status === 403);
+  assert.equal(calls.length, 1);
+});
+await test('other 4xx are deterministic as well', async () => {
+  resetNetwork(); const calls = [];
+  Core.net.fetchImpl = async (url) => { calls.push(url); return jsonResponse({}, 422); };
+  await assert.rejects(() => Core.requestGitHub('https://api.github.com/x'), err => err.noRetry === true);
+  assert.equal(calls.length, 1);
+});
+await test('429 direct falls back to gh-proxy mirror and succeeds', async () => {
+  resetNetwork(); const calls = [];
+  Core.net.fetchImpl = async (url) => { calls.push(url); if (url.startsWith('https://gh-proxy.com/')) return jsonResponse({ ok: true }, 200); return jsonResponse({ message: 'too many' }, 429); };
+  const payload = await Core.requestGitHub('https://api.github.com/search/repositories?q=x');
+  assert.deepEqual(payload, { ok: true }); assert.equal(calls.length, 2);
+  assert.equal(calls[1], 'https://gh-proxy.com/https://api.github.com/search/repositories?q=x');
+});
+await test('429 on both routes remains ratelimit', async () => {
+  resetNetwork();
+  Core.net.fetchImpl = async () => jsonResponse({ message: 'limited' }, 429);
+  await assert.rejects(() => Core.requestGitHub('https://api.github.com/x'), err => err.kind === 'ratelimit' && err.status === 429);
+});
+await test('500 direct then 200 mirror succeeds', async () => {
+  resetNetwork(); const calls = [];
+  Core.net.fetchImpl = async (url) => { calls.push(url); if (url.startsWith('https://gh-proxy.com/')) return jsonResponse([{ tag_name: 'v1' }], 200); return jsonResponse({}, 500); };
+  assert.deepEqual(await Core.requestGitHub('https://api.github.com/repos/a/b/releases'), [{ tag_name: 'v1' }]); assert.equal(calls.length, 2);
+});
+await test('500 on both routes normalises to network', async () => {
+  resetNetwork(); const calls = [];
+  Core.net.fetchImpl = async (url) => { calls.push(url); return jsonResponse({}, 500); };
+  await assert.rejects(() => Core.requestGitHub('https://api.github.com/x'), err => err.kind === 'network'); assert.equal(calls.length, 2);
+});
+await test('network rejection falls back to mirror', async () => {
+  resetNetwork(); const calls = [];
+  Core.net.fetchImpl = async (url) => { calls.push(url); if (url.startsWith('https://gh-proxy.com/')) return jsonResponse({ via: 'mirror' }); throw new Error('ECONNRESET'); };
+  assert.deepEqual(await Core.requestGitHub('https://api.github.com/repos/a/b'), { via: 'mirror' }); assert.equal(calls.length, 2);
+});
+await test('network failure on both routes is network kind', async () => {
+  resetNetwork(); const calls = [];
+  Core.net.fetchImpl = async (url) => { calls.push(url); throw new Error('offline'); };
+  await assert.rejects(() => Core.requestGitHub('https://api.github.com/x'), err => err.kind === 'network'); assert.equal(calls.length, 2);
+});
+await test('9s github timeout is enforced and also falls back', async () => {
+  resetNetwork(); const calls = [];
+  Core.net.githubMs = 30;
+  Core.net.fetchImpl = (url, opts) => { calls.push(url); return new Promise((resolve, reject) => { if (opts.signal) opts.signal.addEventListener('abort', () => reject(new Error('aborted'))); }); };
+  const started = Date.now();
+  await assert.rejects(() => Core.requestGitHub('https://api.github.com/slow'), err => err.kind === 'network');
+  assert.equal(calls.length, 2); assert.ok(Date.now() - started >= 45, 'should wait for both timeouts');
+});
+await test('successful JSON is memoised for the session', async () => {
+  resetNetwork(); let calls = 0;
+  Core.net.fetchImpl = async () => { calls += 1; return jsonResponse({ value: 7 }); };
+  assert.deepEqual(await Core.requestGitHub('https://api.github.com/repos/cache/me'), { value: 7 });
+  assert.deepEqual(await Core.requestGitHub('https://api.github.com/repos/cache/me'), { value: 7 });
+  assert.equal(calls, 1);
+});
+await test('release failure descriptions split 404 / rate limit / network', () => {
+  assert.equal(Core.describeReleaseFailure({ kind: 'notfound' }).kind, 'notfound');
+  assert.equal(Core.describeReleaseFailure({ kind: 'notfound' }).retry, false);
+  assert.equal(Core.describeReleaseFailure({ kind: 'ratelimit' }).kind, 'ratelimit');
+  assert.equal(Core.describeReleaseFailure({ kind: 'ratelimit' }).retry, true);
+  assert.equal(Core.describeReleaseFailure({ kind: 'network' }).kind, 'network');
+  assert.match(Core.describeReleaseFailure({ kind: 'ratelimit' }).title, /403 \/ 429/);
+});
+await test('README filename candidates are tried in the specified order', async () => {
+  resetNetwork(); const urls = [];
+  Core.net.fetchImpl = async (url) => { urls.push(url); return jsonResponse('', 404); };
+  const none = await Core.fetchReadmeDocument({ owner: 'acme', repo: 'demo', version: 'main' });
+  assert.equal(none, null);
+  assert.equal(urls.length, 7);
+  const names = urls.map(u => u.split('/').pop());
+  assert.deepEqual(names, ['README.md', 'readme.md', 'Readme.md', 'README.MD', 'README.markdown', 'README.rst', 'README.txt']);
+  urls.length = 0;
+  Core.net.fetchImpl = async (url) => { urls.push(url); return url.endsWith('/README.MD') ? jsonResponse('# Hi', 200) : jsonResponse('', 404); };
+  const text = await Core.fetchReadmeDocument({ owner: 'acme', repo: 'demo', version: 'dev' });
+  assert.equal(text, '# Hi'); assert.equal(urls.length, 4);
+  assert.match(urls[3], /^https:\/\/raw\.githubusercontent\.com\/acme\/demo\/dev\/README\.MD$/);
+});
+await test('release metadata request shape', async () => {
+  resetNetwork(); const urls = [];
+  Core.net.fetchImpl = async (url) => { urls.push(url); return jsonResponse([{ tag_name: 'v1.0.0', assets: [] }]); };
+  const rel = await Core.apiReleases('acme/demo');
+  assert.equal(rel[0].tag_name, 'v1.0.0'); assert.equal(urls[0], 'https://api.github.com/repos/acme/demo/releases?per_page=20');
+});
+
+// ── Mirrors ──────────────────────────────────────────────────────────────────────────────────────
+group('mirrors');
+await test('preset candidates and override normalisation', () => {
+  resetNetwork();
+  assert.deepEqual(Core.mirrorOptions(), ['https://gh-proxy.com/', 'https://gh.llkk.cc/']);
+  Core.setMirrorOverride('https://mirror.example');
+  assert.deepEqual(Core.mirrorOptions(), ['https://mirror.example/']);
+  assert.equal(Core.mirrorLink('https://mirror.example', 'https://github.com/a/b/releases/download/v1/x.ipa'), 'https://mirror.example/https://github.com/a/b/releases/download/v1/x.ipa');
+  Core.setMirrorOverride('not-a-url'); assert.deepEqual(Core.mirrorOptions(), ['https://gh-proxy.com/', 'https://gh.llkk.cc/']);
+});
+await test('parallel probe picks first responder and caches for 5 minutes', async () => {
+  resetNetwork(); let clock = 1000000; Core.net.now = () => clock;
+  const probed = [];
+  Core.net.fetchImpl = (url, opts) => {
+    probed.push(url);
+    assert.equal(opts.mode, 'no-cors'); assert.equal(opts.cache, 'no-store');
+    const delay = url.includes('gh-proxy.com') ? 40 : 8;
+    return sleep(delay).then(() => ({ type: 'opaque', status: 0 }));
+  };
+  const winner = await Core.pickMirror();
+  assert.equal(winner, 'https://gh.llkk.cc/');
+  assert.deepEqual(probed, ['https://gh-proxy.com/', 'https://gh.llkk.cc/']);
+  clock += 4 * 60 * 1000 + 59000;
+  assert.equal(await Core.pickMirror(), 'https://gh.llkk.cc/');
+  assert.equal(probed.length, 2, 'cache hit must not re-probe');
+  clock += 2000;
+  await Core.pickMirror();
+  assert.equal(probed.length, 4, 'expired cache re-probes');
+});
+await test('all probes failing falls back to primary preset', async () => {
+  resetNetwork(); const probed = [];
+  Core.net.fetchImpl = async (url) => { probed.push(url); throw new Error('blocked'); };
+  const chosen = await Core.pickMirror();
+  assert.equal(chosen, 'https://gh-proxy.com/'); assert.equal(probed.length, 2);
+});
+await test('a hanging probe times out (3s setting) and the other still wins', async () => {
+  resetNetwork(); Core.net.probeMs = 35;
+  Core.net.fetchImpl = (url, opts) => url.includes('gh-proxy') ? new Promise((resolve, reject) => { if (opts.signal) opts.signal.addEventListener('abort', () => reject(new Error('aborted'))); }) : Promise.resolve({ type: 'opaque', status: 0 });
+  assert.equal(await Core.pickMirror(), 'https://gh.llkk.cc/');
+});
+await test('ss-mirror override forces that mirror without probing', async () => {
+  resetNetwork(); let calls = 0; Core.net.fetchImpl = async () => { calls += 1; return { type: 'opaque', status: 0 }; };
+  Core.setMirrorOverride('https://my.mirror/');
+  assert.equal(await Core.pickMirror(), 'https://my.mirror/'); assert.equal(calls, 0);
+  assert.equal(Core.mirrorLink(await Core.pickMirror(), 'https://github.com/x/y.zip'), 'https://my.mirror/https://github.com/x/y.zip');
+});
+
+// ── Translation ──────────────────────────────────────────────────────────────────────────────────
+group('translation');
+// No online provider exists: every fetch during translation must be an unexpected call.
+function networkCalls() {
+  const calls = [];
+  Core.net.fetchImpl = async (url) => { calls.push(url); throw new Error('translation must not reach the network: ' + url); };
+  return calls;
+}
+await test('plain translation with no bridge returns null without fetching', async () => {
+  resetNetwork(); const calls = networkCalls();
+  assert.equal(await Core.translatePlain('Fast open-source browser'), null);
+  assert.equal(calls.length, 0);
+});
+await test('chunker keeps every piece <= 1000 and preserves exact text', () => {
+  const source = ('alpha beta gamma delta epsilon zeta eta theta iota kappa lambda. '.repeat(42)).trim();
+  const chunks = Core.sliceIntoChunks(source, 1000);
+  assert.ok(chunks.length >= 2); assert.ok(chunks.every(c => c.length > 0 && c.length <= 1000));
+  assert.equal(chunks.join(''), source);
+});
+await test('README translation: larger chunks, code blocks untouched, progress reported', async () => {
+  resetNetwork(); const calls = networkCalls();
+  const code = '```js\nconst secret = "CODE_MUST_NOT_BE_SENT";\nconsole.log(secret);\n```';
+  const para = ('Clean room software should be understandable and easy to maintain. '.repeat(10)).trim();
+  const md = '# Project title\n\n' + para + '\n\n' + code + '\n\n' + para + '\n\n[Homepage](https://example.com)';
+  const progress = [];
+  const translated = await Core.translateMarkdown(md, (done, total) => progress.push([done, total]));
+  // No bridge: prose chunks are kept verbatim, code block restored verbatim, no fetch.
+  assert.equal(calls.length, 0);
+  assert.ok(translated.includes(code), 'fenced code block restored verbatim');
+  // Chunks are re-joined with their own whitespace; the markdown structure and every token survive.
+  assert.ok(translated.includes('# Project title'));
+  assert.ok(translated.includes('CODE_MUST_NOT_BE_SENT'));
+  assert.ok(translated.includes('[Homepage](https://example.com)'));
+  assert.equal(translated.length, md.length, 'no characters dropped or reordered');
+  // No bridge: every prose chunk keeps its original text, so progress counts chunks that were kept.
+  assert.ok(progress.length > 0, 'chunk progress is reported for each prose chunk');
+  assert.equal(progress[progress.length - 1][0], progress[0][1], 'final progress equals total');
+});
+
+// ── Native bridge: on-device offline engine only, no remote fallback ────────────────────────────────
+group('native bridge');
+function fakeBridge(reply) {
+  const delivered = [];
+  sandbox.__STAR_BRIDGE__ = true;
+  sandbox.webkit = { messageHandlers: { starTranslate: { postMessage: (msg) => {
+    delivered.push(msg);
+    setTimeout(() => reply(msg), 5);
+  } } } };
+  return delivered;
+}
+function dropBridge() { delete sandbox.__STAR_BRIDGE__; delete sandbox.webkit; }
+function resetBridgeState() {
+  dropBridge();
+  Core.translation.offline = 'unknown';
+  Core.translation.engine = 'none';
+  Core.translation.onPrepared = null;
+}
+
+await test('device translation answers before any network call', async () => {
+  resetNetwork(); resetBridgeState();
+  const calls = networkCalls();
+  const sent = fakeBridge(msg => sandbox.__STAR_NATIVE_TRANSLATION__({ type: 'result', id: msg.id, ok: true, text: '离线:' + msg.text, engine: 'apple' }));
+  assert.equal(await Core.translatePlain('Hello world'), '离线:Hello world');
+  assert.equal(calls.length, 0, 'no fetch while the native engine answers');
+  assert.equal(sent[0].action, 'translate');
+  assert.equal(Core.translation.engine, 'apple');
+  dropBridge();
+});
+
+await test('native failure keeps the original text and does not call any remote service', async () => {
+  resetNetwork(); resetBridgeState();
+  const calls = networkCalls();
+  fakeBridge(msg => sandbox.__STAR_NATIVE_TRANSLATION__({ type: 'result', id: msg.id, ok: false, text: '', engine: 'none' }));
+  assert.equal(await Core.translatePlain('Fallback text'), null);
+  assert.equal(calls.length, 0, 'no remote fallback after offline failure');
+  dropBridge();
+});
+
+await test('chunk failure keeps the original chunk', async () => {
+  resetNetwork(); resetBridgeState();
+  networkCalls();
+  fakeBridge(msg => sandbox.__STAR_NATIVE_TRANSLATION__({ type: 'result', id: msg.id, ok: false, text: '', engine: 'none' }));
+  const chunk = 'Some English chunk that the offline pack cannot handle.';
+  assert.equal(await Core.translateChunk(chunk), chunk);
+  dropBridge();
+});
+
+await test('language-pack download posts a prepare command and reports the state', async () => {
+  resetNetwork(); resetBridgeState();
+  const sent = fakeBridge(() => sandbox.__STAR_NATIVE_TRANSLATION__({ type: 'prepared', ok: true, state: 'installed' }));
+  assert.equal(await Core.prepareOfflinePack(), true);
+  assert.equal(sent[0].action, 'prepare');
+  assert.equal(Core.translation.offline, 'installed');
+  dropBridge();
+});
+
+await test('result reply carries the offline pack state into the page', async () => {
+  resetNetwork(); resetBridgeState();
+  fakeBridge(msg => sandbox.__STAR_NATIVE_TRANSLATION__({ type: 'result', id: msg.id, ok: false, text: '', engine: 'none', state: 'needs-download' }));
+  const out = await Core.translatePlain('State sync text');
+  assert.equal(out, null);
+  assert.equal(Core.translation.offline, 'needs-download');
+  dropBridge();
+});
+
+await test('needs-download failure flags the pack as missing instead of spinning', async () => {
+  resetNetwork(); resetBridgeState();
+  fakeBridge(msg => sandbox.__STAR_NATIVE_TRANSLATION__({ type: 'result', id: msg.id, ok: false, text: '', engine: 'none', state: 'needs-download' }));
+  const out = await Core.translatePlain('Missing pack flag text');
+  assert.equal(out, null);
+  assert.equal(Core.translation.packMissing, true);
+  assert.equal(Core.translation.lastState, 'needs-download');
+  dropBridge();
+});
+
+await test('README translation stops and keeps original text when the pack is missing', async () => {
+  resetNetwork(); resetBridgeState();
+  const sent = fakeBridge(msg => sandbox.__STAR_NATIVE_TRANSLATION__({ type: 'result', id: msg.id, ok: false, text: '', engine: 'none', state: 'needs-download' }));
+  const md = '# Title\n\nA short prose paragraph that the offline pack cannot handle.\n';
+  const translated = await Core.translateMarkdown(md, () => {});
+  assert.equal(translated, md, 'original markdown preserved on pack-missing');
+  assert.equal(Core.translation.packMissing, true);
+  // A pack-missing result must not be cached: retrying after download should hit the engine again.
+  assert.equal(Core.translation.cache['markdown:' + md], undefined);
+  dropBridge();
+});
+
+await test('state probe resolves immediately without a bridge', async () => {
+  resetNetwork(); resetBridgeState();
+  Core.translation.offline = 'unsupported';
+  assert.equal(await Core.refreshTranslationState(), 'unsupported');
+});
+
+await test('translations persist to ss-tr-cache for the next launch', async () => {
+  resetNetwork(); resetBridgeState();
+  const store = new Map();
+  sandbox.localStorage = {
+    getItem: key => (store.has(key) ? store.get(key) : null),
+    setItem: (key, value) => { store.set(key, String(value)); },
+    removeItem: key => { store.delete(key); },
+    clear: () => store.clear()
+  };
+  fakeBridge(msg => sandbox.__STAR_NATIVE_TRANSLATION__({ type: 'result', id: msg.id, ok: true, text: '离线:Persist me', engine: 'apple' }));
+  await Core.translatePlain('Persist me');
+  await sleep(520);
+  const raw = store.get('ss-tr-cache');
+  assert.ok(raw, 'cache key written');
+  assert.ok(String(raw).includes('Persist me'));
+  delete sandbox.localStorage;
+});
+
+// ── Markdown ─────────────────────────────────────────────────────────────────────────────────────
+group('markdown');
+await test('headings, lists, bold, links, inline code, fenced code and tables render', () => {
+  const md = '# Title\n\nIntro **bold** and `x = 1` plus [site](https://example.com/a?b=1&c=2).\n\n- first\n- second\n\n1. one\n2. two\n\n```js\nconst tag = "<div>";\n```\n\n| Name | Value |\n| --- | --- |\n| A | 1 |\n\n> quoted\n\n[relative](docs/guide.md)';
+  const html = Core.renderMarkdown(md, { base: 'https://github.com/acme/demo/blob/main/' });
+  assert.ok(html.includes('<h1>Title</h1>'));
+  assert.ok(html.includes('<strong>bold</strong>'));
+  assert.ok(html.includes('<code>x = 1</code>'));
+  assert.ok(html.includes('href="https://example.com/a?b=1&amp;c=2"'));
+  assert.ok(html.includes('<ul><li>first</li><li>second</li></ul>'));
+  assert.ok(html.includes('<ol><li>one</li><li>two</li></ol>'));
+  assert.ok(html.includes('<pre class="st-code"><code class="lang-js">const tag = &quot;&lt;div&gt;&quot;;</code></pre>'));
+  assert.ok(html.includes('<table>') && html.includes('<th>Name</th>') && html.includes('<td>1</td>'));
+  assert.ok(html.includes('<blockquote>quoted</blockquote>'));
+  assert.ok(html.includes('href="https://github.com/acme/demo/blob/main/docs/guide.md"'));
+});
+await test('raw HTML cannot inject script and common README HTML is softened', () => {
+  const malicious = '<script>alert(1)</script>\n\n<img src=x onerror=alert(2)>\n\n<iframe src="https://evil.example"></iframe>';
+  const html = Core.renderMarkdown(malicious, {});
+  assert.ok(!html.includes('<script>') && !html.includes('<iframe') && !html.includes('onerror'));
+  const readme = '<div align="center">\n<img src="./src-tauri/icons/icon.png" alt="Clash" width="128" />\n<br>Continuation of <a href="https://github.com/zzzgydi/clash-verge">Clash Verge</a>\n</div>\n\n## Install\n\nUse it.';
+  const out = Core.renderMarkdown(readme, { base: 'https://github.com/a/b/blob/main/' });
+  assert.ok(!out.includes('&lt;div') && !out.includes('&lt;img') && !out.includes('&lt;a'));
+  assert.ok(out.includes('Clash') && out.includes('<a href="https://github.com/zzzgydi/clash-verge"'));
+  assert.ok(out.includes('<h2>Install</h2>') && out.includes('<p>Use it.</p>'));
+});
+await test('javascript: and data: links are neutralised', () => {
+  const html = Core.renderMarkdown('[bad](javascript:alert(1)) and [also](data:text/html,evil) and ![x](data:image/png;base64,AAAA)', { base: 'https://github.com/a/b/blob/main/' });
+  assert.ok(!/href="\s*javascript:/i.test(html)); assert.ok(!/href="data:/i.test(html)); assert.ok(!/<img[^>]+src="data:/i.test(html));
+});
+
+// ── Install detection / reports ──────────────────────────────────────────────────────────────────
+group('install detection');
+await test('platformOfAsset recognises extensions and keyword names', () => {
+  const cases = {
+    'App.ipa': 'ios', 'APP.TIPA': 'ios', 'app-release.apk': 'android', 'bundle.aab': 'android',
+    'Tool.dmg': 'macos', 'Tool.pkg': 'macos', 'setup.exe': 'windows', 'setup.msix': 'windows', 'data.msi': 'windows',
+    'Tool.AppImage': 'linux', 'tool_amd64.deb': 'linux', 'tool.rpm': 'linux', 'tool.flatpak': 'linux', 'tool.snap': 'linux',
+    'myapp-ios-1.2.zip': 'ios', 'App-Android-universal.zip': 'android', 'MyTool-macos-arm64.zip': 'macos',
+    'tool-win64.zip': 'windows', 'tool-linux-x64.tar.gz': 'linux', 'random-source.tar.gz': null, 'notes.txt': null,
+    'MyApp-iPhone-release.ipa': 'ios'
+  };
+  for (const [name, expected] of Object.entries(cases)) assert.equal(Core.platformOfAsset(name), expected, name);
+});
+await test('asset grouping keeps platform order, caps handled by UI, and archives separate', () => {
+  const assets = [
+    ['App.ipa', 10, 'ios'], ['App.tipa', 11, 'ios'], ['App.apk', 20, 'android'], ['App.aab', 21, 'android'],
+    ['App.dmg', 30, 'macos'], ['App.pkg', 31, 'macos'], ['App.exe', 40, 'windows'], ['App.msi', 41, 'windows'], ['App.msix', 42, 'windows'],
+    ['App.AppImage', 50, 'linux'], ['App.deb', 51, 'linux'], ['App.rpm', 52, 'linux'], ['App.flatpak', 53, 'linux'], ['App.snap', 54, 'linux'],
+    ['App-iOS.zip', 60, 'archive'], ['random.zip', 61, 'none']
+  ].map(([name, size]) => ({ name, size, browser_download_url: 'https://github.com/acme/app/releases/download/v1/' + name }));
+  const grouped = Core.groupReleaseAssets(assets);
+  assert.deepEqual(Object.keys(grouped.groups), ['ios', 'android', 'macos', 'windows', 'linux']);
+  assert.equal(grouped.groups.ios.length, 2); assert.equal(grouped.groups.android.length, 2);
+  assert.equal(grouped.groups.macos.length, 2); assert.equal(grouped.groups.windows.length, 3); assert.equal(grouped.groups.linux.length, 5);
+  assert.equal(grouped.groups.linux[0].sizeLabel, '50 B');
+  assert.deepEqual(grouped.archives.map(a => a.name), ['App-iOS.zip']);
+});
+await test('install hints detect all listed channels', () => {
+  const cases = [
+    ['Get it on TestFlight', 'testflight'], ['Download on the App Store', 'appstore'], ['Use AltStore for sideloading', 'altstore'], ['Install through TrollStore', 'trollstore'],
+    ['越狱源 Cydia / Sileo repo', 'jailbreak'], ['Available on Google Play', 'googleplay'], ['Get it on F-Droid', 'fdroid'], ['Available in Microsoft Store', 'msstore'],
+    ['brew install demo (Homebrew)', 'homebrew'], ['Install from Flathub', 'flathub']
+  ];
+  for (const [text, expected] of cases) assert.ok(Core.collectInstallSignals(text).some(h => h.id === expected), expected);
+});
+await test('full report: platforms, archive, hints and filtered links', () => {
+  const releases = [{ tag_name: 'v2.0', assets: [
+    { name: 'Demo.ipa', size: 2048, browser_download_url: 'https://github.com/acme/demo/releases/download/v2.0/Demo.ipa' },
+    { name: 'Demo-Android.apk', size: 4096, browser_download_url: 'https://github.com/acme/demo/releases/download/v2.0/Demo-Android.apk' },
+    { name: 'Demo-iOS.zip', size: 1024, browser_download_url: 'https://github.com/acme/demo/releases/download/v2.0/Demo-iOS.zip' }
+  ], body: 'Also on TestFlight.' }];
+  const readme = 'Get it on [App Store](https://apps.apple.com/us/app/demo/id123) or [Google Play](https://play.google.com/store/apps/details?id=x). Source: https://github.com/other/repo and https://example.com';
+  const report = Core.buildInstallReport(releases, readme, '');
+  assert.deepEqual(report.platforms.ios.map(x => x.name), ['Demo.ipa']);
+  assert.deepEqual(report.platforms.android.map(x => x.name), ['Demo-Android.apk']);
+  assert.deepEqual(report.archives.map(x => x.name), ['Demo-iOS.zip']);
+  assert.equal(report.hasIpa, true); assert.equal(report.packageCount, 2);
+  assert.deepEqual(report.hints.map(h => h.id), ['testflight', 'appstore', 'googleplay']);
+  assert.deepEqual(report.links.map(l => l.url), ['https://apps.apple.com/us/app/demo/id123', 'https://play.google.com/store/apps/details?id=x']);
+  assert.equal(report.links[0].display, 'apps.apple.com/us/app/demo/id123');
+});
+await test('no packages and no hints yields empty report', () => {
+  const report = Core.buildInstallReport([{ tag_name: 'v1', assets: [{ name: 'source.tar.gz', size: 10, browser_download_url: 'https://x/y' }], body: 'Bug fixes only' }], '# Readme\n\nJust text.', 'desc');
+  assert.equal(report.packageCount, 0); assert.equal(report.archives.length, 0); assert.equal(report.hints.length, 0); assert.equal(report.hasIpa, false);
+});
+await test('iOS archive alone is not counted as an installable IPA', () => {
+  const report = Core.buildInstallReport([{ tag_name: 'v1', assets: [{ name: 'Demo-iOS.zip', size: 100, browser_download_url: 'https://x/ios.zip' }] }], '', '');
+  assert.equal(report.hasIpa, false); assert.equal(report.packageCount, 0); assert.equal(report.archives.length, 1);
+});
+
+// ── Favorites, recent, storage restoration ───────────────────────────────────────────────────────
+group('persistence');
+await test('favorites export → import round trip', () => {
+  const exported = Core.serializeFavorites(['acme/demo', 'acme/demo', 'owner/repo', 'invalid', { id: 'x/y' }]);
+  assert.equal(exported, '["acme/demo","owner/repo","x/y"]');
+  const parsed = Core.parseFavorites(exported);
+  assert.equal(parsed.ok, true); assert.deepEqual(parsed.ids, ['acme/demo', 'owner/repo', 'x/y']);
+});
+await test('favorites import rejects junk and accepts wrapped objects', () => {
+  assert.equal(Core.parseFavorites('').ok, false);
+  assert.equal(Core.parseFavorites('{broken').error, 'JSON 格式无效');
+  assert.equal(Core.parseFavorites('[1,2,3]').ok, false);
+  assert.equal(Core.parseFavorites('{"not":"a list"}').ok, false);
+  assert.deepEqual(Core.parseFavorites('{"favorites":["a/b",{"id":"c/d"},"c/d","bad"]}').ids, ['a/b', 'c/d']);
+});
+await test('recent list moves duplicates to front and caps length', () => {
+  const a = { id: 'a/one' }, b = { id: 'b/two' }, c = { id: 'c/three' };
+  let list = Core.pushRecent([], a); assert.deepEqual(list.map(x => x.id), ['a/one']);
+  list = Core.pushRecent(list, b); assert.deepEqual(list.map(x => x.id), ['b/two', 'a/one']);
+  list = Core.pushRecent(list, a); assert.deepEqual(list.map(x => x.id), ['a/one', 'b/two']);
+  list = Core.pushRecent(list, a); assert.equal(list.length, 2, 'no duplicate');
+  list = Core.pushRecent(list, c, 2); assert.deepEqual(list.map(x => x.id), ['c/three', 'a/one']);
+});
+await test('restoreMemory reads a complete legacy 1.0.2 localStorage snapshot', () => {
+  const legacy = {
+    'ss-theme': 'light', 'ss-accent': 'purple', 'ss-font': 'large', 'ss-layout': 'grid', 'ss-autoreadme': '0', 'ss-autocheckfav': '1', 'ss-onboarded': '1',
+    'ss-favs': JSON.stringify(['clashbk/clash', 'morluto/rea', 'clashbk/clash', 'bad entry']),
+    'ss-seen': JSON.stringify({ 'morluto/rea': 1797778085174 }),
+    'ss-recent': JSON.stringify([{ id: 'morluto/rea', owner: 'morluto', repo: 'rea', name: 'rea', stars: 505330, category: 'ai', desc: 'Reverse engineer anything' }]),
+    'ss-tags': JSON.stringify({ seen: { 'morluto/rea': 'rea-agents-7.2.0' }, latest: { 'morluto/rea': 'rea-agents-7.3.0' } }),
+    'ss-ipa-res': JSON.stringify({ 'morluto/rea': false }), 'ss-rel-count': JSON.stringify({ 'morluto/rea': 20 }),
+    'ss-releases-cache': JSON.stringify({ 'morluto/rea': [{ tag_name: 'rea-agents-7.2.0', assets: [] }] }),
+    'ss-readme-cache': JSON.stringify({ 'morluto/rea': '# REA\n\nREADME text' }),
+    'ss-search-stats': JSON.stringify({ total: 1, items: [{ q: 'clash', count: 1, ts: 1797777934867 }] }),
+    'ss-searched': JSON.stringify(['clash']), 'ss-mirror': JSON.stringify('https://mirror.example/')
+  };
+  const mem = Core.restoreMemory(legacy);
+  assert.equal(mem.theme, 'light'); assert.equal(mem.accent, 'purple'); assert.equal(mem.font, 'large'); assert.equal(mem.layout, 'grid');
+  assert.equal(mem.autoReadme, false); assert.equal(mem.autoCheckFavorites, true); assert.equal(mem.onboarded, true);
+  assert.deepEqual(mem.favorites, ['clashbk/clash', 'morluto/rea']);
+  assert.equal(mem.recent[0].id, 'morluto/rea'); assert.equal(mem.recent[0].stars, 505330);
+  assert.equal(mem.seen['morluto/rea'], 1797778085174);
+  assert.equal(mem.tags.seen['morluto/rea'], 'rea-agents-7.2.0'); assert.equal(mem.tags.latest['morluto/rea'], 'rea-agents-7.3.0');
+  assert.equal(mem.ipaResults['morluto/rea'], false); assert.equal(mem.releaseCounts['morluto/rea'], 20);
+  assert.equal(mem.releasesCache['morluto/rea'][0].tag_name, 'rea-agents-7.2.0');
+  assert.equal(mem.readmeCache['morluto/rea'], '# REA\n\nREADME text');
+  assert.equal(mem.searchStats.total, 1); assert.equal(mem.searchStats.items[0].q, 'clash'); assert.deepEqual(mem.searched, ['clash']);
+  assert.equal(mem.mirror, 'https://mirror.example/');
+});
+await test('restoreMemory defaults and corrupt values are safe', () => {
+  const mem = Core.restoreMemory({ 'ss-favs': '{not json', 'ss-recent': 'oops', 'ss-tags': '[]', 'ss-releases-cache': 'null', 'ss-search-stats': '{"total":"x","items":"bad"}', 'ss-accent': 'lime', 'ss-font': 'huge', 'ss-mirror': '' });
+  assert.equal(mem.theme, 'dark'); assert.equal(mem.accent, 'blue'); assert.equal(mem.font, 'normal'); assert.equal(mem.layout, 'list');
+  assert.equal(mem.autoReadme, true); assert.equal(mem.autoCheckFavorites, false); assert.equal(mem.onboarded, false);
+  assert.deepEqual(mem.favorites, []); assert.deepEqual(mem.recent, []); assert.deepEqual(mem.tags, { seen: {}, latest: {} });
+  assert.deepEqual(mem.releasesCache, {}); assert.equal(mem.searchStats.total, 0); assert.deepEqual(mem.searchStats.items, []);
+  assert.equal(mem.mirror, '');
+});
+
+// ── Summary ──────────────────────────────────────────────────────────────────────────────────────
+const passed = results.filter(r => r.ok).length;
+const failed = results.length - passed;
+const report = { generatedAt: new Date().toISOString(), suite: 'StarScout 1.0.1 clean-room Node vm regression', total: results.length, passed, failed, results };
+fs.writeFileSync(path.join(here, 'last-results.json'), JSON.stringify(report, null, 2) + '\n', 'utf8');
+console.log('\n' + passed + ' passed, ' + failed + ' failed, ' + results.length + ' total');
+process.exitCode = failed ? 1 : 0;

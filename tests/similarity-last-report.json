@@ -1,0 +1,125 @@
+﻿{
+    "at":  "2026-12-20T16:10:26.059Z",
+    "compareTo":  "\u003cexternal-baseline-dir\u003e",
+    "entries":  [
+                    {
+                        "label":  "Web/index.html",
+                        "newFile":  "StarScout/Web/index.html",
+                        "baselineFile":  "StarScout/Web/index.html",
+                        "newLongLines":  91,
+                        "oldLongLines":  201,
+                        "rawMatchedDistinct":  2,
+                        "rawOverlapPct":  2.2,
+                        "allowedUiOrApiLines":  1,
+                        "substantiveOverlapPct":  1.1,
+                        "substantiveExamples":  [
+                                                    "\u003ctitle\u003eStarScout\u003c/title\u003e"
+                                                ]
+                    },
+                    {
+                        "label":  "Web/styles.css",
+                        "newFile":  "StarScout/Web/styles.css",
+                        "baselineFile":  "StarScout/Web/styles.css",
+                        "newLongLines":  505,
+                        "oldLongLines":  455,
+                        "rawMatchedDistinct":  5,
+                        "rawOverlapPct":  0.99,
+                        "allowedUiOrApiLines":  0,
+                        "substantiveOverlapPct":  0.99,
+                        "substantiveExamples":  [
+                                                    "html, body { margin: 0; padding: 0; }",
+                                                    "-webkit-font-smoothing: antialiased;",
+                                                    "position: sticky; top: 0; z-index: 30;",
+                                                    "display: flex; align-items: center; gap: 9px;",
+                                                    "display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;"
+                                                ]
+                    },
+                    {
+                        "label":  "Web/data.js",
+                        "newFile":  "StarScout/Web/data.js",
+                        "baselineFile":  "StarScout/Web/data.js",
+                        "newLongLines":  155,
+                        "oldLongLines":  202,
+                        "rawMatchedDistinct":  2,
+                        "rawOverlapPct":  1.29,
+                        "allowedUiOrApiLines":  0,
+                        "substantiveOverlapPct":  1.29,
+                        "substantiveExamples":  [
+                                                    "if (n \u003e= 1000000) return (n / 1000000).toFixed(1).replace(/\\.0$/, \u0027\u0027) + \u0027m\u0027;",
+                                                    "if (n \u003e= 1000) return (n / 1000).toFixed(1).replace(/\\.0$/, \u0027\u0027) + \u0027k\u0027;"
+                                                ]
+                    },
+                    {
+                        "label":  "Web/app.js",
+                        "newFile":  "StarScout/Web/app.js",
+                        "baselineFile":  "StarScout/Web/app.js",
+                        "newLongLines":  1823,
+                        "oldLongLines":  1241,
+                        "rawMatchedDistinct":  0,
+                        "rawOverlapPct":  0,
+                        "allowedUiOrApiLines":  0,
+                        "substantiveOverlapPct":  0,
+                        "substantiveExamples":  [
+
+                                                ]
+                    },
+                    {
+                        "label":  "Swift native shell",
+                        "newFile":  "StarScout/WebConsoleController.swift",
+                        "baselineFile":  "StarScout/ContentView.swift",
+                        "newLongLines":  73,
+                        "oldLongLines":  86,
+                        "rawMatchedDistinct":  0,
+                        "rawOverlapPct":  0,
+                        "allowedUiOrApiLines":  0,
+                        "substantiveOverlapPct":  0,
+                        "substantiveExamples":  [
+
+                                                ]
+                    },
+                    {
+                        "label":  "Swift entry",
+                        "newFile":  "StarScout/StarScoutMain.swift",
+                        "baselineFile":  "StarScout/StarScoutApp.swift",
+                        "newLongLines":  5,
+                        "oldLongLines":  16,
+                        "rawMatchedDistinct":  0,
+                        "rawOverlapPct":  0,
+                        "allowedUiOrApiLines":  0,
+                        "substantiveOverlapPct":  0,
+                        "substantiveExamples":  [
+
+                                                ]
+                    },
+                    {
+                        "label":  "compare vs komi-store-ios",
+                        "newLongLines":  2652,
+                        "upstreamFiles":  6,
+                        "rawMatchedDistinct":  9,
+                        "rawOverlapPct":  0.34,
+                        "substantiveOverlapPct":  0.26,
+                        "substantiveExamples":  [
+                                                    "html, body { margin: 0; padding: 0; }",
+                                                    "-webkit-font-smoothing: antialiased;",
+                                                    "position: sticky; top: 0; z-index: 30;",
+                                                    "display: flex; align-items: center; gap: 9px;",
+                                                    "display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;",
+                                                    "if (n \u003e= 1000000) return (n / 1000000).toFixed(1).replace(/\\.0$/, \u0027\u0027) + \u0027m\u0027;",
+                                                    "if (n \u003e= 1000) return (n / 1000).toFixed(1).replace(/\\.0$/, \u0027\u0027) + \u0027k\u0027;"
+                                                ]
+                    },
+                    {
+                        "label":  "compare vs komi-store-kotlin-src",
+                        "newLongLines":  2652,
+                        "upstreamFiles":  1296,
+                        "rawMatchedDistinct":  0,
+                        "rawOverlapPct":  0,
+                        "substantiveOverlapPct":  0,
+                        "substantiveExamples":  [
+
+                                                ]
+                    }
+                ],
+    "substantiveOverlapPct":  0.3,
+    "rawOverlapPct":  0.34
+}

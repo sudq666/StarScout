@@ -1,0 +1,103 @@
+{
+  "generatedAt": "2026-12-21T02:27:11.043Z",
+  "total": 19,
+  "passed": 19,
+  "failed": 0,
+  "checks": [
+    {
+      "name": "every byId() reference resolves to an HTML or template id",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "dynamic template ids are unique where expected",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "search input exists",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "required layers exist",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "no legacy runtime element IDs were reused",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "CSS curly braces are balanced",
+      "ok": true,
+      "detail": "delta 0"
+    },
+    {
+      "name": "CSS parentheses are balanced",
+      "ok": true,
+      "detail": "delta 0"
+    },
+    {
+      "name": "CSS brackets are balanced",
+      "ok": true,
+      "detail": "delta 0"
+    },
+    {
+      "name": "CSS declares --font-scale scaling",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "CSS covers dark/light and four accents",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "only local scripts are loaded",
+      "ok": true,
+      "detail": "data.js, app.js"
+    },
+    {
+      "name": "only local stylesheet is loaded",
+      "ok": true,
+      "detail": "styles.css"
+    },
+    {
+      "name": "no remote CDN or @import in CSS",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "all manifest icons exist on disk",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "release label is 版本 1.0.1 · iOS 浏览版",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "no 1.0.2 version string remains in web code",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "all feature hooks are present",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "storage contract includes all ss-* keys",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "browser layer contains no old-brand mention in source comments",
+      "ok": true,
+      "detail": ""
+    }
+  ]
+}

@@ -1,0 +1,2989 @@
+/*
+ * StarScout 1.0.1 — clean-room browser layer.
+ *
+ * Original implementation authored from the 2026-12-20 rewrite brief, product screenshots and
+ * black-box behaviour notes. No older StarScout web code or third-party project code is reused.
+ * The file has two layers:
+ *   1) StarScoutCore — side-effect-light logic that is exercised directly by the Node test suite.
+ *   2) The UIKit-free browser controller that renders the local WKWebView experience.
+ */
+(function (globalScope) {
+  'use strict';
+
+  var Catalog = globalScope.StarScoutData;
+  if (!Catalog) throw new Error('StarScoutData must be loaded before app.js');
+
+  // ─────────────────────────────────────────────────────────────────────────────────────────────
+  // 0. Storage contract and constants
+  // ─────────────────────────────────────────────────────────────────────────────────────────────
+  var STORAGE_KEYS = Object.freeze({
+    theme: 'ss-theme', accent: 'ss-accent', favorites: 'ss-favs', font: 'ss-font', layout: 'ss-layout',
+    autoReadme: 'ss-autoreadme', autoCheckFavorites: 'ss-autocheckfav', seen: 'ss-seen', recent: 'ss-recent',
+    tags: 'ss-tags', ipaResults: 'ss-ipa-res', releaseCounts: 'ss-rel-count', searchStats: 'ss-search-stats',
+    releasesCache: 'ss-releases-cache', readmeCache: 'ss-readme-cache', onboarded: 'ss-onboarded',
+    mirror: 'ss-mirror', favoriteLastCheck: 'ss-fav-lastcheck', searched: 'ss-searched',
+    trCache: 'ss-tr-cache'
+  });
+
+  var ACCENT_ORDER = Object.freeze(['blue', 'teal', 'purple', 'orange']);
+  var ACCENT_LABELS = Object.freeze({ blue: '蓝', teal: '黛青', purple: '紫', orange: '橙' });
+  var FONT_SCALE = Object.freeze({ small: '0.90', normal: '1', large: '1.14' });
+  var FONT_ORDER = Object.freeze(['small', 'normal', 'large']);
+  var PLATFORM_ORDER = Object.freeze(['ios', 'android', 'macos', 'windows', 'linux']);
+  var PLATFORM_LABELS = Object.freeze({ ios: 'iOS', android: 'Android', macos: 'macOS', windows: 'Windows', linux: 'Linux' });
+  var PLATFORM_MARKS = Object.freeze({ ios: '', android: '🤖', macos: '💻', windows: '🪟', linux: '🐧' });
+  var MIRROR_PRESETS = Object.freeze(['https://gh-proxy.com/', 'https://gh.llkk.cc/']);
+  var MIRROR_TTL_MS = 5 * 60 * 1000;
+  var RELEASE_CACHE_LIMIT = 12;
+  var README_CACHE_LIMIT = 20;
+  var README_NAMES = Object.freeze(['README.md', 'readme.md', 'Readme.md', 'README.MD', 'README.markdown', 'README.rst', 'README.txt']);
+  var SEARCH_HOT_WORDS = Object.freeze(['flutter', '代理', '播放器', '下载器', '笔记', 'terminal']);
+
+  // ─────────────────────────────────────────────────────────────────────────────────────────────
+  // 1. Small utilities
+  // ─────────────────────────────────────────────────────────────────────────────────────────────
+  function escapeHtml(value) {
+    return String(value == null ? '' : value)
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+  }
+
+  function escapeAttr(value) { return escapeHtml(value).replace(/`/g, '&#96;'); }
+
+  function formatDateStamp(value) {
+    var date = value ? new Date(value) : null;
+    if (!date || isNaN(date.getTime())) return '';
+    var m = String(date.getMonth() + 1).padStart(2, '0');
+    var d = String(date.getDate()).padStart(2, '0');
+    return date.getFullYear() + '-' + m + '-' + d;
+  }
+
+  function decodeBasicEntities(text) {
+    return String(text || '').replace(/&quot;/g, '"').replace(/&#39;|&apos;/g, "'")
+      .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+  }
+
+  function normaliseMirrorPrefix(raw) {
+    var prefix = String(raw || '').trim();
+    if (!prefix) return '';
+    if (!/^https?:\/\//i.test(prefix)) return '';
+    return prefix.endsWith('/') ? prefix : prefix + '/';
+  }
+
+  // ─────────────────────────────────────────────────────────────────────────────────────────────
+  // 2. Core: search / filtering / sorting
+  // ─────────────────────────────────────────────────────────────────────────────────────────────
+  function normaliseCategories(input) {
+    if (!input) return [];
+    if (input instanceof Set) return Array.from(input);
+    var list = Array.isArray(input) ? input : Object.keys(input);
+    return list.filter(function (k) { return k && k !== 'all'; });
+  }
+
+  function repositoryMatchesText(app, rawText) {
+    var text = String(rawText == null ? '' : rawText).trim().toLowerCase();
+    if (!text) return true;
+    var terms = text.split(/\s+/).filter(Boolean);
+    var haystack = [app.id, app.owner, app.repo, app.name, app.desc, app.category, app.lang]
+      .concat(Array.isArray(app.topics) ? app.topics : []).join(' ').toLowerCase();
+    return terms.every(function (term) { return haystack.indexOf(term) !== -1; });
+  }
+
+  function isExactIdentity(app, rawText) {
+    var q = String(rawText || '').trim().toLowerCase();
+    if (!q) return false;
+    return String(app.name || '').toLowerCase() === q || String(app.repo || '').toLowerCase() === q ||
+      String(app.id || '').toLowerCase() === q;
+  }
+
+  function compareApplications(sortKey) {
+    if (sortKey === 'updated') {
+      return function (a, b) {
+        var delta = (Number(a.updatedHours) || 0) - (Number(b.updatedHours) || 0);
+        if (delta !== 0) return delta;
+        return (Number(b.stars) || 0) - (Number(a.stars) || 0);
+      };
+    }
+    if (sortKey === 'name') {
+      return function (a, b) {
+        var delta = String(a.name || '').localeCompare(String(b.name || ''), 'en', { sensitivity: 'base' });
+        if (delta !== 0) return delta;
+        return (Number(b.stars) || 0) - (Number(a.stars) || 0);
+      };
+    }
+    return function (a, b) {
+      var delta = (Number(b.stars) || 0) - (Number(a.stars) || 0);
+      if (delta !== 0) return delta;
+      return String(a.name || '').localeCompare(String(b.name || ''), 'en', { sensitivity: 'base' });
+    };
+  }
+
+  /**
+   * Filter and sort a pool of application records without touching the network or the DOM.
+   * criteria: { text, categories, language, sortKey, requireRelease, requireIpa, hideSeen,
+   *             seenMap, ipaMap, releaseCountMap }
+   */
+  function filterSearchPool(pool, criteria) {
+    var opts = criteria || {};
+    var selected = normaliseCategories(opts.categories);
+    var selectedSet = new Set(selected);
+    var language = String(opts.language || 'all');
+    var sortKey = opts.sortKey === 'updated' || opts.sortKey === 'name' ? opts.sortKey : 'stars';
+    var seenMap = opts.seenMap || {};
+    var ipaMap = opts.ipaMap || {};
+    var releaseCountMap = opts.releaseCountMap || {};
+    var source = Array.isArray(pool) ? pool : [];
+    var filtered = source.filter(function (app) {
+      if (!app || !app.id) return false;
+      if (!repositoryMatchesText(app, opts.text)) return false;
+      if (selectedSet.size > 0 && !selectedSet.has(app.category)) return false;
+      if (language !== 'all' && String(app.lang || '—').toLowerCase() !== language.toLowerCase()) return false;
+      if (opts.requireRelease) {
+        var count = releaseCountMap[app.id] != null ? Number(releaseCountMap[app.id]) : Number(app.releases || 0);
+        if (!(count > 0)) return false;
+      }
+      if (opts.requireIpa) {
+        var hasIpa = ipaMap[app.id] != null ? ipaMap[app.id] === true : app.hasIpa === true;
+        if (!hasIpa) return false;
+      }
+      if (opts.hideSeen && Object.prototype.hasOwnProperty.call(seenMap, app.id)) return false;
+      return true;
+    });
+    var comparator = compareApplications(sortKey);
+    var queryText = String(opts.text || '').trim();
+    return filtered.slice().sort(function (a, b) {
+      if (queryText) {
+        var ea = isExactIdentity(a, queryText) ? 0 : 1;
+        var eb = isExactIdentity(b, queryText) ? 0 : 1;
+        if (ea !== eb) return ea - eb;
+      }
+      return comparator(a, b);
+    });
+  }
+
+  function nextSortKey(current, clicked) {
+    var key = clicked === 'updated' || clicked === 'name' || clicked === 'stars' ? clicked : 'stars';
+    if (key === 'stars') return 'stars';
+    return current === key ? 'stars' : key;
+  }
+
+  function searchFiltersAreDefault(box) {
+    if (!box) return true;
+    var cats = normaliseCategories(box.categories);
+    return cats.length === 0 && String(box.language || 'all') === 'all' &&
+      (!box.sortKey || box.sortKey === 'stars') && !box.requireRelease && !box.requireIpa && !box.hideSeen;
+  }
+
+  function registerSearchQuery(stats, query, atMs) {
+    var base = stats && typeof stats === 'object' ? stats : { total: 0, items: [] };
+    var items = Array.isArray(base.items) ? base.items.map(function (x) { return { q: x.q, count: x.count, ts: x.ts }; }) : [];
+    var q = String(query || '').trim();
+    if (!q) return { total: Number(base.total) || 0, items: items };
+    var total = (Number(base.total) || 0) + 1;
+    var stamp = Number(atMs) || Date.now();
+    var found = null;
+    for (var i = 0; i < items.length; i += 1) {
+      if (String(items[i].q).toLowerCase() === q.toLowerCase()) { found = items[i]; break; }
+    }
+    if (found) { found.count = (Number(found.count) || 0) + 1; found.ts = stamp; }
+    else items.push({ q: q, count: 1, ts: stamp });
+    return { total: total, items: items };
+  }
+
+  function mergeSearchPools(live, seeds) {
+    var seen = {};
+    var result = [];
+    (Array.isArray(live) ? live : []).concat(Catalog.SEED_CATALOG || []).forEach(function (app) {
+      if (!app || !app.id || seen[app.id]) return;
+      seen[app.id] = true;
+      result.push(app);
+    });
+    return result;
+  }
+
+  function languagesAcross(lists) {
+    var counts = {};
+    lists.forEach(function (list) {
+      (Array.isArray(list) ? list : []).forEach(function (app) {
+        var lang = app && app.lang && app.lang !== '—' ? String(app.lang) : '';
+        if (lang) counts[lang] = (counts[lang] || 0) + 1;
+      });
+    });
+    return Object.keys(counts).sort(function (a, b) { return counts[b] - counts[a] || a.localeCompare(b, 'en'); });
+  }
+
+  // ─────────────────────────────────────────────────────────────────────────────────────────────
+  // 3. Core: GitHub transport with deterministic errors + mirror fallback
+  // ─────────────────────────────────────────────────────────────────────────────────────────────
+  var ghMemo = new Map();
+
+  function makeGitHubError(kind, status, noRetry, cause) {
+    var err = new Error(kind === 'notfound' ? 'GitHub 仓库不存在' : (kind === 'ratelimit' ? 'GitHub API 限流' : '网络不可用'));
+    err.name = 'GitHubRequestError';
+    err.kind = kind;
+    err.status = Number(status) || 0;
+    err.noRetry = !!noRetry;
+    if (cause) err.cause = cause;
+    return err;
+  }
+
+  var Core = {
+    version: Catalog.RELEASE.version,
+    STORAGE_KEYS: STORAGE_KEYS,
+    ACCENT_ORDER: ACCENT_ORDER,
+    ACCENT_LABELS: ACCENT_LABELS,
+    FONT_SCALE: FONT_SCALE,
+    PLATFORM_ORDER: PLATFORM_ORDER,
+    PLATFORM_LABELS: PLATFORM_LABELS,
+    MIRROR_PRESETS: MIRROR_PRESETS,
+    README_NAMES: README_NAMES,
+    SEARCH_HOT_WORDS: SEARCH_HOT_WORDS,
+    RELEASE_CACHE_LIMIT: RELEASE_CACHE_LIMIT,
+    README_CACHE_LIMIT: README_CACHE_LIMIT,
+    // test seams
+    net: { fetchImpl: null, githubMs: 9000, readmeMs: 9000, probeMs: 3000, nativeTranslationMs: 15000, now: function () { return Date.now(); } },
+    ghMemo: ghMemo,
+    mirrorCache: null,
+    mirrorOverride: '',
+    translation: {
+      cache: Object.create(null),
+      offline: 'unknown', engine: 'none', seq: 0, waits: Object.create(null), onPrepared: null,
+      lastState: 'unknown', packMissing: false,
+      cacheDirty: false, persistTimer: null
+    }
+  };
+
+  function activeFetch() {
+    if (Core.net.fetchImpl) return Core.net.fetchImpl;
+    if (typeof globalScope.fetch === 'function') return globalScope.fetch.bind(globalScope);
+    if (typeof fetch === 'function') return fetch;
+    return null;
+  }
+
+  function fetchWithTimeout(target, options, timeoutMs) {
+    return new Promise(function (resolve, reject) {
+      var impl = activeFetch();
+      if (!impl) { reject(new Error('fetch unavailable')); return; }
+      var request = Object.assign({}, options || {});
+      var controller = null;
+      if (typeof AbortController !== 'undefined') {
+        controller = new AbortController();
+        request.signal = controller.signal;
+      }
+      var finished = false;
+      var timer = setTimeout(function () {
+        if (finished) return;
+        finished = true;
+        try { if (controller) controller.abort(); } catch (ignored) { /* noop */ }
+        reject(new Error('请求超时'));
+      }, timeoutMs);
+      Promise.resolve().then(function () { return impl(target, request); }).then(function (response) {
+        if (finished) return;
+        finished = true;
+        clearTimeout(timer);
+        resolve(response);
+      }, function (error) {
+        if (finished) return;
+        finished = true;
+        clearTimeout(timer);
+        reject(error);
+      });
+    });
+  }
+
+  Core.fetchWithTimeout = fetchWithTimeout;
+
+  function responseIsOk(res) {
+    if (!res) return false;
+    if (typeof res.ok === 'boolean') return res.ok;
+    var status = Number(res.status) || 0;
+    return status >= 200 && status < 300;
+  }
+
+  function readJsonResponse(res) {
+    try { return Promise.resolve(res.json()); }
+    catch (err) { return Promise.reject(err); }
+  }
+
+  function attemptGitHub(target) {
+    return fetchWithTimeout(target, { method: 'GET', headers: { Accept: 'application/vnd.github+json' } }, Core.net.githubMs)
+      .then(function (res) {
+        var status = Number(res && res.status) || 0;
+        if (responseIsOk(res)) {
+          return readJsonResponse(res).catch(function () { throw makeGitHubError('network', status || 502, false); });
+        }
+        if (status === 404) throw makeGitHubError('notfound', 404, true);
+        if (status === 403) throw makeGitHubError('ratelimit', 403, true);
+        if (status === 429) throw makeGitHubError('ratelimit', 429, false);
+        if (status >= 400 && status < 500) throw makeGitHubError('network', status, true);
+        throw makeGitHubError('network', status || 502, false);
+      }, function (err) {
+        if (err && err.kind) throw err;
+        throw makeGitHubError('network', 0, false, err);
+      });
+  }
+
+  /**
+   * Unified GitHub GET. Direct → 9s timeout. Retryable failures (network / 5xx / 429) fall back
+   * once to https://gh-proxy.com/<original URL>. Other 4xx responses stay deterministic.
+   * Successful JSON bodies are memoised for this session only.
+   */
+  Core.requestGitHub = function (url) {
+    if (!url) return Promise.reject(makeGitHubError('network', 0, true));
+    if (ghMemo.has(url)) return Promise.resolve(ghMemo.get(url));
+    return attemptGitHub(url).then(function (data) {
+      ghMemo.set(url, data);
+      return data;
+    }, function (directError) {
+      if (directError && directError.noRetry) throw directError;
+      var mirrorTarget = MIRROR_PRESETS[0] + url;
+      return attemptGitHub(mirrorTarget).then(function (data) {
+        ghMemo.set(url, data);
+        return data;
+      }, function (mirrorError) {
+        if (directError && directError.kind === 'ratelimit') throw directError;
+        if (mirrorError && (mirrorError.kind === 'ratelimit' || mirrorError.kind === 'notfound')) throw mirrorError;
+        if (directError && directError.kind === 'notfound') throw directError;
+        throw makeGitHubError('network', (mirrorError && mirrorError.status) || (directError && directError.status) || 0, true);
+      });
+    });
+  };
+
+  Core.apiRepo = function (repoId) {
+    return Core.requestGitHub('https://api.github.com/repos/' + String(repoId));
+  };
+
+  Core.apiSearch = function (query, options) {
+    var opt = options || {};
+    var sort = opt.sort || 'stars';
+    var order = opt.order || 'desc';
+    var perPage = Number(opt.perPage) || 30;
+    var url = 'https://api.github.com/search/repositories?q=' + encodeURIComponent(query) +
+      '&sort=' + encodeURIComponent(sort) + '&order=' + encodeURIComponent(order) + '&per_page=' + perPage;
+    return Core.requestGitHub(url);
+  };
+
+  Core.apiReleases = function (repoId) {
+    return Core.requestGitHub('https://api.github.com/repos/' + String(repoId) + '/releases?per_page=20');
+  };
+
+  Core.apiUserRepos = function (owner) {
+    return Core.requestGitHub('https://api.github.com/users/' + encodeURIComponent(String(owner)) + '/repos?per_page=100&sort=updated');
+  };
+
+  Core.discoveryRequest = function (kind, nowMs) {
+    var now = Number(nowMs) || Date.now();
+    function daysAgo(days) { return new Date(now - days * 86400000).toISOString().slice(0, 10); }
+    if (kind === 'fresh') return { query: 'created:>' + daysAgo(45) + ' stars:>10', sort: 'stars', order: 'desc', perPage: 30 };
+    if (kind === 'updated') return { query: 'pushed:>' + daysAgo(3) + ' stars:>250', sort: 'updated', order: 'desc', perPage: 30 };
+    return { query: 'stars:>10000', sort: 'stars', order: 'desc', perPage: 30 };
+  };
+
+  Core.discover = function (kind, nowMs) {
+    var spec = Core.discoveryRequest(kind, nowMs);
+    return Core.apiSearch(spec.query, { sort: spec.sort, order: spec.order, perPage: spec.perPage }).then(function (payload) {
+      var items = payload && Array.isArray(payload.items) ? payload.items : [];
+      var now = Number(nowMs) || Date.now();
+      return items.map(function (raw) { return Catalog.toApplicationRecord(raw, now); });
+    });
+  };
+
+  Core.searchRepositories = function (query, language) {
+    var text = String(query || '').trim();
+    var reference = Catalog.parseRepositoryReference(text);
+    if (reference) {
+      return Core.apiRepo(reference.owner + '/' + reference.repo).then(function (raw) {
+        return raw ? [Catalog.toApplicationRecord(raw, Core.net.now())] : [];
+      });
+    }
+    var expression = text;
+    if (language && language !== 'all') expression += ' language:"' + String(language).replace(/"/g, '') + '"';
+    return Core.apiSearch(expression, { sort: 'stars', order: 'desc', perPage: 30 }).then(function (payload) {
+      var items = payload && Array.isArray(payload.items) ? payload.items : [];
+      return items.map(function (raw) { return Catalog.toApplicationRecord(raw, Core.net.now()); });
+    });
+  };
+
+  Core.fetchReadmeDocument = function (app, options) {
+    var opt = options || {};
+    var branch = opt.branch || app.version || 'main';
+    var names = README_NAMES.slice();
+    var index = 0;
+    function next() {
+      if (index >= names.length) return Promise.resolve(null);
+      var name = names[index];
+      index += 1;
+      var url = 'https://raw.githubusercontent.com/' + encodeURIComponent(app.owner) + '/' + encodeURIComponent(app.repo) +
+        '/' + encodeURIComponent(branch) + '/' + name;
+      return fetchWithTimeout(url, { method: 'GET', cache: 'no-store' }, Core.net.readmeMs).then(function (res) {
+        var status = Number(res && res.status) || 0;
+        if (responseIsOk(res) || status === 200) {
+          return res.text();
+        }
+        return next();
+      }, function () { return next(); });
+    }
+    return next();
+  };
+
+  // ─────────────────────────────────────────────────────────────────────────────────────────────
+  // 4. Core: mirrors
+  // ─────────────────────────────────────────────────────────────────────────────────────────────
+  Core.setMirrorOverride = function (value) {
+    Core.mirrorOverride = normaliseMirrorPrefix(value);
+    Core.mirrorCache = null;
+  };
+
+  Core.mirrorOptions = function () {
+    if (Core.mirrorOverride) return [Core.mirrorOverride];
+    return MIRROR_PRESETS.slice();
+  };
+
+  Core.mirrorLink = function (prefix, originalUrl) {
+    return normaliseMirrorPrefix(prefix) + String(originalUrl || '');
+  };
+
+  Core.probeMirror = function (prefix) {
+    var target = normaliseMirrorPrefix(prefix);
+    if (!target) return Promise.reject(new Error('无效的镜像地址'));
+    return fetchWithTimeout(target, { method: 'GET', mode: 'no-cors', cache: 'no-store' }, Core.net.probeMs).then(function (res) {
+      if (res && typeof res.type === 'undefined' && res.status === 0) return true;
+      return true;
+    });
+  };
+
+  Core.resetMirror = function () { Core.mirrorCache = null; };
+
+  /**
+   * Race all candidates; first probe to succeed wins and is cached five minutes.
+   * If every probe fails, the primary preset is returned as fallback.
+   */
+  Core.pickMirror = function () {
+    var now = Core.net.now();
+    if (Core.mirrorOverride) return Promise.resolve(Core.mirrorOverride);
+    if (Core.mirrorCache && now - Core.mirrorCache.at < MIRROR_TTL_MS) return Promise.resolve(Core.mirrorCache.prefix);
+    var candidates = Core.mirrorOptions();
+    return new Promise(function (resolve) {
+      var remaining = candidates.length;
+      var settled = false;
+      candidates.forEach(function (candidate) {
+        Core.probeMirror(candidate).then(function () {
+          if (settled) return;
+          settled = true;
+          Core.mirrorCache = { prefix: candidate, at: Core.net.now() };
+          resolve(candidate);
+        }, function () {
+          remaining -= 1;
+          if (remaining === 0 && !settled) {
+            settled = true;
+            var fallback = candidates[0] || MIRROR_PRESETS[0];
+            Core.mirrorCache = { prefix: fallback, at: Core.net.now() };
+            resolve(fallback);
+          }
+        });
+      });
+    });
+  };
+
+  // ─────────────────────────────────────────────────────────────────────────────────────────────
+  // 5. Core: translation (device offline only) with code-block protection
+  // ─────────────────────────────────────────────────────────────────────────────────────────────
+  var TRANSLATION_CACHE_LIMIT = 300;
+
+  Core.resetTranslation = function () {
+    Core.translation.cache = Object.create(null);
+    Core.translation.waits = Object.create(null);
+    Core.translation.engine = 'none';
+    Core.translation.packMissing = false;
+    Core.translation.lastState = 'unknown';
+    Core.translation.cacheDirty = false;
+  };
+
+  // ── Native bridge ─────────────────────────────────────────────────────────────────────────────
+  // Inside the iOS shell the page hands translation to native code: Apple's on-device engine only
+  // (works with no network, no proxy, no quota). No online provider is used; if the
+  // shell is absent or the offline pack cannot answer, the original text is kept instead of
+  // calling any remote service.
+
+  function nativeBridge() {
+    var scope = globalScope || {};
+    var kit = scope.webkit;
+    return (scope.__STAR_BRIDGE__ && kit && kit.messageHandlers && kit.messageHandlers.starTranslate) || null;
+  }
+  Core.nativeBridge = nativeBridge;
+
+  function loadTranslationCache() {
+    var stored = readJson(STORAGE_KEYS.trCache, null);
+    if (!stored || typeof stored !== 'object') return;
+    Object.keys(stored).forEach(function (key) {
+      if (typeof stored[key] === 'string' && stored[key]) Core.translation.cache[key] = stored[key];
+    });
+  }
+
+  function flushTranslationCache() {
+    if (!Core.translation.cacheDirty) return;
+    Core.translation.cacheDirty = false;
+    var keys = Object.keys(Core.translation.cache);
+    if (keys.length > TRANSLATION_CACHE_LIMIT) {
+      keys.slice(0, keys.length - TRANSLATION_CACHE_LIMIT).forEach(function (key) { delete Core.translation.cache[key]; });
+      keys = Object.keys(Core.translation.cache);
+    }
+    var snapshot = Object.create(null);
+    keys.forEach(function (key) { snapshot[key] = Core.translation.cache[key]; });
+    writeJson(STORAGE_KEYS.trCache, snapshot);
+  }
+
+  function rememberTranslation(key, value) {
+    Core.translation.cache[key] = value;
+    Core.translation.cacheDirty = true;
+    if (Core.translation.persistTimer || typeof setTimeout !== 'function') return;
+    Core.translation.persistTimer = setTimeout(function () {
+      Core.translation.persistTimer = null;
+      flushTranslationCache();
+    }, 400);
+  }
+  Core.rememberTranslation = rememberTranslation;
+
+  /** Ask native to translate; resolves null when the shell is absent, busy or fails. */
+  function nativeTranslate(text) {
+    return new Promise(function (resolve) {
+      var bridge = nativeBridge();
+      if (!bridge) { resolve(null); return; }
+      var id = 'tr' + (Core.translation.seq += 1);
+      var settled = false;
+      var timer = null;
+      var finish = function (value) {
+        if (settled) return;
+        settled = true;
+        if (timer) clearTimeout(timer);
+        delete Core.translation.waits[id];
+        resolve(value);
+      };
+      timer = setTimeout(function () { finish(null); }, Core.net.nativeTranslationMs || 15000);
+      Core.translation.waits[id] = function (payload) {
+        var st = payload && payload.state ? String(payload.state) : null;
+        if (st) { Core.translation.lastState = st; Core.translation.offline = st; }
+        if (payload && payload.ok === false && payload.state === 'needs-download') {
+          Core.translation.packMissing = true;
+        }
+        finish(payload && payload.ok && payload.text ? String(payload.text) : null);
+      };
+      try {
+        bridge.postMessage({ action: 'translate', id: id, text: String(text == null ? '' : text) });
+      } catch (err) {
+        finish(null);
+      }
+    });
+  }
+  Core.nativeTranslate = nativeTranslate;
+
+  function requestTranslationStatus() {
+    var bridge = nativeBridge();
+    if (!bridge) return;
+    try { bridge.postMessage({ action: 'status' }); } catch (err) { /* noop */ }
+  }
+
+  /** Trigger the system language-pack download; resolves true once the pair is usable. */
+  function prepareOfflinePack() {
+    var bridge = nativeBridge();
+    if (!bridge) { if (uiReady()) showToast('当前环境不支持离线翻译'); return Promise.resolve(false); }
+    return new Promise(function (resolve) {
+      Core.translation.onPrepared = function (ok) { resolve(!!ok); };
+      try { bridge.postMessage({ action: 'prepare' }); }
+      catch (err) { Core.translation.onPrepared = null; resolve(false); }
+    });
+  }
+  Core.prepareOfflinePack = prepareOfflinePack;
+
+  /** Re-probe the offline pack state through the native bridge; resolves the current state. */
+  Core.refreshTranslationState = function () {
+    var bridge = nativeBridge();
+    if (!bridge) return Promise.resolve(Core.translation.offline);
+    var before = Core.translation.offline;
+    requestTranslationStatus();
+    return new Promise(function (resolve) {
+      var deadline = Date.now() + 2500;
+      (function poll() {
+        if (Core.translation.offline !== before || Date.now() > deadline) { resolve(Core.translation.offline); return; }
+        if (typeof setTimeout !== 'function') { resolve(Core.translation.offline); return; }
+        setTimeout(poll, 60);
+      })();
+    });
+  };
+
+  /** Wait until the README document currently being loaded has settled (ready / error / disabled). */
+  function ensureReadmeReady() {
+    var d = runtime.detail;
+    return d.readmePromise ? d.readmePromise : Promise.resolve();
+  }
+  Core.ensureReadmeReady = ensureReadmeReady;
+
+  function clearTranslationCache() {
+    Core.translation.cache = Object.create(null);
+    Core.translation.cacheDirty = false;
+    writeJson(STORAGE_KEYS.trCache, {});
+    if (uiReady() && runtime && runtime.view === 'settings') renderSettings();
+  }
+  Core.clearTranslationCache = clearTranslationCache;
+
+  var ENGINE_LABELS = { apple: '设备端离线', none: '未使用' };
+
+  /** The pure-logic test harness runs without a DOM, so every UI side effect checks first. */
+  function uiReady() {
+    return typeof document !== 'undefined' && !!document && typeof document.getElementById === 'function';
+  }
+  Core.uiReady = uiReady;
+
+  function engineLabel(key) {
+    return ENGINE_LABELS[key || Core.translation.engine] || '未使用';
+  }
+  Core.engineLabel = engineLabel;
+
+  // Replies from native arrive as one object per call.
+  globalScope.__STAR_NATIVE_TRANSLATION__ = function (payload) {
+    if (!payload || typeof payload !== 'object') return;
+    if (payload.type === 'result') {
+      var waiter = Core.translation.waits[payload.id];
+      if (typeof waiter === 'function') waiter(payload);
+      if (payload.state) Core.translation.offline = payload.state;
+      if (payload.ok && payload.engine && payload.engine !== 'inline') {
+        Core.translation.engine = payload.engine;
+        if (uiReady() && runtime && runtime.view === 'settings') renderSettings();
+      }
+      return;
+    }
+    if (payload.type === 'status') {
+      Core.translation.offline = payload.state || 'unknown';
+      if (uiReady() && runtime && runtime.view === 'settings') renderSettings();
+      return;
+    }
+    if (payload.type === 'prepared') {
+      Core.translation.offline = payload.state || Core.translation.offline;
+      var settle = Core.translation.onPrepared;
+      Core.translation.onPrepared = null;
+      if (typeof settle === 'function') { try { settle(!!payload.ok); } catch (ignored) { /* noop */ } }
+      if (uiReady()) showToast(payload.ok ? '离线翻译语言包已就绪' : '语言包未能下载，将保留原文');
+      if (uiReady() && runtime && runtime.view === 'settings') renderSettings();
+    }
+  };
+
+  /** Description-sized text: the on-device engine only; no remote fallback. */
+  Core.translatePlain = function (text) {
+    var source = String(text == null ? '' : text).trim();
+    if (!source) return Promise.resolve('');
+    var cacheKey = 'plain:' + source;
+    if (Core.translation.cache[cacheKey]) return Promise.resolve(Core.translation.cache[cacheKey]);
+    return nativeTranslate(source).then(function (viaNative) {
+      if (!viaNative) return null;
+      rememberTranslation(cacheKey, viaNative);
+      return viaNative;
+    });
+  };
+
+  /** A single README chunk: the on-device engine only; the original chunk is kept on failure. */
+  Core.translateChunk = function (chunk) {
+    var text = String(chunk == null ? '' : chunk);
+    if (!text.trim()) return Promise.resolve(text);
+    var cacheKey = 'chunk:' + text;
+    if (Core.translation.cache[cacheKey] !== undefined) return Promise.resolve(Core.translation.cache[cacheKey]);
+    return nativeTranslate(text).then(function (viaNative) {
+      var finalText = viaNative == null ? text : viaNative;
+      rememberTranslation(cacheKey, finalText);
+      return finalText;
+    });
+  };
+
+  /** Split prose into <=maxLength chunks while preserving every original character. */
+  function sliceIntoChunks(text, maxLength) {
+    var limit = Number(maxLength) || 1000;
+    if (text.length <= limit) return text ? [text] : [];
+    var chunks = [];
+    var cursor = 0;
+    while (cursor < text.length) {
+      var end = Math.min(text.length, cursor + limit);
+      if (end < text.length) {
+        var newline = text.lastIndexOf('\n', end - 1);
+        var space = text.lastIndexOf(' ', end - 1);
+        var preferred = Math.max(newline, space);
+        if (preferred > cursor + Math.floor(limit * 0.45)) end = preferred + (text[preferred] === '\n' ? 1 : 0);
+      }
+      chunks.push(text.slice(cursor, end));
+      cursor = end;
+    }
+    return chunks;
+  }
+  Core.sliceIntoChunks = sliceIntoChunks;
+
+  /** Fenced code blocks stay verbatim; only surrounding prose is sent to translation. */
+  function splitCodeAndProse(markdown) {
+    var text = String(markdown || '');
+    var pattern = /^(?:[ \t]*)(```|~~~)[^\n]*\n[\s\S]*?^[ \t]*\1[ \t]*$/gm;
+    var segments = [];
+    var last = 0;
+    var match;
+    while ((match = pattern.exec(text)) !== null) {
+      if (match.index > last) segments.push({ code: false, text: text.slice(last, match.index) });
+      segments.push({ code: true, text: match[0] });
+      last = pattern.lastIndex;
+    }
+    if (last < text.length) segments.push({ code: false, text: text.slice(last) });
+    return segments;
+  }
+  // The line-anchored fence regex above only matches when the closing fence sits on its own line;
+  // fall back to a plain scan so the markdown structure is never reordered or dropped.
+  function splitMarkdownSegments(markdown) {
+    var segments = splitCodeAndProse(markdown);
+    if (segments.length === 1) return segments;
+    var rebuilt = segments.map(function (seg) { return seg.text; }).join('');
+    if (rebuilt !== String(markdown || '')) return [{ code: false, text: String(markdown || '') }];
+    return segments;
+  }
+  Core.splitCodeAndProse = splitCodeAndProse;
+
+  Core.translateMarkdown = function (markdown, onProgress) {
+    var source = String(markdown || '');
+    if (!source.trim()) return Promise.resolve(source);
+    var cacheKey = 'markdown:' + source;
+    if (Core.translation.cache[cacheKey] !== undefined) return Promise.resolve(Core.translation.cache[cacheKey]);
+    var segments = splitMarkdownSegments(source);
+    var plan = segments.map(function (seg) {
+      return { code: seg.code, raw: seg.text, chunks: seg.code ? [] : sliceIntoChunks(seg.text, 1000) };
+    });
+    var total = plan.reduce(function (sum, item) { return sum + item.chunks.length; }, 0);
+    var done = 0;
+    var output = [];
+    var queue = Promise.resolve();
+    plan.forEach(function (item) {
+      if (item.code || item.chunks.length === 0) { output.push(item.raw); return; }
+      item.chunks.forEach(function (chunk) {
+        queue = queue.then(function () {
+          // Language pack missing: stop sending chunks, keep the original text, do not spin the progress.
+          if (Core.translation.packMissing) { output.push(chunk); return; }
+          return Core.translateChunk(chunk).then(function (translated) {
+            output.push(translated);
+            done += 1;
+            if (typeof onProgress === 'function') {
+              try { onProgress(done, total); } catch (ignored) { /* noop */ }
+            }
+          });
+        });
+      });
+    });
+    return queue.then(function () {
+      var joined = output.join('');
+      // Do not cache a pack-missing result; the next attempt should retry once the pack is downloaded.
+      if (!Core.translation.packMissing) Core.translation.cache[cacheKey] = joined;
+      return joined;
+    });
+  };
+
+  // ─────────────────────────────────────────────────────────────────────────────────────────────
+  // 6. Core: Markdown → safe HTML
+  // ─────────────────────────────────────────────────────────────────────────────────────────────
+  function resolveLinkTarget(rawHref, context) {
+    var href = decodeBasicEntities(String(rawHref || '').trim());
+    if (!href) return '';
+    if (/^(https?:|mailto:)/i.test(href)) return href;
+    if (href.charAt(0) === '#') return href;
+    if (/^\s*javascript:/i.test(href) || /^\s*data:/i.test(href) || /^\s*vbscript:/i.test(href)) return '';
+    var ctx = context || {};
+    if (href.slice(0, 2) === '//') return 'https:' + href;
+    if (!ctx.base) return '';
+    if (href.charAt(0) === '/') return 'https://github.com' + href;
+    return ctx.base + href.replace(/^\.\//, '');
+  }
+
+  function renderInline(source, context) {
+    var text = escapeHtml(source);
+    var codes = [];
+    text = text.replace(/`([^`\n]+)`/g, function (match, inner) {
+      codes.push('<code>' + inner + '</code>');
+      return '\u0001K' + (codes.length - 1) + '\u0001';
+    });
+    text = text.replace(/!\[([^\]]*)\]\(([^)\s]+)(?:\s+&quot;[^&]*&quot;)?\)/g, function (match, alt, href) {
+      var resolved = resolveLinkTarget(href, context);
+      if (!/^https?:\/\//i.test(resolved)) return alt;
+      return '<img src="' + escapeAttr(resolved) + '" alt="' + escapeAttr(decodeBasicEntities(alt)) + '" loading="lazy">';
+    });
+    text = text.replace(/\[([^\]]+)\]\(([^)\s]+)(?:\s+&quot;[^&]*&quot;)?\)/g, function (match, label, href) {
+      var resolved = resolveLinkTarget(href, context);
+      if (!resolved) return label;
+      return '<a href="' + escapeAttr(resolved) + '" target="_blank" rel="noopener noreferrer">' + label + '</a>';
+    });
+    text = text.replace(/(^|[\s(])((?:https?:\/\/)[^\s<)]+)/g, function (match, lead, url) {
+      var clean = url.replace(/[.,;:!?]+$/, '');
+      var tail = url.slice(clean.length);
+      return lead + '<a href="' + escapeAttr(clean) + '" target="_blank" rel="noopener noreferrer">' + clean + '</a>' + tail;
+    });
+    text = text.replace(/\*\*\*([^*]+)\*\*\*/g, '<strong><em>$1</em></strong>');
+    text = text.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+    text = text.replace(/__([^_]+)__/g, '<strong>$1</strong>');
+    text = text.replace(/(^|[^*])\*([^*\n]+)\*/g, '$1<em>$2</em>');
+    text = text.replace(/~~([^~]+)~~/g, '<del>$1</del>');
+    text = text.replace(/\u0001K(\d+)\u0001/g, function (match, idx) { return codes[Number(idx)] || ''; });
+    return text;
+  }
+
+  function isHorizontalRule(line) { return /^\s{0,3}([-*_])\s*(?:\1\s*){2,}$/.test(line); }
+  function isFenceStart(line) { return /^\s{0,3}(```|~~~)/.test(line); }
+  function headingMatch(line) { return /^\s{0,3}(#{1,6})\s+(.*?)\s*#*\s*$/.exec(line); }
+  function listMatch(line) { return /^(\s*)([-*+]|\d+[.)])\s+(.*)$/.exec(line); }
+  function isQuote(line) { return /^\s{0,3}>\s?/.test(line); }
+  function startsBlock(line) { return isFenceStart(line) || headingMatch(line) || isHorizontalRule(line) || listMatch(line) || isQuote(line); }
+
+  function parseTableCells(line) {
+    var trimmed = line.trim().replace(/^\|/, '').replace(/\|$/, '');
+    return trimmed.split('|').map(function (cell) { return cell.trim(); });
+  }
+
+  /**
+   * README files often mix Markdown with small HTML fragments (centering divs, badges, tables).
+   * Convert harmless presentation HTML into its text/Markdown equivalent and drop the tags, so the
+   * renderer never shows literal markup nor injects raw HTML.
+   */
+  function softenHtmlFragment(fragment) {
+    var text = String(fragment || '');
+    text = text.replace(/<img\b[^>]*>/gi, function (tag) {
+      var src = /src\s*=\s*["']([^"']+)["']/i.exec(tag);
+      var alt = /alt\s*=\s*["']([^"']*)["']/i.exec(tag);
+      if (src && /^https?:\/\//i.test(src[1])) return '\n\n![' + (alt ? alt[1] : '') + '](' + src[1] + ')\n\n';
+      return alt ? alt[1] : '';
+    });
+    text = text.replace(/<a\b[^>]*href\s*=\s*["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi, function (match, href, label) {
+      return '[' + label + '](' + href + ')';
+    });
+    text = text.replace(/<br\s*\/?>/gi, '\n');
+    text = text.replace(/<\/(td|th)>/gi, ' ');
+    text = text.replace(/<li\b[^>]*>/gi, '\n- ');
+    text = text.replace(/<\/(p|div|h[1-6]|li|tr|summary|details|table|blockquote)>/gi, '\n\n');
+    text = text.replace(/<[^>]+>/g, '');
+    text = text.replace(/&nbsp;/gi, ' ').replace(/&quot;/gi, '"').replace(/&#39;|&apos;/gi, "'")
+      .replace(/&lt;/gi, '<').replace(/&gt;/gi, '>').replace(/&amp;/gi, '&');
+    return text;
+  }
+
+  function softenRawHtml(markdown) {
+    return splitMarkdownSegments(String(markdown || '')).map(function (segment) {
+      return segment.code ? segment.text : softenHtmlFragment(segment.text);
+    }).join('');
+  }
+
+  function renderMarkdown(markdown, context) {
+    var lines = softenRawHtml(markdown).replace(/\r\n?/g, '\n').split('\n');
+    var out = [];
+    var index = 0;
+    while (index < lines.length) {
+      var line = lines[index];
+      if (!line.trim()) { index += 1; continue; }
+
+      var fence = /^\s{0,3}(```|~~~)\s*([\w+-]*)/.exec(line);
+      if (fence) {
+        var marker = fence[1];
+        var language = fence[2] || '';
+        var codeLines = [];
+        index += 1;
+        while (index < lines.length && !new RegExp('^\\s{0,3}' + marker).test(lines[index])) {
+          codeLines.push(lines[index]);
+          index += 1;
+        }
+        if (index < lines.length) index += 1;
+        out.push('<pre class="st-code"><code' + (language ? ' class="lang-' + escapeAttr(language) + '"' : '') + '>' +
+          escapeHtml(codeLines.join('\n')) + '</code></pre>');
+        continue;
+      }
+
+      var heading = headingMatch(line);
+      if (heading) {
+        var level = heading[1].length;
+        out.push('<h' + level + '>' + renderInline(heading[2], context) + '</h' + level + '>');
+        index += 1;
+        continue;
+      }
+
+      if (isHorizontalRule(line)) { out.push('<hr>'); index += 1; continue; }
+
+      if (line.indexOf('|') !== -1 && index + 1 < lines.length && /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)+\|?\s*$/.test(lines[index + 1])) {
+        var headers = parseTableCells(line);
+        index += 2;
+        var rows = [];
+        while (index < lines.length && lines[index].indexOf('|') !== -1 && lines[index].trim()) {
+          rows.push(parseTableCells(lines[index]));
+          index += 1;
+        }
+        var table = '<div class="st-table-scroll"><table><thead><tr>' +
+          headers.map(function (cell) { return '<th>' + renderInline(cell, context) + '</th>'; }).join('') +
+          '</tr></thead><tbody>' +
+          rows.map(function (cells) {
+            return '<tr>' + headers.map(function (unused, col) { return '<td>' + renderInline(cells[col] || '', context) + '</td>'; }).join('') + '</tr>';
+          }).join('') + '</tbody></table></div>';
+        out.push(table);
+        continue;
+      }
+
+      if (isQuote(line)) {
+        var quoteLines = [];
+        while (index < lines.length && isQuote(lines[index])) {
+          quoteLines.push(lines[index].replace(/^\s{0,3}>\s?/, ''));
+          index += 1;
+        }
+        out.push('<blockquote>' + renderInline(quoteLines.join(' '), context) + '</blockquote>');
+        continue;
+      }
+
+      var firstList = listMatch(line);
+      if (firstList) {
+        var ordered = /\d/.test(firstList[2]);
+        var items = [];
+        while (index < lines.length) {
+          var item = listMatch(lines[index]);
+          if (!item) break;
+          if (/\d/.test(item[2]) !== ordered) break;
+          var body = item[3];
+          index += 1;
+          while (index < lines.length && /^\s{2,}\S/.test(lines[index]) && !listMatch(lines[index])) {
+            body += ' ' + lines[index].trim();
+            index += 1;
+          }
+          var taskBox = /^\[([ xX])\]\s+(.*)$/.exec(body);
+          if (taskBox) body = '<span class="st-task">' + (taskBox[1].trim() ? '☑' : '☐') + '</span> ' + renderInline(taskBox[2], context);
+          else body = renderInline(body, context);
+          items.push('<li>' + body + '</li>');
+        }
+        out.push('<' + (ordered ? 'ol' : 'ul') + '>' + items.join('') + '</' + (ordered ? 'ol' : 'ul') + '>');
+        continue;
+      }
+
+      var paragraph = [line];
+      index += 1;
+      while (index < lines.length && lines[index].trim() && !startsBlock(lines[index])) {
+        if (lines[index].indexOf('|') !== -1 && index + 1 < lines.length && /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)+\|?\s*$/.test(lines[index + 1])) break;
+        paragraph.push(lines[index]);
+        index += 1;
+      }
+      out.push('<p>' + renderInline(paragraph.join(' '), context) + '</p>');
+    }
+    return out.join('\n');
+  }
+  Core.escapeHtml = escapeHtml;
+  Core.escapeAttr = escapeAttr;
+  Core.renderMarkdown = renderMarkdown;
+  Core.renderInline = renderInline;
+  Core.formatDateStamp = formatDateStamp;
+
+  // ─────────────────────────────────────────────────────────────────────────────────────────────
+  // 7. Core: install-package detection and release diagnostics
+  // ─────────────────────────────────────────────────────────────────────────────────────────────
+  function hasWord(text, word) {
+    return new RegExp('(^|[^a-z0-9])' + word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '([^a-z0-9]|$)').test(text);
+  }
+
+  /** Return ios/android/macos/windows/linux or null for an asset filename. */
+  function platformOfAsset(filename) {
+    var lower = String(filename || '').trim().toLowerCase();
+    if (!lower) return null;
+    if (/\.(ipa|tipa)$/.test(lower)) return 'ios';
+    if (/\.(apk|apks|aab)$/.test(lower)) return 'android';
+    if (/\.(dmg|pkg)$/.test(lower)) return 'macos';
+    if (/\.(exe|msi|msix|msixbundle)$/.test(lower)) return 'windows';
+    if (/\.(appimage|deb|rpm|flatpak|snap)$/.test(lower)) return 'linux';
+    if (hasWord(lower, 'android')) return 'android';
+    if (hasWord(lower, 'ios') || hasWord(lower, 'iphone') || hasWord(lower, 'ipad')) return 'ios';
+    if (hasWord(lower, 'macos') || hasWord(lower, 'osx') || hasWord(lower, 'darwin')) return 'macos';
+    if (hasWord(lower, 'windows') || hasWord(lower, 'win32') || hasWord(lower, 'win64') || hasWord(lower, 'win-x64') || hasWord(lower, 'win-arm64') || hasWord(lower, 'win64')) return 'windows';
+    if (hasWord(lower, 'linux') || hasWord(lower, 'ubuntu') || hasWord(lower, 'debian') || hasWord(lower, 'fedora')) return 'linux';
+    return null;
+  }
+
+  function looksLikeArchive(filename) {
+    return /\.(zip|tgz|tar\.gz|tar\.xz|tar\.bz2|7z|rar)$/i.test(String(filename || '').trim());
+  }
+
+  function groupReleaseAssets(assets) {
+    var groups = { ios: [], android: [], macos: [], windows: [], linux: [] };
+    var archives = [];
+    var seen = {};
+    (Array.isArray(assets) ? assets : []).forEach(function (asset) {
+      if (!asset) return;
+      var name = String(asset.name || '');
+      if (!name) return;
+      var platform = platformOfAsset(name);
+      var record = {
+        name: name,
+        size: Number(asset.size) || 0,
+        sizeLabel: Catalog.readableBytes(Number(asset.size) || 0),
+        url: String(asset.browser_download_url || asset.url || '')
+      };
+      if (!record.url) return;
+      if (platform === 'ios' && looksLikeArchive(name)) {
+        if (!seen['archive:' + name]) { seen['archive:' + name] = true; archives.push(record); }
+        return;
+      }
+      if (platform && groups[platform]) {
+        var key = platform + ':' + name;
+        if (!seen[key]) { seen[key] = true; groups[platform].push(record); }
+      }
+    });
+    return { groups: groups, archives: archives };
+  }
+
+  var INSTALL_SIGNALS = [
+    { id: 'testflight', label: 'TestFlight', platform: 'ios', pattern: /testflight/i, domains: ['testflight.apple.com'] },
+    { id: 'appstore', label: 'App Store（iOS）', platform: 'ios', pattern: /app\s*store|apps\.apple\.com|itunes\.apple\.com/i, domains: ['apps.apple.com', 'itunes.apple.com'] },
+    { id: 'altstore', label: 'AltStore / 侧载 / 自签名', platform: 'ios', pattern: /altstore|sideloadly|侧载|自签名|sideload/i, domains: ['altstore.io', 'faq.altstore.io', 'sideloadly.io'] },
+    { id: 'trollstore', label: 'TrollStore', platform: 'ios', pattern: /trollstore/i, domains: [] },
+    { id: 'jailbreak', label: '越狱源（Cydia / Sileo）', platform: 'ios', pattern: /越狱源|cydia|sileo|havoc\.app|packix|chariz/i, domains: ['cydia.saurik.com', 'havoc.app', 'repo.chariz.com'] },
+    { id: 'googleplay', label: 'Google Play', platform: 'android', pattern: /google\s*play|play\.google\.com/i, domains: ['play.google.com'] },
+    { id: 'fdroid', label: 'F-Droid', platform: 'android', pattern: /f-droid|f-droid\.org|fdroid/i, domains: ['f-droid.org', 'f-droid.org'] },
+    { id: 'msstore', label: 'Microsoft Store', platform: 'windows', pattern: /microsoft\s*store|apps\.microsoft\.com|ms-windows-store/i, domains: ['apps.microsoft.com', 'www.microsoft.com'] },
+    { id: 'homebrew', label: 'Homebrew', platform: 'macos', pattern: /homebrew|brew\s+install|formulae\.brew\.sh/i, domains: ['brew.sh', 'formulae.brew.sh'] },
+    { id: 'flathub', label: 'Flathub', platform: 'linux', pattern: /flathub|flathub\.org|flatpak\s+install/i, domains: ['flathub.org'] }
+  ];
+
+  function extractUrls(text) {
+    var found = [];
+    var re = /https?:\/\/[^\s<>"'`)\]]+/g;
+    var m;
+    while ((m = re.exec(String(text || ''))) !== null) {
+      var url = m[0].replace(/[.,;:!?]+$/, '');
+      found.push(url);
+    }
+    return found;
+  }
+
+  function collectInstallSignals(text) {
+    var source = String(text || '');
+    var hits = [];
+    INSTALL_SIGNALS.forEach(function (signal) {
+      if (signal.pattern.test(source)) hits.push({ id: signal.id, label: signal.label, platform: signal.platform });
+    });
+    return hits;
+  }
+
+  function collectInstallLinks(text, hints) {
+    var domains = [];
+    hints.forEach(function (hint) {
+      var signal = INSTALL_SIGNALS.filter(function (s) { return s.id === hint.id; })[0];
+      if (signal) domains = domains.concat(signal.domains || []);
+    });
+    if (!domains.length) return [];
+    var seen = {};
+    return extractUrls(text).filter(function (url) {
+      var lower = url.toLowerCase();
+      if (!domains.some(function (d) { return lower.indexOf('://' + d) !== -1 || lower.indexOf('://www.' + d) !== -1; })) return false;
+      if (seen[lower]) return false;
+      seen[lower] = true;
+      return true;
+    }).slice(0, 6).map(function (url) {
+      return { url: url, display: url.replace(/^https?:\/\//i, '').replace(/\/$/, '') };
+    });
+  }
+
+  /**
+   * Build the full report shown in #ipaCheck from release assets + free text (README/release notes).
+   * releases: newest first; readme: raw Markdown or ''.
+   */
+  function buildInstallReport(releases, readme, extraText) {
+    var list = Array.isArray(releases) ? releases : [];
+    var latest = list[0] || null;
+    var assets = latest && Array.isArray(latest.assets) ? latest.assets : [];
+    var grouped = groupReleaseAssets(assets);
+    var prose = [String(readme || ''), String(extraText || ''), latest && latest.body ? String(latest.body) : ''].join('\n');
+    var hints = collectInstallSignals(prose);
+    var links = collectInstallLinks(prose, hints);
+    return {
+      latest: latest,
+      platforms: grouped.groups,
+      archives: grouped.archives,
+      hints: hints,
+      links: links,
+      hasIpa: grouped.groups.ios.length > 0,
+      packageCount: PLATFORM_ORDER.reduce(function (sum, key) { return sum + grouped.groups[key].length; }, 0)
+    };
+  }
+  Core.platformOfAsset = platformOfAsset;
+  Core.looksLikeArchive = looksLikeArchive;
+  Core.groupReleaseAssets = groupReleaseAssets;
+  Core.collectInstallSignals = collectInstallSignals;
+  Core.buildInstallReport = buildInstallReport;
+
+  /** Map transport failure to copy for the releases sheet. */
+  function describeReleaseFailure(error) {
+    var kind = error && error.kind ? error.kind : (error && error.status === 404 ? 'notfound' : 'network');
+    if (kind === 'notfound') {
+      return { kind: 'notfound', title: '仓库不存在、已删除或已改名（404）', detail: 'GitHub 没有返回这个仓库的发布信息，无法重试镜像。', retry: false };
+    }
+    if (kind === 'ratelimit') {
+      return { kind: 'ratelimit', title: 'GitHub API 限流（403 / 429）', detail: '匿名接口额度暂时用尽，请稍后重试。', retry: true };
+    }
+    return { kind: 'network', title: '网络不可用', detail: '直连与加速镜像均未能取得发布信息，请检查网络后重试。', retry: true };
+  }
+  Core.describeReleaseFailure = describeReleaseFailure;
+
+  // ─────────────────────────────────────────────────────────────────────────────────────────────
+  // 8. Core: favorites import/export + assorted pure helpers
+  // ─────────────────────────────────────────────────────────────────────────────────────────────
+  function serializeFavorites(list) {
+    var ids = [];
+    var seen = {};
+    (Array.isArray(list) ? list : Array.from(list || [])).forEach(function (value) {
+      var id = typeof value === 'string' ? value.trim() : (value && typeof value.id === 'string' ? value.id.trim() : '');
+      if (id && /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(id) && !seen[id]) { seen[id] = true; ids.push(id); }
+    });
+    return JSON.stringify(ids);
+  }
+
+  function parseFavorites(text) {
+    var raw = String(text == null ? '' : text).trim();
+    if (!raw) return { ok: false, ids: [], error: '请粘贴收藏 JSON' };
+    var parsed;
+    try { parsed = JSON.parse(raw); } catch (err) { return { ok: false, ids: [], error: 'JSON 格式无效' }; }
+    var source = Array.isArray(parsed) ? parsed : (parsed && Array.isArray(parsed.favorites) ? parsed.favorites : null);
+    if (!source) return { ok: false, ids: [], error: '需要字符串数组，例如 ["owner/repo"]' };
+    var ids = [];
+    var seen = {};
+    source.forEach(function (entry) {
+      var candidate = typeof entry === 'string' ? entry.trim() : (entry && typeof entry.id === 'string' ? entry.id.trim() : '');
+      if (/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(candidate) && !seen[candidate]) { seen[candidate] = true; ids.push(candidate); }
+    });
+    if (!ids.length) return { ok: false, ids: [], error: '没有找到有效的 owner/repo 条目' };
+    return { ok: true, ids: ids, error: '' };
+  }
+  Core.serializeFavorites = serializeFavorites;
+  Core.parseFavorites = parseFavorites;
+
+  /** Move an application to the front of the recent list, removing any older duplicate. */
+  function pushRecent(list, app, limit) {
+    var max = Number(limit) || 30;
+    var rest = (Array.isArray(list) ? list : []).filter(function (item) { return item && item.id && app && item.id !== app.id; });
+    return app && app.id ? [app].concat(rest).slice(0, max) : rest.slice(0, max);
+  }
+  Core.pushRecent = pushRecent;
+
+  /**
+   * Restore every persisted preference and cache from a raw localStorage-style key→string map.
+   * Used by the browser at boot and by the Node compatibility tests with legacy snapshots.
+   */
+  function restoreMemory(rawMap) {
+    var raw = rawMap || {};
+    function maybe(rawValue, fallback) {
+      if (rawValue == null || rawValue === '') return fallback;
+      try { var parsed = JSON.parse(rawValue); return parsed == null ? fallback : parsed; } catch (err) { return fallback; }
+    }
+    function plain(value) { return !!value && typeof value === 'object' && !Array.isArray(value); }
+    var favorites = maybe(raw[STORAGE_KEYS.favorites], []);
+    var recent = maybe(raw[STORAGE_KEYS.recent], []);
+    var seen = maybe(raw[STORAGE_KEYS.seen], {});
+    var tags = maybe(raw[STORAGE_KEYS.tags], {});
+    var ipa = maybe(raw[STORAGE_KEYS.ipaResults], {});
+    var counts = maybe(raw[STORAGE_KEYS.releaseCounts], {});
+    var releases = maybe(raw[STORAGE_KEYS.releasesCache], {});
+    var readmes = maybe(raw[STORAGE_KEYS.readmeCache], {});
+    var stats = maybe(raw[STORAGE_KEYS.searchStats], { total: 0, items: [] });
+    var searched = maybe(raw[STORAGE_KEYS.searched], []);
+    var mirrorValue = raw[STORAGE_KEYS.mirror];
+    if (mirrorValue != null) {
+      try { var parsedMirror = JSON.parse(mirrorValue); if (typeof parsedMirror === 'string') mirrorValue = parsedMirror; } catch (ignored) { /* plain prefix */ }
+    }
+    return {
+      theme: raw[STORAGE_KEYS.theme] === 'light' ? 'light' : 'dark',
+      accent: ACCENT_ORDER.indexOf(raw[STORAGE_KEYS.accent]) !== -1 ? raw[STORAGE_KEYS.accent] : 'blue',
+      font: FONT_ORDER.indexOf(raw[STORAGE_KEYS.font]) !== -1 ? raw[STORAGE_KEYS.font] : 'normal',
+      layout: raw[STORAGE_KEYS.layout] === 'grid' ? 'grid' : 'list',
+      autoReadme: raw[STORAGE_KEYS.autoReadme] !== '0',
+      autoCheckFavorites: raw[STORAGE_KEYS.autoCheckFavorites] === '1',
+      onboarded: raw[STORAGE_KEYS.onboarded] === '1',
+      favorites: Array.from(new Set((Array.isArray(favorites) ? favorites : []).filter(function (id) { return typeof id === 'string' && /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(id); }))),
+      recent: (Array.isArray(recent) ? recent : []).filter(function (app) { return app && typeof app.id === 'string'; }),
+      seen: plain(seen) ? seen : {},
+      tags: { seen: plain(tags) && plain(tags.seen) ? tags.seen : {}, latest: plain(tags) && plain(tags.latest) ? tags.latest : {} },
+      ipaResults: plain(ipa) ? ipa : {},
+      releaseCounts: plain(counts) ? counts : {},
+      releasesCache: plain(releases) ? releases : {},
+      readmeCache: plain(readmes) ? readmes : {},
+      searchStats: { total: Number(stats && stats.total) || 0, items: stats && Array.isArray(stats.items) ? stats.items.filter(function (item) { return item && typeof item.q === 'string'; }) : [] },
+      searched: Array.isArray(searched) ? searched.filter(function (x) { return typeof x === 'string'; }) : [],
+      mirror: mirrorValue || ''
+    };
+  }
+  Core.restoreMemory = restoreMemory;
+
+  Core.filterSearchPool = filterSearchPool;
+  Core.nextSortKey = nextSortKey;
+  Core.searchFiltersAreDefault = searchFiltersAreDefault;
+  Core.registerSearchQuery = registerSearchQuery;
+  Core.mergeSearchPools = mergeSearchPools;
+  Core.languagesAcross = languagesAcross;
+  Core.normaliseCategories = normaliseCategories;
+  Core.escapeHtml = escapeHtml;
+  Core.normaliseMirrorPrefix = normaliseMirrorPrefix;
+  Core.decodeBasicEntities = decodeBasicEntities;
+
+  globalScope.StarScoutCore = Core;
+  if (typeof module !== 'undefined' && module.exports) module.exports = Core;
+
+  // ─────────────────────────────────────────────────────────────────────────────────────────────
+  // 9. Browser controller: runtime state, persistence and shared view helpers
+  // ─────────────────────────────────────────────────────────────────────────────────────────────
+  if (typeof document === 'undefined' || !document.addEventListener) return;
+
+  var runtime = {
+    view: 'discover', source: 'boot', onboarded: false,
+    theme: 'dark', accent: 'blue', font: 'normal', layout: 'list',
+    autoReadme: true, autoCheckFavorites: false,
+    feedKind: 'hot', discoverCategory: 'all', feedLoading: {}, feedTickets: {}, feedSource: {}, discovery: { hot: null, fresh: null, updated: null },
+    known: new Map(),
+    search: { query: '', categories: new Set(), language: 'all', sortKey: 'stars', requireRelease: false, requireIpa: false, hideSeen: false, pool: null, onlineQuery: '', onlineLanguage: 'all', loading: false, ticket: 0 },
+    favorites: new Set(), favoriteUpdates: new Set(), favChecking: false, hydrated: new Set(),
+    recent: [], seen: {}, tags: { seen: {}, latest: {} }, ipaResults: {}, releaseCounts: {},
+    releasesCache: {}, readmeCache: {}, searchStats: { total: 0, items: [] }, searched: [],
+    releasePending: new Map(),
+    detail: { token: 0, app: null, releases: null, releasesLoaded: false, releasesError: null, readme: '', readmeState: 'idle', translated: false, translating: false, readmeZh: null, descZh: null, installReport: null, readmeExpanded: false, readmePromise: null, packPrompt: false },
+    toastTimer: null
+  };
+
+  var ICONS = {
+    moon: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.2 14.6A8.7 8.7 0 0 1 9.4 3.8 8.8 8.8 0 1 0 20.2 14.6Z"/></svg>',
+    palette: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.2a8.8 8.8 0 1 0 0 17.6h1.3a1.9 1.9 0 0 0 1.2-3.3 1.4 1.4 0 0 1 1-2.4h2.1a3.2 3.2 0 0 0 3.2-3.2c0-4.8-3.9-8.7-8.8-8.7Z"/><circle cx="7.9" cy="11.2" r="1.1"/><circle cx="10.3" cy="7.7" r="1.1"/><circle cx="14.4" cy="7.4" r="1.1"/><circle cx="16.6" cy="10.7" r="1.1"/></svg>',
+    search: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.8"/><path d="m16 16 4.6 4.6"/></svg>',
+    home: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 11.2 12 4l8.5 7.2v8.3a1 1 0 0 1-1 1h-4.4V14H8.9v6.5H4.5a1 1 0 0 1-1-1z"/></svg>',
+    heart: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.6 5.8a5.1 5.1 0 0 0-7.2 0L12 7.2l-1.4-1.4a5.1 5.1 0 0 0-7.2 7.2L12 21.5l8.6-8.5a5.1 5.1 0 0 0 0-7.2Z"/></svg>',
+    history: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.2 12a7.8 7.8 0 1 0 2.3-5.5L4 8.9"/><path d="M4.1 4.5v4.6h4.5"/><path d="M12 8.1v4.3l2.9 1.8"/></svg>',
+    gear: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.1"/><path d="M12 2.9v2.2M12 18.9v2.2M2.9 12h2.2M18.9 12h2.2M5.6 5.6l1.6 1.6M16.8 16.8l1.6 1.6M18.4 5.6l-1.6 1.6M7.2 16.8l-1.6 1.6"/></svg>',
+    grid: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="6.6" height="6.6" rx="1.2"/><rect x="13.4" y="4" width="6.6" height="6.6" rx="1.2"/><rect x="4" y="13.4" width="6.6" height="6.6" rx="1.2"/><rect x="13.4" y="13.4" width="6.6" height="6.6" rx="1.2"/></svg>',
+    list: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8.2 6.5h11.2M8.2 12h11.2M8.2 17.5h11.2"/><circle cx="4.8" cy="6.5" r=".9"/><circle cx="4.8" cy="12" r=".9"/><circle cx="4.8" cy="17.5" r=".9"/></svg>',
+    external: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13.5 4.5h6v6"/><path d="M19.2 4.8 11 13"/><path d="M18 14.2v4.3a1.5 1.5 0 0 1-1.5 1.5h-10A1.5 1.5 0 0 1 5 18.5v-10A1.5 1.5 0 0 1 6.5 7h4.3"/></svg>',
+    arrowUp: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5.5M5.8 11.8 12 5.5l6.2 6.3"/></svg>',
+    fork: '<svg viewBox="0 0 24 24" aria-hidden="true" class="st-fork-svg"><circle cx="6" cy="5" r="2.1"/><circle cx="18" cy="5" r="2.1"/><circle cx="12" cy="19" r="2.1"/><path d="M6 7.1v2.2c0 3.3 6 2.3 6 5.6v2M18 7.1v2.2c0 3.3-6 2.3-6 5.6"/></svg>',
+    close: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>',
+    chevron: '<svg viewBox="0 0 24 24" aria-hidden="true" class="st-chev"><path d="m6 9 6 6 6-6"/></svg>',
+    retry: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19.4 9.5A8 8 0 1 0 20 14"/><path d="M19.6 4.8v4.9h-4.9"/></svg>'
+  };
+
+  function byId(id) { return document.getElementById(id); }
+  function readRaw(key) { try { return globalScope.localStorage.getItem(key); } catch (err) { return null; } }
+  function writeRaw(key, value) { try { globalScope.localStorage.setItem(key, value); return true; } catch (err) { return false; } }
+  function removeRaw(key) { try { globalScope.localStorage.removeItem(key); } catch (err) { /* noop */ } }
+  function readJson(key, fallback) {
+    var raw = readRaw(key);
+    if (raw == null || raw === '') return fallback;
+    try { var parsed = JSON.parse(raw); return parsed == null ? fallback : parsed; } catch (err) { return fallback; }
+  }
+  function writeJson(key, value) { return writeRaw(key, JSON.stringify(value)); }
+
+  function isPlainObject(value) { return !!value && typeof value === 'object' && !Array.isArray(value); }
+
+  function loadPersistentState() {
+    var rawMap = {};
+    Object.keys(STORAGE_KEYS).forEach(function (name) { rawMap[STORAGE_KEYS[name]] = readRaw(STORAGE_KEYS[name]); });
+    var memory = restoreMemory(rawMap);
+    runtime.theme = memory.theme;
+    runtime.accent = memory.accent;
+    runtime.font = memory.font;
+    runtime.layout = memory.layout;
+    runtime.autoReadme = memory.autoReadme;
+    runtime.autoCheckFavorites = memory.autoCheckFavorites;
+    runtime.onboarded = memory.onboarded;
+    runtime.favorites = new Set(memory.favorites);
+    runtime.recent = memory.recent;
+    runtime.seen = memory.seen;
+    runtime.tags = memory.tags;
+    runtime.ipaResults = memory.ipaResults;
+    runtime.releaseCounts = memory.releaseCounts;
+    runtime.releasesCache = memory.releasesCache;
+    runtime.readmeCache = memory.readmeCache;
+    runtime.searchStats = memory.searchStats;
+    runtime.searched = memory.searched;
+    Core.setMirrorOverride(memory.mirror || '');
+
+    (Catalog.SEED_CATALOG || []).forEach(function (app) { runtime.known.set(app.id, app); });
+    runtime.recent.forEach(function (app) { runtime.known.set(app.id, app); });
+    updateFavoriteBadgesFromTags();
+  }
+
+  function updateFavoriteBadgesFromTags() {
+    runtime.favoriteUpdates = new Set();
+    runtime.favorites.forEach(function (id) {
+      var latest = runtime.tags.latest[id];
+      var viewed = runtime.tags.seen[id];
+      if (latest && viewed && latest !== viewed) runtime.favoriteUpdates.add(id);
+    });
+  }
+
+  function applyPreferences() {
+    var root = document.documentElement;
+    root.setAttribute('data-theme', runtime.theme);
+    root.setAttribute('data-accent', runtime.accent);
+    root.style.setProperty('--font-scale', FONT_SCALE[runtime.font] || '1');
+    var meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) meta.setAttribute('content', runtime.theme === 'dark' ? '#0e0f13' : '#eef2f8');
+  }
+
+  function showToast(message) {
+    var el = byId('toastBar');
+    if (!el) return;
+    el.textContent = String(message || '');
+    el.classList.add('is-visible');
+    if (runtime.toastTimer) clearTimeout(runtime.toastTimer);
+    runtime.toastTimer = setTimeout(function () { el.classList.remove('is-visible'); }, 2300);
+  }
+
+  function paintSourceBadge() {
+    var badge = byId('sourceBadge');
+    if (!badge) return;
+    var live = runtime.source !== 'offline';
+    badge.classList.toggle('is-live', live);
+    badge.classList.toggle('is-offline', !live);
+    badge.innerHTML = '<i></i><span>' + (live ? 'GitHub 实时' : '内置精选（离线）') + '</span>';
+  }
+
+  function copyText(text) {
+    var value = String(text == null ? '' : text);
+    if (globalScope.navigator && globalScope.navigator.clipboard && typeof globalScope.navigator.clipboard.writeText === 'function') {
+      return globalScope.navigator.clipboard.writeText(value).then(function () { return true; }, function () { return legacyCopy(value); });
+    }
+    return Promise.resolve(legacyCopy(value));
+  }
+  function legacyCopy(value) {
+    try {
+      var area = document.createElement('textarea');
+      area.value = value;
+      area.setAttribute('readonly', '');
+      area.style.position = 'fixed'; area.style.opacity = '0'; area.style.left = '-9999px';
+      document.body.appendChild(area);
+      area.select(); area.setSelectionRange(0, value.length);
+      var ok = document.execCommand('copy');
+      area.remove();
+      return !!ok;
+    } catch (err) { return false; }
+  }
+
+  function tapAnchor(href, blank) {
+    var anchor = document.createElement('a');
+    anchor.href = href;
+    if (blank) { anchor.target = '_blank'; anchor.rel = 'noopener noreferrer'; }
+    anchor.style.display = 'none';
+    document.body.appendChild(anchor);
+    try { anchor.click(); } catch (err) { /* noop */ }
+    setTimeout(function () { try { anchor.remove(); } catch (err) { /* noop */ } }, 800);
+  }
+
+  function launchWithFallback(primary, fallback, delayMs) {
+    var left = false;
+    function markLeft() { if (document.hidden) left = true; }
+    document.addEventListener('visibilitychange', markLeft);
+    tapAnchor(primary, true);
+    if (fallback) {
+      setTimeout(function () {
+        document.removeEventListener('visibilitychange', markLeft);
+        if (!left && !document.hidden) tapAnchor(fallback, true);
+      }, delayMs);
+    }
+  }
+
+  /** Open an http(s) address outside the app. Native shell gets x-safari-https first, then https. */
+  function launchOutsideBrowser(url) {
+    var target = String(url || '').trim();
+    if (!target) return;
+    if (!/^https?:\/\//i.test(target)) { tapAnchor(target, false); return; }
+    var native = globalScope.__STAR_NATIVE__ === true;
+    if (!native) { tapAnchor(target, true); return; }
+    var forced = 'x-safari-https://' + target.replace(/^https?:\/\//i, '');
+    launchWithFallback(forced, target, 1200);
+  }
+
+  function launchDoubao(promptText) {
+    copyText(promptText);
+    var web = 'https://www.doubao.com/chat/';
+    var native = globalScope.__STAR_NATIVE__ === true;
+    if (native) launchWithFallback('doubao://', web, 1300);
+    else {
+      tapAnchor('doubao://', false);
+      setTimeout(function () { if (!document.hidden) tapAnchor(web, true); }, 1300);
+    }
+  }
+
+  async function fetchViaSelectedMirror(url) {
+    if (!url) return;
+    if (!Core.mirrorOverride) showToast('正在选择可用镜像…');
+    var prefix = await Core.pickMirror();
+    launchOutsideBrowser(Core.mirrorLink(prefix, url));
+  }
+
+  // ─────────────────────────────────────────────────────────────────────────────────────────────
+  // 10. Shared presentational fragments
+  // ─────────────────────────────────────────────────────────────────────────────────────────────
+  function safeIdAttr(id) { return escapeAttr(id); }
+  function githubUrlFor(app) { return 'https://github.com/' + app.id; }
+
+  function initialLetters(app) {
+    var raw = String(app.name || app.repo || 'SS').replace(/[^A-Za-z0-9\u4e00-\u9fff]/g, '');
+    return (raw.slice(0, 2) || 'SS').toUpperCase();
+  }
+
+  function avatarTone(app) {
+    var palette = ['#5b8def', '#8b6cf6', '#22a8a0', '#e58b4b', '#d9648d', '#4aa3df', '#7a6fd1'];
+    var sum = 0;
+    String(app.id || '').split('').forEach(function (ch) { sum = (sum * 31 + ch.charCodeAt(0)) >>> 0; });
+    return palette[sum % palette.length];
+  }
+
+  function avatarHtml(app, size) {
+    var px = Number(size) || 54;
+    var owner = encodeURIComponent(String(app.owner || String(app.id || '').split('/')[0] || ''));
+    return '<span class="st-avatar" style="width:' + px + 'px;height:' + px + 'px;font-size:' + Math.round(px * 0.34) + 'px">' +
+      '<span class="st-avatar-initial" style="background:' + avatarTone(app) + '">' + escapeHtml(initialLetters(app)) + '</span>' +
+      '<img src="https://github.com/' + owner + '.png?size=160" alt="" loading="lazy" onerror="this.style.display=\'none\'">' +
+      '</span>';
+  }
+
+  function languageHtml(app) {
+    var color = app.langColor || Catalog.swatchFor(app.lang);
+    return '<span class="st-stat"><i class="st-lang-dot" style="background:' + escapeAttr(color) + '"></i>' + escapeHtml(app.lang || '—') + '</span>';
+  }
+
+  function appCardHtml(app, options) {
+    var opt = options || {};
+    var fav = runtime.favorites.has(app.id);
+    var fresh = runtime.favoriteUpdates.has(app.id) && runtime.favorites.has(app.id);
+    var updateBadge = fresh ? '<span class="st-new-tag">有新版本</span>' : '';
+    var externalLabel = '在 GitHub 打开';
+    return '<article class="st-app" data-card-id="' + safeIdAttr(app.id) + '">' +
+      '<div class="st-app-head">' + avatarHtml(app, 54) +
+        '<div class="st-app-ident"><div class="st-app-slug">' + escapeHtml(app.owner) + ' / ' + escapeHtml(app.repo) + '</div>' +
+        '<h3 class="st-app-title">' + escapeHtml(app.name) + '</h3></div>' +
+        '<button type="button" class="st-heart' + (fav ? ' is-loved' : '') + '" data-act="toggle-fav" data-id="' + safeIdAttr(app.id) + '" aria-label="' + (fav ? '取消收藏' : '收藏') + '" aria-pressed="' + fav + '">' + ICONS.heart + '</button>' +
+      '</div>' +
+      '<p class="st-app-desc">' + escapeHtml(app.desc || '暂无简介') + '</p>' +
+      '<div class="st-app-metrics">' +
+        '<span class="st-stat st-stat-stars"><span class="st-star-glyph">★</span>' + escapeHtml(Catalog.compactNumber(app.stars)) + '</span>' +
+        '<span class="st-stat"><span class="st-fork-glyph">' + ICONS.fork + '</span>' + escapeHtml(Catalog.compactNumber(app.forks)) + '</span>' +
+        languageHtml(app) +
+      '</div>' +
+      '<div class="st-app-time"><span>' + escapeHtml(Catalog.relativeUpdate(app.updatedHours)) + '</span>' + updateBadge + '</div>' +
+      '<div class="st-app-actions">' +
+        '<button type="button" class="st-btn st-btn-tint st-btn-grow" data-act="open-detail" data-id="' + safeIdAttr(app.id) + '">查看详情</button>' +
+        '<button type="button" class="st-btn st-btn-square" data-act="open-url" data-url="' + escapeAttr(githubUrlFor(app)) + '" aria-label="' + externalLabel + '">' + ICONS.external + '</button>' +
+      '</div>' +
+    '</article>';
+  }
+
+  function skeletonCardsHtml(count) {
+    var html = '';
+    for (var i = 0; i < count; i += 1) {
+      html += '<div class="st-skeleton" aria-hidden="true"><div class="st-skel-top"><span class="st-skel-dot"></span><span class="st-skel-lines"><i></i><i></i></span></div><i class="st-skel-line"></i><i class="st-skel-line short"></i><div class="st-skel-actions"><i></i><i class="st-skel-square"></i></div></div>';
+    }
+    return html;
+  }
+
+  function emptyStateHtml(glyph, title, hint) {
+    return '<div class="st-empty"><div class="st-empty-glyph">' + glyph + '</div><h4>' + escapeHtml(title) + '</h4><p>' + escapeHtml(hint || '') + '</p></div>';
+  }
+
+  // ─────────────────────────────────────────────────────────────────────────────────────────────
+  // 11. Discover view
+  // ─────────────────────────────────────────────────────────────────────────────────────────────
+  function offlineFallback(kind) {
+    var list = (Catalog.SEED_CATALOG || []).map(function (app) { return Object.assign({}, app, { topics: (app.topics || []).slice() }); });
+    if (kind === 'fresh') list.sort(function (a, b) { return (a.updatedHours - b.updatedHours) || (b.stars - a.stars); });
+    else if (kind === 'updated') list.sort(function (a, b) { return (a.updatedHours + (a.category === 'tools' ? 12 : 0)) - (b.updatedHours + (b.category === 'tools' ? 12 : 0)); });
+    else list.sort(function (a, b) { return b.stars - a.stars; });
+    return list;
+  }
+
+  function loadDiscovery(kind, force) {
+    if (!runtime.discovery[kind] || force) {
+      runtime.feedLoading[kind] = true;
+      var ticket = (runtime.feedTickets[kind] || 0) + 1;
+      runtime.feedTickets[kind] = ticket;
+      if (runtime.view === 'discover' && runtime.feedKind === kind) paintDiscover();
+      return Core.discover(kind).then(function (apps) {
+        if (runtime.feedTickets[kind] !== ticket) return apps;
+        runtime.discovery[kind] = apps.length ? apps : offlineFallback(kind);
+        runtime.feedSource[kind] = apps.length ? 'live' : 'offline';
+        runtime.source = runtime.feedSource[kind];
+        apps.forEach(function (app) { runtime.known.set(app.id, app); });
+        runtime.feedLoading[kind] = false;
+        if (runtime.view === 'discover') { paintSourceBadge(); paintDiscover(); }
+        return runtime.discovery[kind];
+      }, function () {
+        if (runtime.feedTickets[kind] !== ticket) return offlineFallback(kind);
+        runtime.discovery[kind] = offlineFallback(kind);
+        runtime.feedSource[kind] = 'offline';
+        runtime.source = 'offline';
+        runtime.feedLoading[kind] = false;
+        if (runtime.view === 'discover') { paintSourceBadge(); paintDiscover(); }
+        return runtime.discovery[kind];
+      });
+    }
+    return Promise.resolve(runtime.discovery[kind]);
+  }
+
+  function discoverListForDisplay() {
+    var apps = runtime.discovery[runtime.feedKind] || [];
+    if (runtime.discoverCategory !== 'all') apps = apps.filter(function (app) { return app.category === runtime.discoverCategory; });
+    return apps;
+  }
+
+  function messageFontHtml() {
+    return '<div class="st-welcome-banner" role="note"><button type="button" class="st-welcome-x" data-act="dismiss-onboard" aria-label="关闭">✕</button>' +
+      '<h3>欢迎使用 StarScout</h3><p>发现 GitHub 开源项目，点开可看详情、版本与项目介绍；收藏支持导出备份。</p>' +
+      '<button type="button" class="st-welcome-btn" data-act="dismiss-onboard">知道了</button></div>';
+  }
+
+  function paintDiscover() {
+    var section = byId('viewDiscover');
+    if (!section) return;
+    var onboardSlot = byId('onboardSlot');
+    if (onboardSlot) onboardSlot.innerHTML = runtime.onboarded ? '' : messageFontHtml();
+
+    var segment = byId('feedSegment');
+    if (segment) {
+      Array.prototype.forEach.call(segment.querySelectorAll('[data-feed]'), function (btn) {
+        var on = btn.getAttribute('data-feed') === runtime.feedKind;
+        btn.classList.toggle('is-on', on);
+        btn.setAttribute('aria-pressed', String(on));
+      });
+    }
+    var layoutBtn = byId('layoutToggle');
+    if (layoutBtn) {
+      layoutBtn.innerHTML = runtime.layout === 'grid' ? ICONS.list : ICONS.grid;
+      layoutBtn.setAttribute('aria-label', runtime.layout === 'grid' ? '切换到列表视图' : '切换到网格视图');
+      layoutBtn.setAttribute('title', runtime.layout === 'grid' ? '列表视图' : '网格视图');
+    }
+    var rail = byId('discoverCategories');
+    if (rail) {
+      rail.innerHTML = Catalog.TAXONOMY.map(function (cat) {
+        var on = cat.key === runtime.discoverCategory;
+        return '<button type="button" class="st-chip' + (on ? ' is-on' : '') + '" data-act="discover-category" data-key="' + cat.key + '" aria-pressed="' + on + '">' + escapeHtml(cat.label) + '</button>';
+      }).join('');
+    }
+    var feed = byId('feedSlot');
+    if (!feed) return;
+    feed.classList.toggle('is-grid', runtime.layout === 'grid');
+    if (runtime.feedLoading[runtime.feedKind]) { feed.innerHTML = skeletonCardsHtml(3); return; }
+    var apps = discoverListForDisplay();
+    if (!apps.length) {
+      feed.innerHTML = emptyStateHtml('🛰️', '这个分类暂时没有内容', '换个分类看看，或稍后刷新。');
+      return;
+    }
+    feed.innerHTML = apps.map(function (app) { return appCardHtml(app); }).join('');
+  }
+
+  // ─────────────────────────────────────────────────────────────────────────────────────────────
+  // 12. Search view
+  // ─────────────────────────────────────────────────────────────────────────────────────────────
+  function localSearchUniverse() {
+    var live = []
+      .concat(runtime.discovery.hot || [], runtime.discovery.fresh || [], runtime.discovery.updated || [], runtime.recent || []);
+    return mergeSearchPools(live, Catalog.SEED_CATALOG);
+  }
+
+  function currentSearchResults() {
+    var pool = runtime.search.pool !== null ? runtime.search.pool : localSearchUniverse();
+    return filterSearchPool(pool, {
+      text: runtime.search.query, categories: runtime.search.categories, language: runtime.search.language,
+      sortKey: runtime.search.sortKey, requireRelease: runtime.search.requireRelease, requireIpa: runtime.search.requireIpa,
+      hideSeen: runtime.search.hideSeen, seenMap: runtime.seen, ipaMap: runtime.ipaResults, releaseCountMap: runtime.releaseCounts
+    });
+  }
+
+  function suggestionHtml() {
+    if (runtime.search.query.trim() !== '') return '';
+    var items = runtime.searchStats.items.slice().sort(function (a, b) { return (Number(b.ts) || 0) - (Number(a.ts) || 0); }).slice(0, 6);
+    var history = items.length ? '<div class="st-suggest-row"><span class="st-suggest-label">最近搜索：</span>' +
+      items.map(function (item) { return '<button type="button" class="st-suggest-word" data-act="use-suggestion" data-q="' + escapeAttr(item.q) + '">' + escapeHtml(item.q) + '</button>'; }).join('') + '</div>' : '';
+    var hot = '<div class="st-suggest-row"><span class="st-suggest-label">试试：</span>' +
+      SEARCH_HOT_WORDS.map(function (word) { return '<button type="button" class="st-suggest-word" data-act="use-suggestion" data-q="' + escapeAttr(word) + '">' + escapeHtml(word) + '</button>'; }).join('') + '</div>';
+    var statLine = runtime.searchStats.total > 0 ? '<div class="st-suggest-stats">已累计搜索 ' + runtime.searchStats.total + ' 次</div>' : '';
+    return '<div class="st-suggest">' + history + hot + statLine + '</div>';
+  }
+
+  function renderSearch() {
+    var s = runtime.search;
+    var catMount = byId('searchCategories');
+    if (catMount) {
+      var allOn = s.categories.size === 0;
+      var html = '<button type="button" class="st-chip' + (allOn ? ' is-on' : '') + '" data-act="search-category" data-key="all" aria-pressed="' + allOn + '">全部</button>';
+      html += Catalog.TAXONOMY.filter(function (c) { return c.key !== 'all'; }).map(function (cat) {
+        var on = s.categories.has(cat.key);
+        return '<button type="button" class="st-chip' + (on ? ' is-on' : '') + '" data-act="search-category" data-key="' + cat.key + '" aria-pressed="' + on + '">' + escapeHtml(cat.label) + '</button>';
+      }).join('');
+      catMount.innerHTML = html;
+    }
+    var langMount = byId('searchLanguages');
+    if (langMount) {
+      var langs = languagesAcross([Catalog.SEED_CATALOG, runtime.discovery.hot || [], runtime.discovery.fresh || [], runtime.discovery.updated || [], s.pool || []]);
+      langMount.innerHTML = '<button type="button" class="st-chip' + (s.language === 'all' ? ' is-on' : '') + '" data-act="search-language" data-lang="all">所有语言</button>' +
+        langs.map(function (lang) {
+          var on = s.language === lang;
+          return '<button type="button" class="st-chip' + (on ? ' is-on' : '') + '" data-act="search-language" data-lang="' + escapeAttr(lang) + '">' + escapeHtml(lang) + '</button>';
+        }).join('');
+    }
+    var sortMount = byId('searchSorts');
+    if (sortMount) {
+      var sorts = [['stars', '星标最多'], ['updated', '最近更新'], ['name', '按名称']];
+      sortMount.innerHTML = sorts.map(function (pair) {
+        var on = s.sortKey === pair[0];
+        return '<button type="button" class="st-chip' + (on ? ' is-on' : '') + '" data-act="search-sort" data-sort="' + pair[0] + '" aria-pressed="' + on + '">' + pair[1] + '</button>';
+      }).join('');
+    }
+    var flagMount = byId('searchFlags');
+    if (flagMount) {
+      var flags = [['release', '有发布版', s.requireRelease], ['ipa', '有 IPA', s.requireIpa], ['seen', '隐藏已看', s.hideSeen]];
+      flagMount.innerHTML = flags.map(function (item) {
+        return '<button type="button" class="st-chip st-chip-flag' + (item[2] ? ' is-on' : '') + '" data-act="search-flag" data-flag="' + item[0] + '" aria-pressed="' + item[2] + '">' + item[1] + '</button>';
+      }).join('');
+    }
+    var suggestMount = byId('suggestMount');
+    if (suggestMount) suggestMount.innerHTML = suggestionHtml();
+    var resetBtn = byId('queryReset');
+    if (resetBtn) resetBtn.hidden = searchFiltersAreDefault(s);
+
+    var meta = byId('queryMeta');
+    var results = currentSearchResults();
+    if (meta) {
+      var text;
+      if (s.loading) text = '<span class="st-mini-spin"></span>正在搜索 GitHub…';
+      else {
+        var origin = s.pool !== null ? 'GitHub 实时' : (runtime.source === 'offline' ? '内置精选' : '本地匹配');
+        text = origin + ' · 共 ' + results.length + ' 个结果';
+      }
+      meta.innerHTML = '<span class="st-meta-text">' + text + '</span>';
+    }
+    var mount = byId('searchResults');
+    if (!mount) return;
+    if (s.loading) { mount.innerHTML = skeletonCardsHtml(2); return; }
+    if (!results.length) {
+      mount.innerHTML = s.query.trim() ? emptyStateHtml('🔍', '没有找到匹配的应用', '换个关键词，或点击「重置筛选」放宽条件。') : emptyStateHtml('⌨️', '输入关键词搜索所有应用', '也可以输入 owner/repo 直接查找仓库。');
+      return;
+    }
+    mount.innerHTML = results.map(function (app) { return appCardHtml(app); }).join('');
+  }
+
+  function recordSearch(query) {
+    var q = String(query || '').trim();
+    if (!q) return;
+    runtime.searchStats = registerSearchQuery(runtime.searchStats, q, Date.now());
+    writeJson(STORAGE_KEYS.searchStats, runtime.searchStats);
+    runtime.searched = [q].concat(runtime.searched.filter(function (x) { return x.toLowerCase() !== q.toLowerCase(); })).slice(0, 20);
+    writeJson(STORAGE_KEYS.searched, runtime.searched);
+  }
+
+  async function executeOnlineSearch(query, language, shouldRecord) {
+    var q = String(query || '').trim();
+    var s = runtime.search;
+    var ticket = s.ticket + 1;
+    s.ticket = ticket;
+    s.onlineQuery = q;
+    s.onlineLanguage = language || 'all';
+    if (shouldRecord) recordSearch(q);
+    var reference = Catalog.parseRepositoryReference(q);
+    if (q.length < 2 && !reference) {
+      s.pool = null; s.loading = false;
+      if (runtime.view === 'search') renderSearch();
+      return;
+    }
+    s.loading = true;
+    s.pool = null;
+    if (runtime.view === 'search') renderSearch();
+    try {
+      var records = await Core.searchRepositories(q, language);
+      if (s.ticket !== ticket) return;
+      s.pool = records;
+      s.loading = false;
+      runtime.source = 'live';
+      records.forEach(function (app) { runtime.known.set(app.id, app); });
+      if (runtime.view === 'search') { paintSourceBadge(); renderSearch(); }
+    } catch (err) {
+      if (s.ticket !== ticket) return;
+      s.loading = false;
+      s.pool = null;
+      showToast('GitHub 搜索失败，已显示本地匹配结果');
+      if (runtime.view === 'search') renderSearch();
+    }
+  }
+
+  function onSearchInput(value) {
+    var s = runtime.search;
+    s.query = value;
+    s.ticket += 1;
+    s.pool = null;
+    s.onlineQuery = '';
+    s.loading = false;
+    if (runtime.view === 'search') renderSearch();
+  }
+
+  function syncSearchInput() {
+    var input = byId('qInput');
+    if (input && input.value !== runtime.search.query) input.value = runtime.search.query;
+  }
+
+  // ─────────────────────────────────────────────────────────────────────────────────────────────
+  // 13. Layers (sheets) & application detail
+  // ─────────────────────────────────────────────────────────────────────────────────────────────
+  function anyLayerOpen() { return !!document.querySelector('.st-layer.is-open'); }
+  function syncBodyLock() { document.body.classList.toggle('st-modal-open', anyLayerOpen()); }
+  function openLayer(id) {
+    var layer = byId(id);
+    if (!layer) return;
+    layer.classList.add('is-open');
+    layer.setAttribute('aria-hidden', 'false');
+    syncBodyLock();
+  }
+  function closeLayer(id) {
+    var layer = byId(id);
+    if (!layer) return;
+    layer.classList.remove('is-open');
+    layer.setAttribute('aria-hidden', 'true');
+    var sheet = layer.querySelector('.st-sheet');
+    if (sheet) sheet.style.removeProperty('transform');
+    syncBodyLock();
+  }
+
+  function completeAppRecord(app) {
+    var base = app && typeof app === 'object' ? app : {};
+    var id = String(base.id || 'unknown/unknown');
+    var parts = id.split('/');
+    var filename = parts[1] || 'unknown';
+    var merged = Object.assign({
+      id: id, owner: parts[0] || 'unknown', repo: filename, name: filename, category: 'tools',
+      lang: '—', langColor: '#8b93a7', stars: 0, forks: 0, issues: 0, license: '', updatedHours: 0,
+      version: 'main', desc: '暂无简介', about: '暂无简介', topics: [], releases: 0, size: '—', downloads: 0
+    }, base);
+    merged.langColor = merged.langColor || Catalog.swatchFor(merged.lang);
+    merged.desc = merged.desc || '暂无简介';
+    merged.about = merged.about || merged.desc;
+    merged.topics = Array.isArray(merged.topics) ? merged.topics : [];
+    return merged;
+  }
+
+  function placeholderRecord(id) {
+    return completeAppRecord({ id: id, desc: '正在加载仓库信息…' });
+  }
+
+  function resolveKnownApp(ref) {
+    if (ref && typeof ref === 'object' && ref.id) {
+      var existing = runtime.known.get(ref.id);
+      var merged = completeAppRecord(Object.assign({}, existing || {}, ref));
+      runtime.known.set(merged.id, merged);
+      return merged;
+    }
+    var id = String(ref || '').trim();
+    if (runtime.known.has(id)) return completeAppRecord(runtime.known.get(id));
+    var seed = (Catalog.SEED_CATALOG || []).filter(function (a) { return a.id === id; })[0];
+    if (seed) { runtime.known.set(id, seed); return completeAppRecord(seed); }
+    var placeholder = placeholderRecord(id);
+    runtime.known.set(id, placeholder);
+    return placeholder;
+  }
+
+  function detailMarkup(app) {
+    var fav = runtime.favorites.has(app.id);
+    var stats = [
+      ['stars', '星标', Catalog.compactNumber(app.stars)], ['forks', '复刻', Catalog.compactNumber(app.forks)],
+      ['releases', '发布数', Catalog.compactNumber(runtime.releaseCounts[app.id] != null ? runtime.releaseCounts[app.id] : app.releases)],
+      ['issues', 'Issue', Catalog.compactNumber(app.issues)], ['license', '协议', app.license || '—'],
+      ['language', '语言', app.lang && app.lang !== '—' ? app.lang : '—']
+    ];
+    // Layout mirrors the product's six-tile grid: stars / forks / releases / issues / language / licence.
+    var ordered = [stats[0], stats[1], stats[2], stats[3], stats[5], stats[4]];
+    return '<div class="st-grab" aria-hidden="true"></div>' +
+      '<button type="button" class="st-round-close" id="detailClose" data-act="close-detail" aria-label="关闭">' + ICONS.close + '</button>' +
+      '<div class="st-detail-head">' + avatarHtml(app, 72) +
+        '<div class="st-detail-ident"><div class="st-detail-slug">' + escapeHtml(app.owner) + ' / ' + escapeHtml(app.repo) + '</div>' +
+          '<h2 class="st-detail-title">' + escapeHtml(app.name) + '</h2>' +
+          '<button type="button" class="st-dev-link" data-act="open-developer" data-owner="' + escapeAttr(app.owner) + '">由 ' + escapeHtml(app.owner) + ' 开发 ›</button>' +
+          '<span class="st-version-pill">' + escapeHtml(app.version || 'main') + '</span>' +
+        '</div>' +
+        '<button type="button" class="st-heart st-heart-big' + (fav ? ' is-loved' : '') + '" id="detailHeart" data-act="toggle-fav" data-id="' + safeIdAttr(app.id) + '" aria-label="' + (fav ? '取消收藏' : '收藏') + '" aria-pressed="' + fav + '">' + ICONS.heart + '</button>' +
+      '</div>' +
+      '<div id="ipaCheck" class="st-install" aria-live="polite"><div class="st-install-loading"><span class="st-orbit"></span>◌ 正在检测可用平台与安装包…</div></div>' +
+      '<p class="st-detail-desc" id="descText">' + escapeHtml(app.desc || '暂无简介') + '</p>' +
+      '<div class="st-detail-desc-tools"><button type="button" class="st-btn st-btn-pill" id="detailTranslate" data-act="translate-detail">译为中文</button></div>' +
+      '<div id="descPackPrompt"></div>' +
+      '<button type="button" class="st-detail-download" id="detailReleasesBtn" data-act="open-releases">' +
+        '<span class="st-download-title">版本与下载 ⇩</span><small id="releaseSub">' + escapeHtml(app.version || 'main') + ' · ' + escapeHtml(app.size || '—') + '</small>' +
+      '</button>' +
+      '<div class="st-detail-tools">' +
+        '<button type="button" class="st-tool" data-act="doubao"><strong>豆包</strong><small>复制并打开</small></button>' +
+        '<button type="button" class="st-tool" data-act="copy-link"><strong>复制链接</strong><small>GitHub</small></button>' +
+        '<button type="button" class="st-tool" data-act="share-app"><strong>分享</strong><small>系统分享</small></button>' +
+      '</div>' +
+      '<p class="st-download-note">⚠️ 点击下载将在 Safari 中打开；IPA / APK / PC 安装包需在对应系统上安装。</p>' +
+      '<div id="platformTiles" class="st-platform-tiles"></div>' +
+      '<div class="st-detail-stats">' + ordered.map(function (item) {
+        return '<div class="st-metric"><strong data-stat="' + item[0] + '">' + escapeHtml(item[2]) + '</strong><span>' + item[1] + '</span></div>';
+      }).join('') + '</div>' +
+      '<section class="st-readme-section"><h3 class="st-section-heading">项目介绍</h3><div id="readmeBox"></div></section>';
+  }
+
+  function updateDetailFavoriteButton(id) {
+    var button = byId('detailHeart');
+    if (!button || button.getAttribute('data-id') !== id) return;
+    var fav = runtime.favorites.has(id);
+    button.classList.toggle('is-loved', fav);
+    button.setAttribute('aria-pressed', String(fav));
+    button.setAttribute('aria-label', fav ? '取消收藏' : '收藏');
+  }
+
+  function openDetail(ref) {
+    var app = resolveKnownApp(ref);
+    if (!app || !app.id || app.id === 'unknown/unknown') return;
+    runtime.known.set(app.id, app);
+    runtime.recent = pushRecent(runtime.recent, app, 30);
+    writeJson(STORAGE_KEYS.recent, runtime.recent);
+    runtime.seen[app.id] = Date.now();
+    writeJson(STORAGE_KEYS.seen, runtime.seen);
+
+    var d = runtime.detail;
+    d.token += 1;
+    d.app = app;
+    d.origDesc = app.desc || '';
+    d.descZh = null;
+    d.releases = null;
+    d.releasesLoaded = false;
+    d.releasesError = null;
+    d.installReport = null;
+    d.translated = false;
+    d.translating = false;
+    d.readmeZh = null;
+    d.readme = '';
+    d.readmeExpanded = false;
+    d.readmePromise = null;
+    d.packPrompt = false;
+    d.readmeState = runtime.autoReadme ? 'loading' : 'disabled';
+    if (runtime.autoReadme) {
+      var cachedReadme = runtime.readmeCache[app.id];
+      if (typeof cachedReadme === 'string' && cachedReadme.length) {
+        d.readme = cachedReadme; d.readmeState = 'ready';
+        d.readmePromise = Promise.resolve(d.readme);
+      }
+    }
+
+    var sheet = byId('detailSheet');
+    if (!sheet) return;
+    sheet.innerHTML = detailMarkup(app);
+    sheet.scrollTop = 0;
+    openLayer('detailLayer');
+    updateDetailFavoriteButton(app.id);
+    renderReadmeBox();
+    loadDetailData(app, d.token);
+  }
+
+  async function loadDetailData(app, token) {
+    var d = runtime.detail;
+    refreshInstallArea();
+    // Release metadata drives package detection, counts and update badges.
+    getReleasesForApp(app, { force: false }).then(function (releases) {
+      if (d.token !== token || d.app.id !== app.id) return;
+      d.releases = releases;
+      d.releasesLoaded = true;
+      d.releasesError = null;
+      runtime.releaseCounts[app.id] = releases.length;
+      writeJson(STORAGE_KEYS.releaseCounts, runtime.releaseCounts);
+      var cell = document.querySelector('#detailSheet [data-stat="releases"]');
+      if (cell) cell.textContent = Catalog.compactNumber(releases.length);
+      renderPlatformTiles(releases);
+      var latest = releases[0];
+      var tag = latest && (latest.tag_name || latest.name);
+      if (tag) {
+        runtime.tags.latest[app.id] = tag;
+        runtime.tags.seen[app.id] = tag;
+        runtime.favoriteUpdates.delete(app.id);
+        writeJson(STORAGE_KEYS.tags, runtime.tags);
+        updateTabBadge();
+        syncHearts(app.id);
+      }
+      recomputeInstallReport();
+      if (d.readmeState === 'ready' && !d.readmeZh && d.translated && !d.translating) translateLoadedReadmeOnly(token);
+    }, function (error) {
+      if (d.token !== token || d.app.id !== app.id) return;
+      d.releasesError = error;
+      refreshInstallArea();
+    });
+
+    if (d.readmeState === 'loading') {
+      fetchReadmeForDetail(app, token, false);
+    } else if (d.readmeState === 'ready') {
+      recomputeInstallReport();
+    }
+  }
+
+  function recomputeInstallReport() {
+    var d = runtime.detail;
+    if (!d.app) return;
+    var proseExtra = (d.app.desc || '') + '\n' + (d.app.about || '');
+    var report = buildInstallReport(d.releases || [], d.readmeState === 'ready' ? d.readme : '', proseExtra);
+    d.installReport = report;
+    runtime.ipaResults[d.app.id] = report.hasIpa;
+    writeJson(STORAGE_KEYS.ipaResults, runtime.ipaResults);
+    refreshInstallArea();
+  }
+
+  function assetListHtml(items, max) {
+    return '<ul class="st-package-list">' + items.slice(0, max || 5).map(function (asset) {
+      return '<li><span class="st-pkg-name">' + escapeHtml(asset.name) + '</span><span class="st-pkg-size">' + escapeHtml(asset.sizeLabel) + '</span></li>';
+    }).join('') + '</ul>';
+  }
+
+  function refreshInstallArea() {
+    var mount = byId('ipaCheck');
+    var d = runtime.detail;
+    if (!mount || !d.app) return;
+    if (d.releasesError) {
+      var failure = describeReleaseFailure(d.releasesError);
+      mount.innerHTML = '<div class="st-install-failure">⚠️ 检测失败：' + escapeHtml(failure.title) + '（网络或 API 限流）</div>';
+      return;
+    }
+    if (!d.installReport) {
+      mount.innerHTML = '<div class="st-install-loading"><span class="st-orbit"></span>◌ 正在检测可用平台与安装包…</div>';
+      return;
+    }
+    var report = d.installReport;
+    var hasAnything = report.packageCount > 0 || report.archives.length > 0 || report.hints.length > 0;
+    var blocks = [];
+    PLATFORM_ORDER.forEach(function (platform) {
+      var assets = report.platforms[platform] || [];
+      if (!assets.length) return;
+      blocks.push('<div class="st-package-group"><div class="st-package-title st-package-ok">✅ ' + escapeHtml(PLATFORM_LABELS[platform]) + ' · ' + assets.length + ' 个安装包</div>' + assetListHtml(assets, 5) + '</div>');
+    });
+    if (report.archives.length) {
+      blocks.push('<div class="st-package-group st-package-archive"><div class="st-package-title">📦 疑似 iOS 压缩包 · ' + report.archives.length + ' 个</div>' + assetListHtml(report.archives, 5) + '</div>');
+    }
+    if (report.hints.length) {
+      var hintLabels = report.hints.map(function (h) { return h.label; }).join('、');
+      var linksHtml = report.links.length ? '<div class="st-hint-links">' + report.links.map(function (link) {
+        return '<button type="button" class="st-hint-link" data-act="open-url" data-url="' + escapeAttr(link.url) + '">' + escapeHtml(link.display) + ' ↗</button>';
+      }).join('') + '</div>' : '';
+      blocks.push('<div class="st-install-hints"><div class="st-hint-title">ℹ️ 其它安装方式：' + escapeHtml(hintLabels) + '</div>' + linksHtml + '</div>');
+    }
+    if (!hasAnything) {
+      mount.innerHTML = d.readmeState === 'loading' && d.releasesLoaded === false ? '<div class="st-install-loading"><span class="st-orbit"></span>◌ 正在检测可用平台与安装包…</div>'
+        : '<div class="st-install-none">未发现常见平台安装包（IPA / APK / EXE / DMG 等）</div>';
+      return;
+    }
+    mount.innerHTML = blocks.join('');
+  }
+
+  function renderPlatformTiles(releases) {
+    var mount = byId('platformTiles');
+    if (!mount) return;
+    var latest = releases && releases[0];
+    if (!latest) { mount.innerHTML = ''; return; }
+    var grouped = groupReleaseAssets(latest.assets || []);
+    var tiles = [];
+    PLATFORM_ORDER.forEach(function (platform) {
+      var assets = grouped.groups[platform];
+      if (!assets || !assets.length) return;
+      var total = assets.reduce(function (sum, asset) { return sum + (Number(asset.size) || 0); }, 0);
+      var primary = assets.slice().sort(function (a, b) { return (Number(b.size) || 0) - (Number(a.size) || 0); })[0];
+      tiles.push('<div class="st-platform-tile"><div class="st-tile-head"><strong>' + escapeHtml(PLATFORM_MARKS[platform] + PLATFORM_LABELS[platform]) + '</strong>' +
+        '<span>' + escapeHtml(latest.tag_name || latest.name || '') + ' · ' + escapeHtml(Catalog.readableBytes(total)) + '</span></div>' +
+        '<div class="st-tile-actions"><button type="button" class="st-outline" data-act="open-url" data-url="' + escapeAttr(primary.url) + '">原链接</button>' +
+        '<button type="button" class="st-outline st-outline-accent" data-act="mirror-url" data-url="' + escapeAttr(primary.url) + '">镜像</button></div></div>');
+    });
+    mount.innerHTML = tiles.join('');
+  }
+
+  // ── README loading, rendering and translation ────────────────────────────────────────────────
+  function cacheReadme(id, text) {
+    if (typeof text !== 'string') return;
+    if (Object.prototype.hasOwnProperty.call(runtime.readmeCache, id)) delete runtime.readmeCache[id];
+    runtime.readmeCache[id] = text;
+    var keys = Object.keys(runtime.readmeCache);
+    while (keys.length > README_CACHE_LIMIT) { delete runtime.readmeCache[keys.shift()]; }
+    writeJson(STORAGE_KEYS.readmeCache, runtime.readmeCache);
+  }
+
+  function fetchReadmeForDetail(app, token, force) {
+    var d = runtime.detail;
+    var cached = (!force && typeof runtime.readmeCache[app.id] === 'string' && runtime.readmeCache[app.id].length)
+      ? runtime.readmeCache[app.id] : null;
+    if (cached != null) {
+      d.readme = cached;
+      d.readmeState = 'ready';
+      renderReadmeBox();
+      recomputeInstallReport();
+      d.readmePromise = Promise.resolve(d.readme);
+      if (d.translated && !d.readmeZh && !d.translating) translateLoadedReadmeOnly(token);
+      return d.readmePromise;
+    }
+    d.readmeState = 'loading';
+    renderReadmeBox();
+    d.readmePromise = Core.fetchReadmeDocument(app).then(function (markdown) {
+      if (d.token !== token || d.app.id !== app.id) return null;
+      if (markdown == null) {
+        d.readmeState = 'error';
+        renderReadmeBox();
+        refreshInstallArea();
+        return null;
+      }
+      d.readme = markdown;
+      d.readmeState = 'ready';
+      cacheReadme(app.id, markdown);
+      renderReadmeBox();
+      recomputeInstallReport();
+      if (d.translated && !d.readmeZh && !d.translating) translateLoadedReadmeOnly(token);
+      return markdown;
+    }, function () {
+      if (d.token !== token || d.app.id !== app.id) return null;
+      d.readmeState = 'error';
+      renderReadmeBox();
+      refreshInstallArea();
+      return null;
+    });
+    return d.readmePromise;
+  }
+
+  function renderReadmeBox() {
+    var mount = byId('readmeBox');
+    var d = runtime.detail;
+    if (!mount || !d.app) return;
+    if (d.readmeState === 'disabled') {
+      mount.innerHTML = '<div class="st-readme-placeholder"><p>已关闭自动加载项目介绍</p><button type="button" class="st-btn st-btn-pill" data-act="readme-load">加载项目介绍</button></div>';
+      return;
+    }
+    if (d.readmeState === 'loading') {
+      mount.innerHTML = '<div class="st-readme-status"><span class="st-orbit"></span>正在加载项目介绍…</div>';
+      return;
+    }
+    if (d.readmeState === 'error') {
+      mount.innerHTML = '<div class="st-readme-placeholder"><p>项目介绍加载失败</p><button type="button" class="st-btn st-btn-pill" data-act="readme-load">重试</button></div>';
+      return;
+    }
+    var source = d.translated && d.readmeZh ? d.readmeZh : d.readme;
+    var context = { base: 'https://github.com/' + d.app.id + '/blob/' + encodeURIComponent(d.app.version || 'main') + '/' };
+    var html = renderMarkdown(source, context) || '<p>这个项目没有可显示的项目介绍。</p>';
+    var longRead = String(d.readme || '').length > 1100 || html.length > 1900;
+    var collapsed = longRead && !d.readmeExpanded;
+    mount.innerHTML = '<div class="st-prose' + (collapsed ? ' is-collapsed' : '') + '" id="readmeContent">' + html + '</div>' +
+      (longRead ? '<button type="button" class="st-readme-toggle" data-act="toggle-readme">' + (d.readmeExpanded ? '收起 ▴' : '展开全文 ▾') + '</button>' : '');
+  }
+
+  function setDetailTranslateLabel(text) {
+    var btn = byId('detailTranslate');
+    if (btn) btn.textContent = text;
+  }
+
+  async function translateLoadedReadmeOnly(token) {
+    var d = runtime.detail;
+    await ensureReadmeReady();
+    if (d.token !== token || !d.readme) return;
+    Core.translateMarkdown(d.readme, function (done, total) {
+      if (d.token === token && d.translating) setDetailTranslateLabel('翻译中… ' + done + '/' + total);
+    }).then(function (translated) {
+      if (d.token !== token) return;
+      d.readmeZh = translated || d.readme;
+      if (d.translated) renderReadmeBox();
+    });
+  }
+
+  /** Inline prompt asking to download the offline language pack before translating. */
+  function renderPackPrompt() {
+    var mount = byId('descPackPrompt');
+    var d = runtime.detail;
+    if (!mount) return;
+    if (!d.packPrompt) { mount.innerHTML = ''; return; }
+    mount.innerHTML = '<div class="st-pack-prompt">' +
+      '<p>离线翻译语言包尚未下载，下载一次英中语言包即可完全离线、点击即译。</p>' +
+      '<div class="st-pack-actions">' +
+      '<button type="button" class="st-btn st-btn-pill" data-act="tr-pack-dismiss">暂不</button>' +
+      '<button type="button" class="st-btn st-btn-tint" data-act="tr-pack-download">下载语言包</button>' +
+      '</div></div>';
+  }
+
+  /** Actually translate the description and README once the pack is usable. */
+  async function runDetailTranslation(token) {
+    var d = runtime.detail;
+    d.translating = true;
+    d.packPrompt = false;
+    renderPackPrompt();
+    setDetailTranslateLabel('翻译中…');
+    Core.translation.packMissing = false;
+    var markdown = d.readmeState === 'ready' ? d.readme : '';
+    var ensureText = String(d.origDesc || '');
+
+    // The short description renders as soon as it returns, instead of waiting for the long README.
+    Core.translatePlain(ensureText).then(function (out) {
+      if (d.token !== token) return;
+      d.descZh = out || ensureText;
+      var descNode = byId('descText');
+      if (descNode) descNode.textContent = d.descZh;
+    });
+
+    var readmePromise;
+    if (markdown) {
+      if (d.readmeZh) readmePromise = Promise.resolve(d.readmeZh);
+      else readmePromise = Core.translateMarkdown(markdown, function (done, total) {
+        if (d.token === token) setDetailTranslateLabel('翻译中… ' + done + '/' + total);
+      }).then(function (out) { return out || markdown; });
+    } else readmePromise = Promise.resolve('');
+    try {
+      var readmeOut = await readmePromise;
+      if (d.token !== token) return;
+
+      if (Core.translation.packMissing) {
+        // Offline pack not downloaded: stop, keep the original text, and surface the download prompt.
+        d.translating = false;
+        d.translated = false;
+        d.packPrompt = true;
+        renderPackPrompt();
+        renderReadmeBox();
+        setDetailTranslateLabel('译为中文');
+        showToast('需先下载英中离线语言包');
+        return;
+      }
+
+      d.translating = false;
+      d.translated = true;
+      if (markdown) d.readmeZh = readmeOut;
+      renderReadmeBox();
+      setDetailTranslateLabel('显示原文');
+    } catch (err) {
+      if (d.token !== token) return;
+      d.translating = false;
+      d.translated = false;
+      renderReadmeBox();
+      setDetailTranslateLabel('译为中文');
+      showToast('翻译暂时不可用，请稍后再试');
+    }
+  }
+
+  async function onTranslateDetail() {
+    var d = runtime.detail;
+    if (!d.app || d.translating) return;
+    var token = d.token;
+    if (d.translated) {
+      d.translated = false;
+      d.packPrompt = false;
+      var original = d.origDesc || d.app.desc || '';
+      var descEl = byId('descText');
+      if (descEl) descEl.textContent = original;
+      renderPackPrompt();
+      renderReadmeBox();
+      setDetailTranslateLabel('译为中文');
+      return;
+    }
+
+    // Wait until the README document has settled so the body is never skipped by a race.
+    await ensureReadmeReady();
+    if (d.token !== token) return;
+
+    // Probe the offline pack state; unknown states are resolved through the native bridge once.
+    var state = await Core.refreshTranslationState();
+    if (d.token !== token) return;
+
+    if (state === 'unsupported') {
+      showToast('当前系统版本不支持离线翻译，已保留原文');
+      return;
+    }
+    if (state === 'needs-download') {
+      d.packPrompt = true;
+      renderPackPrompt();
+      showToast('需先下载英中离线语言包，下载后即可离线翻译');
+      return;
+    }
+
+    await runDetailTranslation(token);
+  }
+
+  // ── Releases cache + version sheet ─────────────────────────────────────────────────────────
+  function cacheReleases(id, releases) {
+    if (Object.prototype.hasOwnProperty.call(runtime.releasesCache, id)) delete runtime.releasesCache[id];
+    runtime.releasesCache[id] = releases;
+    var keys = Object.keys(runtime.releasesCache);
+    while (keys.length > RELEASE_CACHE_LIMIT) { delete runtime.releasesCache[keys.shift()]; }
+    writeJson(STORAGE_KEYS.releasesCache, runtime.releasesCache);
+  }
+
+  function getReleasesForApp(app, options) {
+    var opt = options || {};
+    var id = app.id;
+    if (!opt.force && Array.isArray(runtime.releasesCache[id])) return Promise.resolve(runtime.releasesCache[id]);
+    if (runtime.releasePending.has(id)) return runtime.releasePending.get(id);
+    var request = Core.apiReleases(id).then(function (list) {
+      if (!Array.isArray(list)) { var bad = new Error('发布信息格式异常'); bad.kind = 'network'; throw bad; }
+      cacheReleases(id, list);
+      runtime.releaseCounts[id] = list.length;
+      writeJson(STORAGE_KEYS.releaseCounts, runtime.releaseCounts);
+      return list;
+    });
+    runtime.releasePending.set(id, request);
+    request.then(function () { runtime.releasePending.delete(id); }, function () { runtime.releasePending.delete(id); });
+    return request;
+  }
+
+  function releaseSheetFrame(app, bodyHtml, subtitle) {
+    return '<div class="st-grab" aria-hidden="true"></div>' +
+      '<button type="button" class="st-round-close" id="releaseDismiss" data-act="close-layer" data-layer="releaseLayer" aria-label="关闭">' + ICONS.close + '</button>' +
+      '<div class="st-sheet-heading"><h2>版本</h2><p>' + escapeHtml(subtitle || (app.owner + ' / ' + app.repo)) + '</p></div>' + bodyHtml;
+  }
+
+  function releaseArticleHtml(app, release, index) {
+    var tag = escapeHtml(release.tag_name || release.name || '未命名版本');
+    var date = formatDateStamp(release.published_at || release.created_at);
+    var body = renderMarkdown(release.body || '', { base: 'https://github.com/' + app.id + '/blob/' + encodeURIComponent(release.tag_name || app.version || 'main') + '/' });
+    var assets = Array.isArray(release.assets) ? release.assets : [];
+    var assetsHtml;
+    if (!assets.length) assetsHtml = '<p class="st-no-assets">该版本暂无可下载文件</p>';
+    else assetsHtml = '<div class="st-asset-list">' + assets.map(function (asset) {
+      var url = asset.browser_download_url || '';
+      return '<div class="st-asset-row"><div class="st-asset-meta"><span class="st-asset-name">' + escapeHtml(asset.name || '未命名文件') + '</span>' +
+        '<span class="st-asset-size">' + escapeHtml(Catalog.readableBytes(Number(asset.size) || 0)) + '</span></div>' +
+        '<div class="st-asset-btns"><button type="button" class="st-outline" data-act="open-url" data-url="' + escapeAttr(url) + '">原链接</button>' +
+        '<button type="button" class="st-outline st-outline-accent" data-act="mirror-url" data-url="' + escapeAttr(url) + '">镜像</button></div></div>';
+    }).join('') + '</div>';
+    var releaseUrl = release.html_url || ('https://github.com/' + app.id + '/releases/tag/' + encodeURIComponent(release.tag_name || ''));
+    var open = index === 0;
+    return '<article class="st-release' + (open ? ' is-open' : '') + '" data-release-index="' + index + '">' +
+      '<button type="button" class="st-release-head" data-act="toggle-release" data-index="' + index + '" aria-expanded="' + open + '">' +
+        '<span class="st-release-tag">' + tag + '</span>' + (index === 0 ? '<span class="st-badge-latest">最新</span>' : '') +
+        '<span class="st-release-date">' + escapeHtml(date) + '</span><span class="st-release-chev">' + ICONS.chevron + '</span>' +
+      '</button>' +
+      '<div class="st-release-body">' +
+        '<div class="st-prose st-prose-release">' + (body || '<p>暂未填写更新说明。</p>') + '</div>' +
+        '<h4 class="st-release-subtitle">可下载文件</h4>' + assetsHtml +
+        '<button type="button" class="st-release-gh" data-act="open-url" data-url="' + escapeAttr(releaseUrl) + '">在 GitHub 查看此版本 ↗</button>' +
+      '</div></article>';
+  }
+
+  function openReleasesSheet(app, options) {
+    var opt = options || {};
+    if (!app) return;
+    runtime.releaseToken = (runtime.releaseToken || 0) + 1;
+    var token = runtime.releaseToken;
+    var sheet = byId('releaseSheet');
+    if (!sheet) return;
+    runtime.releaseOpen = true;
+    sheet.innerHTML = releaseSheetFrame(app, '<div class="st-release-loading"><span class="st-orbit"></span>正在加载版本信息…</div>');
+    sheet.scrollTop = 0;
+    openLayer('releaseLayer');
+    getReleasesForApp(app, { force: !!opt.force }).then(function (releases) {
+      if (runtime.releaseToken !== token) return;
+      var body = releases.length ? '<div class="st-release-list">' + releases.map(function (rel, i) { return releaseArticleHtml(app, rel, i); }).join('') + '</div>'
+        : '<div class="st-release-empty">这个仓库还没有发布任何版本。</div>';
+      sheet.innerHTML = releaseSheetFrame(app, body, app.owner + ' / ' + app.repo + ' · 共 ' + releases.length + ' 个');
+    }, function (error) {
+      if (runtime.releaseToken !== token) return;
+      var info = describeReleaseFailure(error);
+      var retry = info.retry ? '<button type="button" class="st-btn st-btn-tint" data-act="releases-retry">重试加载</button>' : '';
+      var body = '<div class="st-release-error"><div class="st-error-glyph">⚠️</div><h3>' + escapeHtml(info.title) + '</h3><p>' + escapeHtml(info.detail) + '</p>' +
+        '<div class="st-error-actions">' + retry + '<button type="button" class="st-outline" data-act="open-url" data-url="' + escapeAttr('https://github.com/' + app.id + '/releases') + '">在 GitHub 查看发布页 ↗</button></div></div>';
+      sheet.innerHTML = releaseSheetFrame(app, body);
+    });
+  }
+
+  // ── Developer sheet ─────────────────────────────────────────────────────────────────────────
+  function renderDeveloperList(owner, repos) {
+    var sheet = byId('devSheet');
+    if (!sheet) return;
+    var rows = repos.map(function (app) {
+      return '<button type="button" class="st-dev-repo" data-act="open-from-developer" data-id="' + safeIdAttr(app.id) + '">' +
+        '<span class="st-dev-repo-main"><strong>' + escapeHtml(app.name) + '</strong><em>' + escapeHtml(app.desc || '暂无简介') + '</em></span>' +
+        '<span class="st-dev-repo-side"><b>★ ' + escapeHtml(Catalog.compactNumber(app.stars)) + '</b><small>' + escapeHtml(app.lang || '—') + '</small></span></button>';
+    }).join('');
+    sheet.innerHTML = '<div class="st-grab" aria-hidden="true"></div>' +
+      '<button type="button" class="st-round-close" data-act="close-layer" data-layer="devLayer" aria-label="关闭">' + ICONS.close + '</button>' +
+      '<div class="st-sheet-heading"><h2>' + escapeHtml(owner) + '</h2><p>公开仓库 · ' + repos.length + ' 个</p></div>' +
+      '<button type="button" class="st-dev-github" data-act="open-url" data-url="' + escapeAttr('https://github.com/' + owner) + '">在 GitHub 查看 ' + escapeHtml(owner) + ' ›</button>' +
+      '<div class="st-dev-list">' + (rows || emptyStateHtml('📂', '没有公开仓库', '这个账号暂时没有可展示的公开项目。')) + '</div>';
+  }
+
+  function openDeveloper(owner) {
+    var sheet = byId('devSheet');
+    if (!sheet) return;
+    runtime.devToken = (runtime.devToken || 0) + 1;
+    var token = runtime.devToken;
+    sheet.innerHTML = '<div class="st-grab" aria-hidden="true"></div>' +
+      '<button type="button" class="st-round-close" data-act="close-layer" data-layer="devLayer" aria-label="关闭">' + ICONS.close + '</button>' +
+      '<div class="st-sheet-heading"><h2>' + escapeHtml(owner) + '</h2><p>公开仓库</p></div>' +
+      '<div class="st-release-loading"><span class="st-orbit"></span>正在加载开发者仓库…</div>';
+    sheet.scrollTop = 0;
+    openLayer('devLayer');
+    Core.apiUserRepos(owner).then(function (rawList) {
+      if (runtime.devToken !== token) return;
+      var now = Date.now();
+      var apps = (Array.isArray(rawList) ? rawList : []).map(function (raw) { return Catalog.toApplicationRecord(raw, now); });
+      apps.forEach(function (app) { runtime.known.set(app.id, app); });
+      renderDeveloperList(owner, apps);
+    }, function (error) {
+      if (runtime.devToken !== token) return;
+      var info = describeReleaseFailure(error);
+      sheet.innerHTML = '<div class="st-grab" aria-hidden="true"></div>' +
+        '<button type="button" class="st-round-close" data-act="close-layer" data-layer="devLayer" aria-label="关闭">' + ICONS.close + '</button>' +
+        '<div class="st-sheet-heading"><h2>' + escapeHtml(owner) + '</h2><p>公开仓库</p></div>' +
+        '<div class="st-release-error"><div class="st-error-glyph">⚠️</div><h3>' + escapeHtml(info.title) + '</h3><p>无法加载该开发者的公开仓库。</p></div>';
+    });
+  }
+
+  // ─────────────────────────────────────────────────────────────────────────────────────────────
+  // 14. Favorites, recent history and settings
+  // ─────────────────────────────────────────────────────────────────────────────────────────────
+  function updateTabBadge() {
+    var badge = byId('navFavBadge');
+    if (!badge) return;
+    var count = runtime.favoriteUpdates.size;
+    if (count > 0) { badge.hidden = false; badge.textContent = count > 99 ? '99+' : String(count); }
+    else { badge.hidden = true; badge.textContent = ''; }
+  }
+
+  function syncHearts(id) {
+    var buttons = document.querySelectorAll('[data-act="toggle-fav"]');
+    Array.prototype.forEach.call(buttons, function (button) {
+      if (button.getAttribute('data-id') !== id) return;
+      var on = runtime.favorites.has(id);
+      button.classList.toggle('is-loved', on);
+      button.setAttribute('aria-pressed', String(on));
+      button.setAttribute('aria-label', on ? '取消收藏' : '收藏');
+    });
+    updateDetailFavoriteButton(id);
+  }
+
+  function toggleFavorite(id) {
+    if (!id) return;
+    if (runtime.favorites.has(id)) {
+      runtime.favorites.delete(id);
+      runtime.favoriteUpdates.delete(id);
+      showToast('已取消收藏');
+    } else {
+      runtime.favorites.add(id);
+      showToast('已收藏');
+    }
+    writeJson(STORAGE_KEYS.favorites, Array.from(runtime.favorites));
+    syncHearts(id);
+    updateTabBadge();
+    if (runtime.view === 'favorites') renderFavorites();
+  }
+
+  function hydrateFavorite(id) {
+    if (runtime.hydrated.has(id)) return;
+    runtime.hydrated.add(id);
+    Core.apiRepo(id).then(function (raw) {
+      if (!raw) return;
+      var record = Catalog.toApplicationRecord(raw, Date.now());
+      runtime.known.set(id, record);
+      if (runtime.view === 'favorites') renderFavorites();
+      if (runtime.detail.app && runtime.detail.app.id === id) {
+        // If the detail sheet was opened from a placeholder, quietly refresh its identity fields.
+        var d = runtime.detail;
+        if (d.app.owner === 'unknown' || !d.app.stars) {
+          runtime.detail.app = record;
+          runtime.detail.origDesc = record.desc;
+        }
+      }
+    }, function () {
+      var current = runtime.known.get(id);
+      if (current && current.desc === '正在加载仓库信息…') {
+        current.desc = '暂时无法加载仓库信息，请稍后重试。';
+      }
+      if (runtime.view === 'favorites') renderFavorites();
+    });
+  }
+
+  function renderFavorites() {
+    var mount = byId('favList');
+    if (!mount) return;
+    var checkBtn = byId('favRefreshBtn');
+    if (checkBtn) { checkBtn.textContent = runtime.favChecking ? '检查中…' : '检查更新'; checkBtn.disabled = runtime.favChecking; }
+    var ids = Array.from(runtime.favorites);
+    if (!ids.length) {
+      mount.innerHTML = emptyStateHtml('💗', '还没有收藏', '在应用详情页点亮心形，收藏会保存在这台设备上。');
+      updateTabBadge();
+      return;
+    }
+    var apps = ids.map(function (id) {
+      var existing = runtime.known.get(id);
+      if (!existing) { existing = placeholderRecord(id); runtime.known.set(id, existing); }
+      if (existing.desc === '正在加载仓库信息…' || runtime.known.get(id).desc === '正在加载仓库信息…') hydrateFavorite(id);
+      return completeAppRecord(existing);
+    });
+    mount.innerHTML = apps.map(function (app) { return appCardHtml(app); }).join('');
+    updateTabBadge();
+  }
+
+  function renderRecent() {
+    var mount = byId('recentList');
+    if (!mount) return;
+    var clearBtn = byId('recentClearBtn');
+    if (clearBtn) { clearBtn.hidden = runtime.recent.length === 0; }
+    if (!runtime.recent.length) {
+      mount.innerHTML = emptyStateHtml('🕘', '还没有最近查看', '打开任意应用的详情后，它会出现在这里。');
+      return;
+    }
+    mount.innerHTML = runtime.recent.map(function (app) { return appCardHtml(completeAppRecord(app)); }).join('');
+  }
+
+  function clearRecentHistory() {
+    runtime.recent = [];
+    writeJson(STORAGE_KEYS.recent, []);
+    showToast('已清空最近查看');
+    if (runtime.view === 'recent') renderRecent();
+    if (runtime.view === 'discover') paintDiscover();
+  }
+
+  function clearSearchHistory() {
+    runtime.searchStats = { total: 0, items: [] };
+    runtime.searched = [];
+    writeJson(STORAGE_KEYS.searchStats, runtime.searchStats);
+    writeJson(STORAGE_KEYS.searched, runtime.searched);
+    showToast('已清空搜索记录');
+    if (runtime.view === 'search') renderSearch();
+  }
+
+  /** Clear regenerable browse caches (README / releases / tags / asset recognition), keeping favorites, preferences, recent, search history and translated text. */
+  function clearBrowseCache() {
+    runtime.readmeCache = {};
+    runtime.releasesCache = {};
+    runtime.tags = { seen: {}, latest: {} };
+    runtime.ipaResults = {};
+    runtime.releaseCounts = {};
+    writeJson(STORAGE_KEYS.readmeCache, runtime.readmeCache);
+    writeJson(STORAGE_KEYS.releasesCache, runtime.releasesCache);
+    writeJson(STORAGE_KEYS.tags, runtime.tags);
+    writeJson(STORAGE_KEYS.ipaResults, runtime.ipaResults);
+    writeJson(STORAGE_KEYS.releaseCounts, runtime.releaseCounts);
+    showToast('已清理浏览缓存');
+    if (runtime.view === 'discover') paintDiscover();
+  }
+
+  function downloadTextFile(filename, text) {
+    try {
+      var blob = new Blob([text], { type: 'application/json;charset=utf-8' });
+      var url = URL.createObjectURL(blob);
+      var anchor = document.createElement('a');
+      anchor.href = url; anchor.download = filename;
+      anchor.style.display = 'none';
+      document.body.appendChild(anchor);
+      anchor.click();
+      setTimeout(function () { try { anchor.remove(); URL.revokeObjectURL(url); } catch (ignored) { /* noop */ } }, 1500);
+      return true;
+    } catch (err) { return false; }
+  }
+
+  function exportFavorites() {
+    var ids = Array.from(runtime.favorites);
+    if (!ids.length) { showToast('还没有可导出的收藏'); return; }
+    var text = serializeFavorites(ids);
+    if (downloadTextFile('StarScout-favorites.json', text)) showToast('已导出 ' + ids.length + ' 个收藏');
+    else copyText(text).then(function () { showToast('已复制收藏 JSON'); });
+  }
+
+  function showImportPanel() {
+    var sheet = byId('importSheet');
+    if (!sheet) return;
+    sheet.innerHTML = '<div class="st-grab" aria-hidden="true"></div>' +
+      '<button type="button" class="st-round-close" data-act="close-layer" data-layer="importLayer" aria-label="关闭">' + ICONS.close + '</button>' +
+      '<div class="st-sheet-heading"><h2>导入收藏</h2><p>粘贴导出的收藏 JSON（例如 ["owner/repo", ...]）</p></div>' +
+      '<textarea id="importText" class="st-import-area" rows="6" spellcheck="false" placeholder="粘贴导出的收藏 JSON（例如 [&quot;owner/repo&quot;, ...]）"></textarea>' +
+      '<div class="st-import-actions"><button type="button" class="st-outline" data-act="close-layer" data-layer="importLayer">取消</button>' +
+      '<button type="button" class="st-btn st-btn-tint" id="importConfirmBtn" data-act="import-confirm">导入</button></div>';
+    openLayer('importLayer');
+  }
+
+  function confirmImport() {
+    var area = byId('importText');
+    var result = parseFavorites(area ? area.value : '');
+    if (!result.ok) { showToast(result.error || '导入内容无效'); return; }
+    var added = 0;
+    result.ids.forEach(function (id) { if (!runtime.favorites.has(id)) { runtime.favorites.add(id); added += 1; } });
+    writeJson(STORAGE_KEYS.favorites, Array.from(runtime.favorites));
+    closeLayer('importLayer');
+    showToast('已导入 ' + added + ' 个收藏');
+    if (runtime.view === 'favorites') renderFavorites();
+    updateTabBadge();
+  }
+
+  async function checkFavoriteUpdates(manual) {
+    if (runtime.favChecking) return;
+    var ids = Array.from(runtime.favorites);
+    if (!ids.length) { if (manual) showToast('还没有收藏可以检查'); return; }
+    runtime.favChecking = true;
+    if (runtime.view === 'favorites') renderFavorites();
+    var checked = 0;
+    var failed = 0;
+    for (var i = 0; i < ids.length; i += 1) {
+      var id = ids[i];
+      var app = completeAppRecord(runtime.known.get(id) || placeholderRecord(id));
+      try {
+        var releases = await getReleasesForApp(app, { force: true });
+        var latest = releases && releases[0];
+        var tag = latest && (latest.tag_name || latest.name);
+        if (tag) {
+          runtime.tags.latest[id] = tag;
+          if (!runtime.tags.seen[id]) runtime.tags.seen[id] = tag;
+        }
+        checked += 1;
+      } catch (err) { failed += 1; }
+    }
+    writeJson(STORAGE_KEYS.tags, runtime.tags);
+    writeRaw(STORAGE_KEYS.favoriteLastCheck, String(Date.now()));
+    runtime.favChecking = false;
+    updateFavoriteBadgesFromTags();
+    updateTabBadge();
+    if (runtime.view === 'favorites') renderFavorites();
+    if (manual) {
+      var suffix = failed ? '，' + failed + ' 个加载失败' : '';
+      showToast(runtime.favoriteUpdates.size > 0 ? ('检查完成：' + runtime.favoriteUpdates.size + ' 个应用有新版本' + suffix) : ('检查完成：全部已是最新' + suffix));
+    }
+  }
+
+  function openImportDialog() {
+    var d = runtime.detail;
+    if (!d.app) return;
+    showImportPanel();
+  }
+
+  function translationCacheCount() { return Object.keys(Core.translation.cache).length; }
+
+  function offlinePackHint() {
+    var state = Core.translation.offline;
+    if (state === 'installed') return '已安装，无网络也能翻译';
+    if (state === 'needs-download') return '未下载，下载一次即可完全离线使用';
+    if (state === 'unsupported') return '当前系统版本不支持离线翻译，翻译时将保留原文';
+    return '正在检测可用性…';
+  }
+
+  function offlinePackControl() {
+    var state = Core.translation.offline;
+    if (state === 'installed') return '<span class="st-tag is-good">已安装</span>';
+    if (state === 'needs-download') return '<button type="button" class="st-btn st-btn-pill" data-act="tr-prepare">下载</button>';
+    if (state === 'unsupported') return '<span class="st-tag">不支持</span>';
+    return '<span class="st-tag">检测中</span>';
+  }
+
+  function settingsMarkup() {    var sw = function (act, on, label) {
+      return '<button type="button" class="st-switch' + (on ? ' is-on' : '') + '" role="switch" aria-checked="' + on + '" aria-label="' + escapeAttr(label) + '" data-act="' + act + '"><span></span></button>';
+    };
+    var accentButtons = ACCENT_ORDER.map(function (key) {
+      return '<button type="button" class="st-swatch st-swatch-' + key + (runtime.accent === key ? ' is-on' : '') + '" data-act="settings-accent" data-accent="' + key + '" aria-pressed="' + (runtime.accent === key) + '"><i></i><span>' + ACCENT_LABELS[key] + '</span></button>';
+    }).join('');
+    var fontButtons = [['small', '小'], ['normal', '中'], ['large', '大']].map(function (pair) {
+      return '<button type="button" class="st-font-btn' + (runtime.font === pair[0] ? ' is-on' : '') + '" data-act="settings-font" data-size="' + pair[0] + '" aria-pressed="' + (runtime.font === pair[0]) + '">' + pair[1] + '</button>';
+    }).join('');
+    return '<div class="st-view-heading"><h1>设置</h1><p>偏好设置与关于</p></div>' +
+      '<h4 class="st-group-label">外观</h4>' +
+      '<div class="st-settings-card">' +
+        '<div class="st-setting-row"><div class="st-setting-info"><strong>深色模式</strong><span>在深色与浅色主题之间切换</span></div>' + sw('toggle-theme', runtime.theme === 'dark', '深色模式') + '</div>' +
+        '<div class="st-setting-row"><div class="st-setting-info"><strong>字号大小</strong><span>调整界面文字大小</span></div><div class="st-font-group">' + fontButtons + '</div></div>' +
+        '<div class="st-setting-row"><div class="st-setting-info"><strong>强调色</strong><span>切换按钮、标签与高亮色</span></div><div class="st-swatches">' + accentButtons + '</div></div>' +
+      '</div>' +
+      '<h4 class="st-group-label">内容</h4>' +
+      '<div class="st-settings-card">' +
+        '<div class="st-setting-row"><div class="st-setting-info"><strong>自动加载项目介绍</strong><span>打开详情时自动加载 README</span></div>' + sw('toggle-autoreadme', runtime.autoReadme, '自动加载项目介绍') + '</div>' +
+        '<div class="st-setting-row"><div class="st-setting-info"><strong>自动检查收藏更新</strong><span>打开收藏页时检查是否有新版本</span></div>' + sw('toggle-autocheck', runtime.autoCheckFavorites, '自动检查收藏更新') + '</div>' +
+      '</div>' +
+      '<h4 class="st-group-label">翻译</h4>' +
+      '<div class="st-settings-card">' +
+        '<div class="st-setting-row"><div class="st-setting-info"><strong>设备端离线翻译</strong><span>' + escapeHtml(offlinePackHint()) + '</span></div>' + offlinePackControl() + '</div>' +
+        '<div class="st-setting-row"><div class="st-setting-info"><strong>翻译引擎</strong><span>仅使用设备端离线翻译，不联网、不消耗额度</span></div><span class="st-tag">' + escapeHtml(engineLabel()) + '</span></div>' +
+        '<div class="st-setting-row"><div class="st-setting-info"><strong>翻译缓存</strong><span>已缓存 ' + translationCacheCount() + ' 条译文，清空后需重新翻译</span></div><button type="button" class="st-btn st-btn-pill" data-act="tr-clear-cache">清空</button></div>' +
+      '</div>' +
+      '<h4 class="st-group-label">数据</h4>' +
+      '<div class="st-settings-card">' +
+        '<div class="st-setting-row"><div class="st-setting-info"><strong>清理浏览缓存</strong><span>清除 README、版本信息等可重新加载的缓存，不影响收藏与译文</span></div><button type="button" class="st-btn st-btn-pill" data-act="clear-browse-cache">清理</button></div>' +
+        '<div class="st-setting-row"><div class="st-setting-info"><strong>清空最近查看</strong><span>清除「最近查看」记录</span></div><button type="button" class="st-btn st-btn-pill" data-act="clear-recent">清空</button></div>' +
+        '<div class="st-setting-row"><div class="st-setting-info"><strong>清空搜索记录</strong><span>清除搜索统计与历史词</span></div><button type="button" class="st-btn st-btn-pill" data-act="clear-search-history">清空</button></div>' +
+      '</div>' +
+      '<h4 class="st-group-label">关于</h4>' +
+      '<div class="st-about-card"><img src="icons/icon-152.png" alt="StarScout 星空猫图标" width="66" height="66">' +
+        '<div class="st-about-copy"><strong>StarScout · iOS 版</strong><em>' + escapeHtml(Catalog.RELEASE.label) + '</em>' +
+        '<p>一款只读的开源应用浏览工具，帮你发现 GitHub 上的优质开源项目。</p><small>Clean-Room 全新实现 · MIT License</small></div>' +
+      '</div>';
+  }
+
+  function renderSettings() {
+    var mount = byId('settingsMount');
+    if (mount) mount.innerHTML = settingsMarkup();
+  }
+
+  function persistPreference(key, value) { writeRaw(key, value); }
+
+  function toggleTheme() {
+    runtime.theme = runtime.theme === 'dark' ? 'light' : 'dark';
+    persistPreference(STORAGE_KEYS.theme, runtime.theme);
+    applyPreferences();
+    showToast(runtime.theme === 'light' ? '浅色模式' : '深色模式');
+    if (uiReady() && runtime && runtime.view === 'settings') renderSettings();
+  }
+
+  function cycleAccent() {
+    var idx = ACCENT_ORDER.indexOf(runtime.accent);
+    runtime.accent = ACCENT_ORDER[(idx + 1) % ACCENT_ORDER.length];
+    persistPreference(STORAGE_KEYS.accent, runtime.accent);
+    applyPreferences();
+    showToast('强调色 · ' + ACCENT_LABELS[runtime.accent]);
+    if (uiReady() && runtime && runtime.view === 'settings') renderSettings();
+  }
+
+  function chooseAccent(key) {
+    if (ACCENT_ORDER.indexOf(key) === -1) return;
+    runtime.accent = key;
+    persistPreference(STORAGE_KEYS.accent, key);
+    applyPreferences();
+    showToast('强调色 · ' + ACCENT_LABELS[key]);
+    if (uiReady() && runtime && runtime.view === 'settings') renderSettings();
+  }
+
+  function chooseFont(size) {
+    if (FONT_ORDER.indexOf(size) === -1) return;
+    runtime.font = size;
+    persistPreference(STORAGE_KEYS.font, size);
+    applyPreferences();
+    if (uiReady() && runtime && runtime.view === 'settings') renderSettings();
+  }
+
+  function toggleAutoReadme() {
+    runtime.autoReadme = !runtime.autoReadme;
+    persistPreference(STORAGE_KEYS.autoReadme, runtime.autoReadme ? '1' : '0');
+    showToast(runtime.autoReadme ? '已开启自动加载项目介绍' : '已关闭自动加载项目介绍');
+    if (uiReady() && runtime && runtime.view === 'settings') renderSettings();
+  }
+
+  function toggleAutoCheckFavorites() {
+    runtime.autoCheckFavorites = !runtime.autoCheckFavorites;
+    persistPreference(STORAGE_KEYS.autoCheckFavorites, runtime.autoCheckFavorites ? '1' : '0');
+    showToast(runtime.autoCheckFavorites ? '已开启自动检查收藏更新' : '已关闭自动检查收藏更新');
+    if (uiReady() && runtime && runtime.view === 'settings') renderSettings();
+    if (runtime.autoCheckFavorites && runtime.view === 'favorites') checkFavoriteUpdates(false);
+  }
+
+  // ─────────────────────────────────────────────────────────────────────────────────────────────
+  // 15. Navigation, actions, events and startup
+  // ─────────────────────────────────────────────────────────────────────────────────────────────
+  var VIEW_IDS = { discover: 'viewDiscover', search: 'viewSearch', favorites: 'viewFavorites', recent: 'viewRecent', settings: 'viewSettings' };
+
+  function switchView(name) {
+    if (!VIEW_IDS[name]) return;
+    runtime.view = name;
+    Object.keys(VIEW_IDS).forEach(function (key) {
+      var section = byId(VIEW_IDS[key]);
+      if (section) section.classList.toggle('is-on', key === name);
+    });
+    Array.prototype.forEach.call(document.querySelectorAll('[data-nav]'), function (button) {
+      var active = button.getAttribute('data-nav') === name;
+      button.classList.toggle('is-on', active);
+      button.setAttribute('aria-current', active ? 'page' : 'false');
+    });
+    try { globalScope.scrollTo(0, 0); } catch (err) { /* noop */ }
+    if (name === 'discover') {
+      paintSourceBadge();
+      paintDiscover();
+      if (!runtime.discovery[runtime.feedKind]) loadDiscovery(runtime.feedKind, false);
+    } else if (name === 'search') {
+      syncSearchInput();
+      renderSearch();
+    } else if (name === 'favorites') {
+      renderFavorites();
+      if (runtime.autoCheckFavorites && runtime.favorites.size > 0) {
+        var last = Number(readRaw(STORAGE_KEYS.favoriteLastCheck)) || 0;
+        if (!last || Date.now() - last > 5 * 60 * 1000) setTimeout(function () { checkFavoriteUpdates(false); }, 60);
+      }
+    } else if (name === 'recent') renderRecent();
+    else if (name === 'settings') renderSettings();
+  }
+
+  function dismissDetail() {
+    closeLayer('detailLayer');
+    runtime.detail.token += 1;
+    runtime.detail.translating = false;
+    if (runtime.view === 'discover') paintDiscover();
+    else if (runtime.view === 'recent') renderRecent();
+    else if (runtime.view === 'favorites') renderFavorites();
+  }
+
+  function shareCurrent() {
+    var app = runtime.detail.app;
+    if (!app) return;
+    var url = githubUrlFor(app);
+    var payload = { title: 'StarScout · ' + app.name, text: (app.desc || app.about || '') + '\n' + url, url: url };
+    if (globalScope.navigator && typeof globalScope.navigator.share === 'function') {
+      globalScope.navigator.share(payload).catch(function (err) {
+        if (err && err.name === 'AbortError') return;
+        copyText(url).then(function (ok) { showToast(ok ? '已复制链接' : '分享不可用'); });
+      });
+      return;
+    }
+    copyText(url).then(function (ok) { showToast(ok ? '已复制链接' : '分享不可用'); });
+  }
+
+  function composeDoubaoMessage(app) {
+    return '请帮我看看这个 GitHub 开源项目：\n' +
+      '项目：' + app.name + '（' + app.id + '）\n' +
+      '简介：' + (app.desc || app.about || '') + '\n' +
+      '链接：' + githubUrlFor(app) + '\n' +
+      '请用中文介绍它的主要功能、适用场景和安装方式。';
+  }
+
+  function attachSwipeClose(sheet, onClosed) {
+    if (!sheet) return;
+    var origin = null;
+    var axis = null;
+    var offset = 0;
+    sheet.addEventListener('pointerdown', function (ev) {
+      if (ev.pointerType === 'mouse' && ev.button !== 0) return;
+      if (ev.target.closest && ev.target.closest('button,input,textarea,select,a')) return;
+      origin = { x: ev.clientX, y: ev.clientY };
+      axis = null; offset = 0;
+    });
+    sheet.addEventListener('pointermove', function (ev) {
+      if (!origin) return;
+      var dx = ev.clientX - origin.x;
+      var dy = ev.clientY - origin.y;
+      if (!axis) {
+        if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
+        axis = Math.abs(dx) > Math.abs(dy) ? 'x' : 'y';
+      }
+      if (axis === 'x') { offset = dx; sheet.style.transform = 'translateX(' + dx + 'px)'; }
+      else if (Math.abs(dy) > 14) { origin = null; axis = null; offset = 0; sheet.style.removeProperty('transform'); }
+    });
+    function finish() {
+      if (!origin) return;
+      var dx = offset;
+      var shouldClose = axis === 'x' && Math.abs(dx) > 70;
+      origin = null; axis = null; offset = 0;
+      sheet.style.removeProperty('transform');
+      if (shouldClose) onClosed();
+    }
+    sheet.addEventListener('pointerup', finish);
+    sheet.addEventListener('pointercancel', finish);
+    sheet.addEventListener('pointerleave', function () { if (origin) finish(); });
+  }
+
+  function onDocumentClick(ev) {
+    var target = ev.target;
+    if (target && target.classList && target.classList.contains('st-layer')) {
+      var layerId = target.id;
+      if (layerId === 'detailLayer') dismissDetail(); else closeLayer(layerId);
+      return;
+    }
+    var hit = target && target.closest ? target.closest('[data-act]') : null;
+    if (!hit) return;
+    var act = hit.getAttribute('data-act');
+    var id = hit.getAttribute('data-id');
+    var s = runtime.search;
+    switch (act) {
+      case 'nav': switchView(hit.getAttribute('data-nav')); break;
+      case 'toggle-theme': toggleTheme(); break;
+      case 'cycle-accent': cycleAccent(); break;
+      case 'jump-search':
+        switchView('search');
+        setTimeout(function () { var input = byId('qInput'); if (input) input.focus(); }, 60);
+        break;
+      case 'scroll-top': try { globalScope.scrollTo({ top: 0, behavior: 'smooth' }); } catch (err) { globalScope.scrollTo(0, 0); } break;
+      case 'dismiss-onboard':
+        runtime.onboarded = true;
+        writeRaw(STORAGE_KEYS.onboarded, '1');
+        paintDiscover();
+        break;
+      case 'feed-kind':
+        var kind = hit.getAttribute('data-kind');
+        if (kind === runtime.feedKind) break;
+        runtime.feedKind = kind;
+        if (runtime.feedSource && runtime.feedSource[kind]) runtime.source = runtime.feedSource[kind];
+        paintSourceBadge();
+        paintDiscover();
+        loadDiscovery(kind, false);
+        break;
+      case 'layout-toggle':
+        runtime.layout = runtime.layout === 'grid' ? 'list' : 'grid';
+        persistPreference(STORAGE_KEYS.layout, runtime.layout);
+        paintDiscover();
+        break;
+      case 'discover-category':
+        runtime.discoverCategory = hit.getAttribute('data-key') || 'all';
+        paintDiscover();
+        break;
+      case 'open-detail': openDetail(id); break;
+      case 'toggle-fav': toggleFavorite(id); break;
+      case 'open-url': launchOutsideBrowser(hit.getAttribute('data-url')); break;
+      case 'mirror-url': fetchViaSelectedMirror(hit.getAttribute('data-url')); break;
+      case 'clear-browse-cache': clearBrowseCache(); break;
+      case 'clear-recent': clearRecentHistory(); break;
+      case 'search-category':
+        var key = hit.getAttribute('data-key');
+        if (key === 'all') s.categories.clear();
+        else if (s.categories.has(key)) s.categories.delete(key); else s.categories.add(key);
+        renderSearch();
+        break;
+      case 'search-language':
+        var lang = hit.getAttribute('data-lang');
+        if (lang !== s.language) {
+          s.language = lang;
+          if (s.pool !== null && s.onlineQuery) executeOnlineSearch(s.onlineQuery, lang, false);
+          else renderSearch();
+        }
+        break;
+      case 'search-sort':
+        s.sortKey = nextSortKey(s.sortKey, hit.getAttribute('data-sort'));
+        renderSearch();
+        break;
+      case 'search-flag':
+        var flag = hit.getAttribute('data-flag');
+        if (flag === 'release') s.requireRelease = !s.requireRelease;
+        else if (flag === 'ipa') s.requireIpa = !s.requireIpa;
+        else if (flag === 'seen') s.hideSeen = !s.hideSeen;
+        renderSearch();
+        break;
+      case 'search-reset':
+        var previousLanguage = s.language;
+        s.categories.clear(); s.language = 'all'; s.sortKey = 'stars';
+        s.requireRelease = false; s.requireIpa = false; s.hideSeen = false;
+        if (s.pool !== null && s.onlineQuery && previousLanguage !== 'all') executeOnlineSearch(s.onlineQuery, 'all', false);
+        else renderSearch();
+        break;
+      case 'submit-search':
+        var typed = byId('qInput') ? byId('qInput').value.trim() : '';
+        s.query = typed;
+        executeOnlineSearch(typed, s.language, true);
+        break;
+      case 'clear-query':
+        s.query = '';
+        var input = byId('qInput'); if (input) { input.value = ''; input.focus(); }
+        onSearchInput('');
+        break;
+      case 'use-suggestion':
+        var word = hit.getAttribute('data-q') || '';
+        s.query = word;
+        syncSearchInput();
+        executeOnlineSearch(word, s.language, true);
+        break;
+      case 'close-detail': dismissDetail(); break;
+      case 'close-layer': closeLayer(hit.getAttribute('data-layer') || 'importLayer'); break;
+      case 'open-developer': openDeveloper(hit.getAttribute('data-owner')); break;
+      case 'translate-detail': onTranslateDetail(); break;
+      case 'open-releases': openReleasesSheet(runtime.detail.app, { force: false }); break;
+      case 'releases-retry': openReleasesSheet(runtime.detail.app, { force: true }); break;
+      case 'toggle-release':
+        var article = hit.closest('.st-release');
+        if (article) {
+          var open = article.classList.toggle('is-open');
+          hit.setAttribute('aria-expanded', String(open));
+        }
+        break;
+      case 'toggle-readme':
+        runtime.detail.readmeExpanded = !runtime.detail.readmeExpanded;
+        var prose = byId('readmeContent');
+        if (prose) prose.classList.toggle('is-collapsed', !runtime.detail.readmeExpanded);
+        hit.textContent = runtime.detail.readmeExpanded ? '收起 ▴' : '展开全文 ▾';
+        break;
+      case 'readme-load':
+        if (runtime.detail.app) fetchReadmeForDetail(runtime.detail.app, runtime.detail.token, true);
+        break;
+      case 'doubao':
+        if (runtime.detail.app) { copyText(composeDoubaoMessage(runtime.detail.app)); launchDoubao(composeDoubaoMessage(runtime.detail.app)); }
+        break;
+      case 'copy-link':
+        if (runtime.detail.app) copyText(githubUrlFor(runtime.detail.app)).then(function (ok) { showToast(ok ? '已复制链接' : '复制失败'); });
+        break;
+      case 'share-app': shareCurrent(); break;
+      case 'open-from-developer':
+        closeLayer('devLayer');
+        openDetail(id);
+        break;
+      case 'fav-check': checkFavoriteUpdates(true); break;
+      case 'fav-export': exportFavorites(); break;
+      case 'fav-import-open': openImportDialog(); break;
+      case 'import-confirm': confirmImport(); break;
+      case 'clear-search-history': clearSearchHistory(); break;
+      case 'tr-prepare': prepareOfflinePack(); break;
+      case 'tr-pack-dismiss':
+        runtime.detail.packPrompt = false; renderPackPrompt();
+        break;
+      case 'tr-pack-download': {
+        var packD = runtime.detail;
+        prepareOfflinePack().then(function (ok) {
+          if (packD.token !== runtime.detail.token) return;
+          if (ok) { runtime.detail.packPrompt = false; renderPackPrompt(); onTranslateDetail(); }
+          else showToast('语言包未能下载，可稍后在设置里重试');
+        });
+        break;
+      }
+      case 'tr-clear-cache': clearTranslationCache(); break;
+      case 'settings-accent': chooseAccent(hit.getAttribute('data-accent')); break;
+      case 'settings-font': chooseFont(hit.getAttribute('data-size')); break;
+      case 'toggle-autoreadme': toggleAutoReadme(); break;
+      case 'toggle-autocheck': toggleAutoCheckFavorites(); break;
+      default: break;
+    }
+  }
+
+  function onDocumentInput(ev) {
+    if (ev.target && ev.target.id === 'qInput') onSearchInput(ev.target.value);
+  }
+
+  function onDocumentKeydown(ev) {
+    if (ev.key === 'Enter' && ev.target && ev.target.id === 'qInput') {
+      ev.preventDefault();
+      var typed = ev.target.value.trim();
+      runtime.search.query = typed;
+      executeOnlineSearch(typed, runtime.search.language, true);
+    } else if (ev.key === 'Escape') {
+      var openLayers = Array.prototype.slice.call(document.querySelectorAll('.st-layer.is-open'));
+      if (!openLayers.length) return;
+      var top = openLayers[openLayers.length - 1];
+      if (top.id === 'detailLayer') dismissDetail(); else closeLayer(top.id);
+    }
+  }
+
+  function bindWindowAndLists() {
+    var favList = byId('favList');
+    if (favList) {
+      var timer = null;
+      var startPoint = null;
+      var cancelHold = function () { if (timer) { clearTimeout(timer); timer = null; } startPoint = null; };
+      favList.addEventListener('pointerdown', function (ev) {
+        if (ev.target.closest && ev.target.closest('button')) return;
+        var card = ev.target.closest ? ev.target.closest('.st-app[data-card-id]') : null;
+        if (!card) return;
+        var idToRemove = card.getAttribute('data-card-id');
+        startPoint = { x: ev.clientX, y: ev.clientY };
+        timer = setTimeout(function () {
+          timer = null;
+          if (runtime.favorites.has(idToRemove)) {
+            runtime.favorites.delete(idToRemove);
+            runtime.favoriteUpdates.delete(idToRemove);
+            writeJson(STORAGE_KEYS.favorites, Array.from(runtime.favorites));
+            updateTabBadge();
+            showToast('已取消收藏');
+            renderFavorites();
+          }
+        }, 560);
+      });
+      favList.addEventListener('pointermove', function (ev) {
+        if (startPoint && (Math.abs(ev.clientX - startPoint.x) > 10 || Math.abs(ev.clientY - startPoint.y) > 10)) cancelHold();
+      });
+      favList.addEventListener('pointerup', cancelHold);
+      favList.addEventListener('pointercancel', cancelHold);
+      favList.addEventListener('pointerleave', cancelHold);
+    }
+    globalScope.addEventListener('scroll', function () {
+      var fab = byId('fabTop');
+      if (fab) fab.classList.toggle('is-visible', (globalScope.pageYOffset || document.documentElement.scrollTop || 0) > 520);
+    }, {passive:true});
+  }
+
+  function boot() {
+    loadPersistentState();
+    applyPreferences();
+    loadTranslationCache();
+    requestTranslationStatus();
+    paintSourceBadge();
+    updateTabBadge();
+    document.addEventListener('click', onDocumentClick);
+    document.addEventListener('input', onDocumentInput);
+    document.addEventListener('keydown', onDocumentKeydown);
+    bindWindowAndLists();
+    attachSwipeClose(byId('detailSheet'), dismissDetail);
+    attachSwipeClose(byId('releaseSheet'), function () { closeLayer('releaseLayer'); });
+    attachSwipeClose(byId('devSheet'), function () { closeLayer('devLayer'); });
+    attachSwipeClose(byId('importSheet'), function () { closeLayer('importLayer'); });
+    paintDiscover();
+    renderSettings();
+    syncSearchInput();
+    renderSearch();
+    loadDiscovery('hot', false);
+  }
+
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
+  else boot();
+})(typeof window !== 'undefined' ? window : globalThis);
