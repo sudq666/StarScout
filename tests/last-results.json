@@ -1,13 +1,13 @@
 {
-  "generatedAt": "2026-12-21T04:14:08.865Z",
-  "suite": "StarScout 1.0.2 clean-room Node vm regression",
+  "generatedAt": "2026-12-21T04:38:23.976Z",
+  "suite": "StarScout 1.0.3 clean-room Node vm regression",
   "total": 62,
   "passed": 62,
   "failed": 0,
   "results": [
     {
       "group": "catalog",
-      "name": "release constant is 1.0.2 build 2",
+      "name": "release constant is 1.0.3 build 3",
       "ok": true
     },
     {
@@ -307,7 +307,7 @@
     },
     {
       "group": "persistence",
-      "name": "restoreMemory reads a complete legacy 1.0.2 localStorage snapshot",
+      "name": "restoreMemory reads a complete legacy 1.0.3 localStorage snapshot",
       "ok": true
     },
     {

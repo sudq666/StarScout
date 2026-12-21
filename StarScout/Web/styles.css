@@ -1,4 +1,4 @@
-/* StarScout 1.0.2 — clean-room stylesheet. All class names and rules are original to this rewrite. */
+/* StarScout 1.0.3 — clean-room stylesheet. All class names and rules are original to this rewrite. */
 
 :root {
   --font-scale: 1;
@@ -632,7 +632,7 @@ html[data-theme="light"] .st-prose pre.st-code { color: #1e293b; background: #f1
   .st-metric strong { font-size: 1.08rem; }
 }
 
-/* ── 左侧导航（仅大屏横屏分栏显示，手机/竖屏隐藏） ─────────────────────── */
+/* ── 左侧导航（竖屏隐藏；宽屏与横屏分栏显示，见下方媒体查询） ─────────────── */
 .st-side-nav { display: none; }
 .st-side-nav-title { display: none; }
 .st-side-nav-btn {
@@ -650,22 +650,18 @@ html[data-theme="light"] .st-prose pre.st-code { color: #1e293b; background: #f1
 .st-side-nav-btn.is-on .st-tab-ico { background: var(--accent-soft); }
 .st-side-nav-btn svg { width: 21px; height: 21px; }
 
-/* ── 大屏横屏（≥1024px）：左菜单 + 主浏览区，详情走居中弹窗 ─────────────── */
-@media (min-width: 1024px) {
+/* ── 分栏模式：宽屏 ≥1024，或任意横屏（手机横屏照搬同一套左栏） ─────────── */
+@media (min-width: 1024px), (orientation: landscape) {
   .st-frame { display: flex; max-width: 100%; min-height: 100vh; margin: 0; align-items: stretch; }
   .st-side-nav {
-    display: flex; flex: none; width: 204px; height: 100vh; flex-direction: column; gap: 6px;
-    padding: 18px 16px 22px; border-right: 1px solid var(--line-soft); box-sizing: border-box;
+    display: flex; flex: none; height: 100vh; flex-direction: column;
+    border-right: 1px solid var(--line-soft); box-sizing: border-box;
   }
   .st-stage { flex: 1; min-width: 0; display: flex; flex-direction: column; }
-  .st-topbar { flex: none; }
-  .st-view { max-width: 100%; }
   .st-tabbar { display: none; }
+  .st-view { max-width: 100%; padding-left: 20px; padding-right: 20px; }
 
-  /* 横屏网格：三列铺满主区；列表模式仍保持单列 */
-  .st-feed.is-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
-
-  /* 详情弹窗：横屏用全屏遮罩 + 居中卡片，沿用手机式弹窗形态（不做右侧常驻面板） */
+  /* 详情弹窗：横屏全屏遮罩 + 居中卡片，沿用手机式弹窗形态（不做右侧常驻面板） */
   #detailLayer { align-items: center; justify-content: center; padding: 24px; }
   #detailLayer .st-sheet {
     width: min(100%, 660px); max-height: 88vh;
@@ -673,19 +669,9 @@ html[data-theme="light"] .st-prose pre.st-code { color: #1e293b; background: #f1
     touch-action: pan-x pan-y;
   }
 
-  .st-view { padding-left: 20px; padding-right: 20px; }
-
   /* 标题移入左栏；主区大标题与顶栏整条隐藏，工具按钮与搜索框移到左栏底部 */
-  .st-side-nav-title {
-    display: flex; flex-direction: column;
-    padding: 6px 14px 24px; border-bottom: 1px solid var(--line-soft); margin-bottom: 14px;
-  }
-  .st-side-nav-hero { font-size: 1.5rem; line-height: 1.12; letter-spacing: -.02em; }
-  .st-side-nav-hero em { font-style: normal; color: var(--accent-deep); }
   .st-hero { display: none; }
   .st-topbar { display: none; }
-  .st-side-nav { gap: 10px; }
-  .st-side-nav-btn { padding: 13px 12px; font-size: .98rem; }
   .st-side-nav-foot { margin-top: auto; padding-top: 16px; display: flex; flex-direction: column; gap: 12px; }
   .st-side-nav-tools { display: flex; align-items: center; gap: 6px; padding: 0 12px; }
   .st-side-nav-search {
@@ -700,6 +686,34 @@ html[data-theme="light"] .st-prose pre.st-code { color: #1e293b; background: #f1
     font: inherit; font-family: inherit; outline: none; padding: 0;
   }
   .st-side-nav-search input::placeholder { color: var(--muted); }
+}
+
+/* ── 宽屏横屏（≥1024px）：204px 左栏、显示标题、三列网格 ────────────────── */
+@media (min-width: 1024px) {
+  .st-side-nav { width: 204px; padding: 18px 16px 22px; gap: 10px; }
+  .st-side-nav-title {
+    display: flex; flex-direction: column;
+    padding: 6px 14px 24px; border-bottom: 1px solid var(--line-soft); margin-bottom: 14px;
+  }
+  .st-side-nav-hero { font-size: 1.5rem; line-height: 1.12; letter-spacing: -.02em; }
+  .st-side-nav-hero em { font-style: normal; color: var(--accent-deep); }
+  .st-side-nav-btn { padding: 13px 12px; font-size: .98rem; }
+
+  /* 横屏网格：三列铺满主区；列表模式仍保持单列 */
+  .st-feed.is-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+}
+
+/* ── 手机横屏（landscape，宽 <1024）：窄左栏、紧凑按钮、两列网格 ─────────── */
+@media (orientation: landscape) and (max-width: 1023.98px) {
+  .st-side-nav { width: 168px; padding: 12px 12px 14px; gap: 6px; }
+  .st-side-nav-title { display: none; }
+  .st-side-nav-btn { height: 40px; padding: 0 10px; gap: 9px; font-size: .9rem; }
+  .st-side-nav-btn .st-tab-ico { width: 28px; height: 28px; }
+  .st-side-nav-btn svg { width: 19px; height: 19px; }
+  .st-side-nav-foot { padding-top: 10px; gap: 9px; }
+  .st-side-nav-tools { padding: 0 10px; }
+  .st-side-nav-search { padding: 9px 12px; gap: 8px; font-size: .82rem; }
+  .st-feed.is-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 }
 
 /* ── 更宽横屏（≥1280px）：网格升级为四列 ─────────────────────────────────── */

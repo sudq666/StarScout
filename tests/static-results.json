@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-21T04:14:13.675Z",
+  "generatedAt": "2026-12-21T04:38:24.070Z",
   "total": 19,
   "passed": 19,
   "failed": 0,
@@ -75,7 +75,7 @@
       "detail": ""
     },
     {
-      "name": "release label is 版本 1.0.2 · iOS 浏览版",
+      "name": "release label is 版本 1.0.3 · iOS 浏览版",
       "ok": true,
       "detail": ""
     },

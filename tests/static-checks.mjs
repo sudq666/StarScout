@@ -31,7 +31,7 @@ check('dynamic template ids are unique where expected', dynamicIds.includes('ipa
 check('search input exists', htmlIds.includes('qInput') && htmlIds.includes('qSubmit') && htmlIds.includes('qClear'));
 check('required layers exist', ['detailLayer', 'releaseLayer', 'devLayer', 'importLayer'].every(id => htmlIds.includes(id)));
 
-// 2. Ensure legacy element IDs observed in the running 1.0.2 UI are not carried over.
+// 2. Ensure legacy element IDs observed in the running 1.0.3 UI are not carried over.
 const legacyIds = ['themeBtn', 'accentBtn', 'searchTopBtn', 'viewToggleBtn', 'sheetClose', 'translateBtn', 'releasesBtn', 'doubaoBtn', 'copyLinkBtn', 'shareBtn', 'relClose', 'favCheckBtn', 'searchInput', 'searchGo', 'clearSearch', 'fltRelease', 'fltIpa', 'fltSeen', 'onboardClose', 'onboardOk'];
 // favCheckBtn is an intentionally specified visible-header concept? It was an observed old id; our new header deliberately uses a new id.
 const collision = legacyIds.filter(id => htmlIds.includes(id) || dynamicIds.includes(id));
@@ -59,7 +59,7 @@ for (const relative of ['index.html', 'styles.css', 'data.js', 'app.js', 'manife
 check('all manifest icons exist on disk', manifest.icons.every(icon => fs.existsSync(path.join(web, icon.src))));
 
 // 5. Version + feature hooks required by the brief.
-check('release label is 版本 1.0.2 · iOS 浏览版', data.includes("label: '版本 1.0.2 · iOS 浏览版'"));
+check('release label is 版本 1.0.3 · iOS 浏览版', data.includes("label: '版本 1.0.3 · iOS 浏览版'"));
 check('no 1.0.1 old version string remains in web code', !['index.html', 'styles.css', 'data.js', 'app.js', 'manifest.json'].some(file => fs.readFileSync(path.join(web, file), 'utf8').includes('1.0.1')));
 const featureHooks = ['ipaCheck', 'translate-detail', 'open-releases', 'mirror-url', 'toggle-fav', 'fav-export', 'fav-import-open', 'recentList', 'settingsMount', 'readme-load', 'toggle-readme', 'raw.githubusercontent.com', 'gh-proxy.com', 'gh.llkk.cc', 'x-safari-https://', 'doubao://', '__STAR_NATIVE__', '__STAR_BRIDGE__', 'starTranslate', 'tr-prepare', 'tr-pack-download', 'tr-pack-dismiss', 'descPackPrompt', '__STAR_NATIVE_TRANSLATION__', 'ss-tr-cache', 'clear-browse-cache', 'clear-recent', 'clear-search-history'];
 const missingHooks = featureHooks.filter(token => !(js.includes(token) || index.includes(token)));

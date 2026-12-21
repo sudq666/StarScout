@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /*
- * StarScout 1.0.2 clean-room regression suite.
+ * StarScout 1.0.3 clean-room regression suite.
  * Runs the real data.js + app.js inside a Node vm sandbox with mocked fetch/DOM-less runtime.
  * No third-party packages. Usage: node tests/run-tests.mjs
  */
@@ -64,9 +64,9 @@ const POOL = [
 
 // ── Catalog layer ────────────────────────────────────────────────────────────────────────────────
 group('catalog');
-await test('release constant is 1.0.2 build 2', () => {
-  assert.equal(Data.RELEASE.version, '1.0.2'); assert.equal(Data.RELEASE.build, 2);
-  assert.match(Data.RELEASE.label, /1\.0\.2/);
+await test('release constant is 1.0.3 build 3', () => {
+  assert.equal(Data.RELEASE.version, '1.0.3'); assert.equal(Data.RELEASE.build, 3);
+  assert.match(Data.RELEASE.label, /1\.0\.3/);
 });
 await test('14 taxonomy chips: 全部 + 13 categories', () => {
   assert.equal(Data.TAXONOMY.length, 14);
@@ -77,7 +77,7 @@ await test('built-in catalogue is fresh and covers every category', () => {
   const covered = new Set(Data.SEED_CATALOG.map(a => a.category));
   for (const key of Data.TAXONOMY.filter(x => x.key !== 'all').map(x => x.key)) assert.ok(covered.has(key), 'missing category ' + key);
   assert.ok(Data.SEED_CATALOG.every(a => /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(a.id) && a.stars > 0 && a.desc && a.langColor));
-  assert.notEqual(Data.SEED_CATALOG[0].id, 'morluto/rea'); // independent selection, not copied from 1.0.2 data
+  assert.notEqual(Data.SEED_CATALOG[0].id, 'morluto/rea'); // independent selection, not copied from 1.0.3 data
 });
 await test('mapRepository produces the compatible app object', () => {
   const rec = Data.toApplicationRecord({ full_name: 'acme/widget', owner: { login: 'acme' }, name: 'widget', description: 'An AI widget with <tags>', topics: ['llm'], stargazers_count: 1200, forks_count: 34, open_issues_count: 5, language: 'Rust', license: { spdx_id: 'MIT' }, default_branch: 'trunk', pushed_at: new Date(Date.now() - 7200000).toISOString() }, Date.now());
@@ -594,7 +594,7 @@ await test('recent list moves duplicates to front and caps length', () => {
   list = Core.pushRecent(list, a); assert.equal(list.length, 2, 'no duplicate');
   list = Core.pushRecent(list, c, 2); assert.deepEqual(list.map(x => x.id), ['c/three', 'a/one']);
 });
-await test('restoreMemory reads a complete legacy 1.0.2 localStorage snapshot', () => {
+await test('restoreMemory reads a complete legacy 1.0.3 localStorage snapshot', () => {
   const legacy = {
     'ss-theme': 'light', 'ss-accent': 'purple', 'ss-font': 'large', 'ss-layout': 'grid', 'ss-autoreadme': '0', 'ss-autocheckfav': '1', 'ss-onboarded': '1',
     'ss-favs': JSON.stringify(['clashbk/clash', 'morluto/rea', 'clashbk/clash', 'bad entry']),
@@ -632,7 +632,7 @@ await test('restoreMemory defaults and corrupt values are safe', () => {
 // ── Summary ──────────────────────────────────────────────────────────────────────────────────────
 const passed = results.filter(r => r.ok).length;
 const failed = results.length - passed;
-const report = { generatedAt: new Date().toISOString(), suite: 'StarScout 1.0.2 clean-room Node vm regression', total: results.length, passed, failed, results };
+const report = { generatedAt: new Date().toISOString(), suite: 'StarScout 1.0.3 clean-room Node vm regression', total: results.length, passed, failed, results };
 fs.writeFileSync(path.join(here, 'last-results.json'), JSON.stringify(report, null, 2) + '\n', 'utf8');
 console.log('\n' + passed + ' passed, ' + failed + ' failed, ' + results.length + ' total');
 process.exitCode = failed ? 1 : 0;

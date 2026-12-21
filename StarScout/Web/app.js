@@ -1,5 +1,5 @@
 /*
- * StarScout 1.0.2 — clean-room browser layer.
+ * StarScout 1.0.3 — clean-room browser layer.
  *
  * Original implementation authored from the 2026-12-20 rewrite brief, product screenshots and
  * black-box behaviour notes. No older StarScout web code or third-party project code is reused.
@@ -28,9 +28,10 @@
   var ACCENT_ORDER = Object.freeze(['blue', 'teal', 'purple', 'orange']);
   var ACCENT_LABELS = Object.freeze({ blue: '蓝', teal: '黛青', purple: '紫', orange: '橙' });
 
-  // 宽屏（iPad/平板横屏及桌面）判定：≥1024px 视为横屏分栏布局。
+  // 分栏模式判定：宽屏 ≥1024，或任意横屏（手机横屏照搬左栏）。与 CSS 媒体查询保持一致。
+  var SPLIT_MEDIA = '(min-width: 1024px), (orientation: landscape)';
   function isWideScreen() {
-    try { return !!(globalScope.matchMedia && globalScope.matchMedia('(min-width: 1024px)').matches); }
+    try { return !!(globalScope.matchMedia && globalScope.matchMedia(SPLIT_MEDIA).matches); }
     catch (err) { return false; }
   }
   // 未手动切换过视图时，宽屏默认九宫格，窄屏/手机默认列表；手动切换后以持久化偏好为准。
@@ -2667,8 +2668,8 @@
   function switchView(name) {
     if (!VIEW_IDS[name]) return;
     runtime.view = name;
-    // 大屏分栏下切换导航时收起右侧详情面板，避免旧详情残留在右栏。
-    if (typeof window.matchMedia === 'function' && window.matchMedia('(min-width: 1024px)').matches) {
+    // 分栏模式下切换导航时收起右侧详情面板，避免旧详情残留在右栏。
+    if (typeof window.matchMedia === 'function' && window.matchMedia(SPLIT_MEDIA).matches) {
       closeLayer('detailLayer');
     }
     Object.keys(VIEW_IDS).forEach(function (key) {
