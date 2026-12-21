@@ -1,11 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <style name="Theme.StarScout" parent="@android:style/Theme.Material.NoActionBar">
+<resources xmlns:tools="http://schemas.android.com/tools">
+    <!-- AppCompatActivity 要求 AppCompat 主题；应用本身是深色，固定用深色 NoActionBar -->
+    <style name="Theme.StarScout" parent="Theme.AppCompat.NoActionBar">
+        <item name="colorPrimary">#0E0F13</item>
+        <item name="colorPrimaryDark">#0E0F13</item>
+        <item name="colorAccent">#5B8CFF</item>
         <item name="android:windowBackground">#0E0F13</item>
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">#0E0F13</item>
         <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
         <item name="android:windowDrawsSystemBarBackgrounds">true</item>
-        <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>
+        <item name="android:windowLayoutInDisplayCutoutMode" tools:targetApi="27">shortEdges</item>
     </style>
 </resources>

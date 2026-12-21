@@ -65,6 +65,12 @@ public class WebBridge {
         host.notifyLayerState(layerOpen == 1, view);
     }
 
+    /** 页面 navigator.share 的安卓实现：交给系统分享面板。 */
+    @JavascriptInterface
+    public void share(String title, String text, String url) {
+        host.nativeShare(title, text, url);
+    }
+
     private String stateName() {
         switch (translator.state()) {
             case INSTALLED:
@@ -94,6 +100,7 @@ public class WebBridge {
         if (!preparing.compareAndSet(false, true)) return;
         worker.execute(() -> {
             boolean ok = false;
+            long t0 = android.os.SystemClock.elapsedRealtime();
             try {
                 ok = translator.prepare();
                 if (ok) translator.ensureLoadedIfPossible();
@@ -101,6 +108,8 @@ public class WebBridge {
             } finally {
                 preparing.set(false);
             }
+            android.util.Log.i("StarScoutMT", "prepare ok=" + ok
+                    + " ms=" + (android.os.SystemClock.elapsedRealtime() - t0));
             sendPrepared(ok);
         });
     }
@@ -136,10 +145,16 @@ public class WebBridge {
         }
         worker.execute(() -> {
             String out = null;
+            long t0 = android.os.SystemClock.elapsedRealtime();
             try {
                 out = translator.translateWithin(text, TRANSLATE_BUDGET_MS);
-            } catch (Throwable ignored) {
+            } catch (Throwable t) {
+                android.util.Log.e("StarScoutMT", "translate failed: " + t + " / lastError=" + translator.lastError(), t);
             }
+            // 真机测速用：源字符数、耗时、产出字符数
+            android.util.Log.i("StarScoutMT", "translate src=" + text.length()
+                    + " ms=" + (android.os.SystemClock.elapsedRealtime() - t0)
+                    + " out=" + (out == null ? -1 : out.length()));
             sendResult(id, out != null && !out.isEmpty(), out);
         });
     }
