@@ -17,7 +17,21 @@ final class NativeBridgeScript {
   try {
     var st = document.createElement('style');
     st.id = 'star-android-layout';
-    st.textContent = '@media (min-width:768px) and (max-width:1023.98px) and (orientation:portrait){.st-frame{max-width:680px}}';
+    st.textContent = '@media (min-width:700px) and (max-width:1023.98px) and (orientation:portrait){.st-frame{max-width:680px}}'
+      // 安卓中文字体（鸿蒙/思源）比 iOS 苹方宽：原设计只在 ≤360pt 做的「小屏降级」，
+      // 在 361–419pt 区间会溢出（标题被裁、顶栁搜索按钮出界、Markdown 折行）。
+      // 这里把同一套降级规则在安卓侧延伸到 420pt。
+      + '@media (max-width:419.98px){'
+      + '.st-hero-title{font-size:2.25rem}'
+      + '.st-brand-name{font-size:1.12rem}'
+      + '.st-source{font-size:.66rem;padding:4px 7px}'
+      + '.st-topbar{gap:6px;padding-left:12px;padding-right:10px}'
+      + '.st-view{padding-left:14px;padding-right:14px}'
+      + '.st-orb-btn{width:30px;height:30px}'
+      + '.st-detail-stats{gap:6px}'
+      + '.st-metric{padding-left:2px;padding-right:2px}'
+      + '.st-metric strong{font-size:1.05rem;word-break:keep-all}'
+      + '}';
     (document.head || document.documentElement).appendChild(st);
   } catch (e) {}
 
@@ -39,7 +53,47 @@ final class NativeBridgeScript {
   window.webkit.messageHandlers = window.webkit.messageHandlers || {};
   window.webkit.messageHandlers.starTranslate = handler;
 
+  // 安卓 WebView 关闭了多窗口（setSupportMultipleWindows(false)），target=_blank 的
+  // 程序化点击会被直接丢弃，导致外链/豆包按钮点了没反应。这里把 _blank 改写成 _self，
+  // 让跳转落到 shouldOverrideUrlLoading 里交给系统浏览器。
+  try {
+    var targetDesc = Object.getOwnPropertyDescriptor(HTMLAnchorElement.prototype, 'target');
+    if (targetDesc && targetDesc.set) {
+      Object.defineProperty(HTMLAnchorElement.prototype, 'target', {
+        configurable: true,
+        enumerable: targetDesc.enumerable,
+        get: targetDesc.get,
+        set: function (v) {
+          targetDesc.set.call(this, (v === '_blank' || v === '_new') ? '_self' : v);
+        }
+      });
+    }
+  } catch (e) {}
+
+  // WebView 不实现 Web Share API，页面会退化成「复制链接」。补一个走原生的实现。
+  try {
+    if (!navigator.share && host.share) {
+      navigator.share = function (data) {
+        var d = data || {};
+        try { host.share(String(d.title || ''), String(d.text || ''), String(d.url || '')); } catch (e) {}
+        return Promise.resolve();
+      };
+    }
+  } catch (e) {}
+
+  // 下载弹层的提示文案写死为 iOS 的「Safari 中打开」，安卓上应说「系统浏览器」。
+  // 共用 Web 资产不动，这里只做一次文本替换。
+  function patchText(){
+    try {
+      var note = document.querySelector('.st-download-note');
+      if (note && note.textContent.indexOf('Safari') >= 0) {
+        note.textContent = '\u26A0\uFE0F 点击下载将在系统浏览器中打开；IPA / APK / PC 安装包需在对应系统上安装。';
+      }
+    } catch (e) {}
+  }
+
   function report(){
+    patchText();
     try {
       var open = document.querySelectorAll('.st-layer.is-open').length > 0;
       var on = document.querySelector('.st-view.is-on');
