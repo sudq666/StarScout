@@ -15,26 +15,59 @@
 </head>
 <body>
   <div class="st-frame" id="appFrame">
-    <header class="st-topbar" id="topBar">
-      <div class="st-brand">
-        <img class="st-brand-mark" src="icons/icon-152.png" alt="" width="36" height="36">
-        <span class="st-brand-name">StarScout</span>
+    <aside class="st-side-nav" id="sideNav" aria-label="主导航">
+      <div class="st-side-nav-title">
+        <h1 class="st-hero-title st-side-nav-hero">发现 <span class="st-hero-inline">GitHub 上的</span><br><em>开源</em><br>优质应用</h1>
       </div>
-      <div class="st-source is-live" id="sourceBadge" role="status"><i></i><span>GitHub 实时</span></div>
-      <div class="st-top-tools">
-        <button type="button" class="st-orb-btn" id="ctlTheme" data-act="toggle-theme" aria-label="切换主题" title="切换主题">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.2 14.6A8.7 8.7 0 0 1 9.4 3.8 8.8 8.8 0 1 0 20.2 14.6Z"/></svg>
-        </button>
-        <button type="button" class="st-orb-btn" id="ctlAccent" data-act="cycle-accent" aria-label="切换配色" title="切换配色">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.2a8.8 8.8 0 1 0 0 17.6h1.3a1.9 1.9 0 0 0 1.2-3.3 1.4 1.4 0 0 1 1-2.4h2.1a3.2 3.2 0 0 0 3.2-3.2c0-4.8-3.9-8.7-8.8-8.7Z"/><circle cx="7.9" cy="11.2" r="1.1"/><circle cx="10.3" cy="7.7" r="1.1"/><circle cx="14.4" cy="7.4" r="1.1"/><circle cx="16.6" cy="10.7" r="1.1"/></svg>
-        </button>
-        <button type="button" class="st-orb-btn" id="ctlJumpSearch" data-act="jump-search" aria-label="搜索" title="搜索">
+      <button type="button" class="st-side-nav-btn is-on" data-act="nav" data-nav="discover" aria-current="page">
+        <span class="st-tab-ico"><svg viewBox="0 0 24 24"><path d="M3.5 11.2 12 4l8.5 7.2v8.3a1 1 0 0 1-1 1h-4.4V14H8.9v6.5H4.5a1 1 0 0 1-1-1z"/></svg></span><span class="st-tab-label">发现</span>
+      </button>
+      <button type="button" class="st-side-nav-btn" data-act="nav" data-nav="search" aria-current="false">
+        <span class="st-tab-ico"><svg viewBox="0 0 24 24"><circle cx="10.8" cy="10.8" r="6.8"/><path d="m16 16 4.6 4.6"/></svg></span><span class="st-tab-label">搜索</span>
+      </button>
+      <button type="button" class="st-side-nav-btn" data-act="nav" data-nav="favorites" aria-current="false">
+        <span class="st-tab-ico"><svg viewBox="0 0 24 24"><path d="M20.6 5.8a5.1 5.1 0 0 0-7.2 0L12 7.2l-1.4-1.4a5.1 5.1 0 0 0-7.2 7.2L12 21.5l8.6-8.5a5.1 5.1 0 0 0 0-7.2Z"/></svg></span><span class="st-tab-label">收藏</span>
+      </button>
+      <button type="button" class="st-side-nav-btn" data-act="nav" data-nav="recent" aria-current="false">
+        <span class="st-tab-ico"><svg viewBox="0 0 24 24"><path d="M4.2 12a7.8 7.8 0 1 0 2.3-5.5L4 8.9"/><path d="M4.1 4.5v4.6h4.5"/><path d="M12 8.1v4.3l2.9 1.8"/></svg></span><span class="st-tab-label">最近</span>
+      </button>
+      <button type="button" class="st-side-nav-btn" data-act="nav" data-nav="settings" aria-current="false">
+        <span class="st-tab-ico"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.1"/><path d="M12 2.9v2.2M12 18.9v2.2M2.9 12h2.2M18.9 12h2.2"/></svg></span><span class="st-tab-label">设置</span>
+      </button>
+      <div class="st-side-nav-foot">
+        <div class="st-side-nav-tools">
+          <button type="button" class="st-orb-btn" data-act="toggle-theme" aria-label="切换主题" title="切换主题">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.2 14.6A8.7 8.7 0 0 1 9.4 3.8 8.8 8.8 0 1 0 20.2 14.6Z"/></svg>
+          </button>
+          <button type="button" class="st-orb-btn" data-act="cycle-accent" aria-label="切换配色" title="切换配色">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.2a8.8 8.8 0 1 0 0 17.6h1.3a1.9 1.9 0 0 0 1.2-3.3 1.4 1.4 0 0 1 1-2.4h2.1a3.2 3.2 0 0 0 3.2-3.2c0-4.8-3.9-8.7-8.8-8.7Z"/><circle cx="7.9" cy="11.2" r="1.1"/><circle cx="10.3" cy="7.7" r="1.1"/><circle cx="14.4" cy="7.4" r="1.1"/><circle cx="16.6" cy="10.7" r="1.1"/></svg>
+          </button>
+        </div>
+        <div class="st-side-nav-search" data-act="jump-search" role="search">
           <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.8"/><path d="m16 16 4.6 4.6"/></svg>
-        </button>
+          <input id="sideSearchInput" type="text" inputmode="search" enterkeyhint="search" placeholder="搜索应用、作者、标签…" aria-label="搜索应用" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false">
+        </div>
       </div>
-    </header>
-
+    </aside>
     <main class="st-stage" id="stage">
+      <header class="st-topbar" id="topBar">
+        <div class="st-brand">
+          <img class="st-brand-mark" src="icons/icon-152.png" alt="" width="36" height="36">
+          <span class="st-brand-name">StarScout</span>
+        </div>
+        <div class="st-source is-live" id="sourceBadge" role="status"><i></i><span>GitHub 实时</span></div>
+        <div class="st-top-tools">
+          <button type="button" class="st-orb-btn" id="ctlTheme" data-act="toggle-theme" aria-label="切换主题" title="切换主题">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.2 14.6A8.7 8.7 0 0 1 9.4 3.8 8.8 8.8 0 1 0 20.2 14.6Z"/></svg>
+          </button>
+          <button type="button" class="st-orb-btn" id="ctlAccent" data-act="cycle-accent" aria-label="切换配色" title="切换配色">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.2a8.8 8.8 0 1 0 0 17.6h1.3a1.9 1.9 0 0 0 1.2-3.3 1.4 1.4 0 0 1 1-2.4h2.1a3.2 3.2 0 0 0 3.2-3.2c0-4.8-3.9-8.7-8.8-8.7Z"/><circle cx="7.9" cy="11.2" r="1.1"/><circle cx="10.3" cy="7.7" r="1.1"/><circle cx="14.4" cy="7.4" r="1.1"/><circle cx="16.6" cy="10.7" r="1.1"/></svg>
+          </button>
+          <button type="button" class="st-orb-btn" id="ctlJumpSearch" data-act="jump-search" aria-label="搜索" title="搜索">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.8"/><path d="m16 16 4.6 4.6"/></svg>
+          </button>
+        </div>
+      </header>
       <section class="st-view is-on" id="viewDiscover" data-view="discover" aria-label="发现">
         <div class="st-hero">
           <h1 class="st-hero-title">发现 <span class="st-hero-inline">GitHub 上的</span><br><em>开源</em><br>优质应用</h1>
@@ -116,11 +149,11 @@
         <span class="st-tab-ico"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.1"/><path d="M12 2.9v2.2M12 18.9v2.2M2.9 12h2.2M18.9 12h2.2M5.6 5.6l1.6 1.6M16.8 16.8l1.6 1.6M18.4 5.6l-1.6 1.6M7.2 16.8l-1.6 1.6"/></svg></span><span class="st-tab-label">设置</span>
       </button>
     </nav>
+    <div class="st-layer" id="detailLayer" aria-hidden="true">
+      <div class="st-sheet st-sheet-detail" id="detailSheet" role="dialog" aria-modal="true" aria-label="应用详情"></div>
+    </div>
   </div>
 
-  <div class="st-layer" id="detailLayer" aria-hidden="true">
-    <div class="st-sheet st-sheet-detail" id="detailSheet" role="dialog" aria-modal="true" aria-label="应用详情"></div>
-  </div>
   <div class="st-layer st-layer-top" id="releaseLayer" aria-hidden="true">
     <div class="st-sheet st-sheet-release" id="releaseSheet" role="dialog" aria-modal="true" aria-label="版本与下载"></div>
   </div>

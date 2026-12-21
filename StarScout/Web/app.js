@@ -1,5 +1,5 @@
 /*
- * StarScout 1.0.1 — clean-room browser layer.
+ * StarScout 1.0.2 — clean-room browser layer.
  *
  * Original implementation authored from the 2026-12-20 rewrite brief, product screenshots and
  * black-box behaviour notes. No older StarScout web code or third-party project code is reused.
@@ -27,6 +27,14 @@
 
   var ACCENT_ORDER = Object.freeze(['blue', 'teal', 'purple', 'orange']);
   var ACCENT_LABELS = Object.freeze({ blue: '蓝', teal: '黛青', purple: '紫', orange: '橙' });
+
+  // 宽屏（iPad/平板横屏及桌面）判定：≥1024px 视为横屏分栏布局。
+  function isWideScreen() {
+    try { return !!(globalScope.matchMedia && globalScope.matchMedia('(min-width: 1024px)').matches); }
+    catch (err) { return false; }
+  }
+  // 未手动切换过视图时，宽屏默认九宫格，窄屏/手机默认列表；手动切换后以持久化偏好为准。
+  function defaultLayout() { return isWideScreen() ? 'grid' : 'list'; }
   var FONT_SCALE = Object.freeze({ small: '0.90', normal: '1', large: '1.14' });
   var FONT_ORDER = Object.freeze(['small', 'normal', 'large']);
   var PLATFORM_ORDER = Object.freeze(['ios', 'android', 'macos', 'windows', 'linux']);
@@ -1188,7 +1196,7 @@
       theme: raw[STORAGE_KEYS.theme] === 'light' ? 'light' : 'dark',
       accent: ACCENT_ORDER.indexOf(raw[STORAGE_KEYS.accent]) !== -1 ? raw[STORAGE_KEYS.accent] : 'blue',
       font: FONT_ORDER.indexOf(raw[STORAGE_KEYS.font]) !== -1 ? raw[STORAGE_KEYS.font] : 'normal',
-      layout: raw[STORAGE_KEYS.layout] === 'grid' ? 'grid' : 'list',
+      layout: (raw[STORAGE_KEYS.layout] === 'grid' || raw[STORAGE_KEYS.layout] === 'list') ? raw[STORAGE_KEYS.layout] : defaultLayout(),
       autoReadme: raw[STORAGE_KEYS.autoReadme] !== '0',
       autoCheckFavorites: raw[STORAGE_KEYS.autoCheckFavorites] === '1',
       onboarded: raw[STORAGE_KEYS.onboarded] === '1',
@@ -1710,12 +1718,16 @@
     s.pool = null;
     s.onlineQuery = '';
     s.loading = false;
+    var side = byId('sideSearchInput');
+    if (side && side.value !== value) side.value = value;
     if (runtime.view === 'search') renderSearch();
   }
 
   function syncSearchInput() {
     var input = byId('qInput');
     if (input && input.value !== runtime.search.query) input.value = runtime.search.query;
+    var side = byId('sideSearchInput');
+    if (side && side.value !== runtime.search.query) side.value = runtime.search.query;
   }
 
   // ─────────────────────────────────────────────────────────────────────────────────────────────
@@ -2655,6 +2667,10 @@
   function switchView(name) {
     if (!VIEW_IDS[name]) return;
     runtime.view = name;
+    // 大屏分栏下切换导航时收起右侧详情面板，避免旧详情残留在右栏。
+    if (typeof window.matchMedia === 'function' && window.matchMedia('(min-width: 1024px)').matches) {
+      closeLayer('detailLayer');
+    }
     Object.keys(VIEW_IDS).forEach(function (key) {
       var section = byId(VIEW_IDS[key]);
       if (section) section.classList.toggle('is-on', key === name);
@@ -2767,7 +2783,7 @@
       case 'cycle-accent': cycleAccent(); break;
       case 'jump-search':
         switchView('search');
-        setTimeout(function () { var input = byId('qInput'); if (input) input.focus(); }, 60);
+        setTimeout(function () { var side = byId('sideSearchInput'); if (side) side.focus(); }, 60);
         break;
       case 'scroll-top': try { globalScope.scrollTo({ top: 0, behavior: 'smooth' }); } catch (err) { globalScope.scrollTo(0, 0); } break;
       case 'dismiss-onboard':
@@ -2908,11 +2924,19 @@
   }
 
   function onDocumentInput(ev) {
-    if (ev.target && ev.target.id === 'qInput') onSearchInput(ev.target.value);
+    if (!ev.target) return;
+    if (ev.target.id === 'qInput') {
+      onSearchInput(ev.target.value);
+    } else if (ev.target.id === 'sideSearchInput') {
+      var q = byId('qInput');
+      if (q && q.value !== ev.target.value) q.value = ev.target.value;
+      onSearchInput(ev.target.value);
+      if (runtime.view !== 'search') switchView('search');
+    }
   }
 
   function onDocumentKeydown(ev) {
-    if (ev.key === 'Enter' && ev.target && ev.target.id === 'qInput') {
+    if (ev.key === 'Enter' && ev.target && (ev.target.id === 'qInput' || ev.target.id === 'sideSearchInput')) {
       ev.preventDefault();
       var typed = ev.target.value.trim();
       runtime.search.query = typed;

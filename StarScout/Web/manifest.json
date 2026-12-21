@@ -5,7 +5,7 @@
   "lang": "zh-CN", "dir": "ltr",
   "scope": "./", "start_url": "./index.html",
   "display": "standalone", "prefer_related_applications": false,
-  "orientation": ["portrait"],
+  "orientation": ["portrait", "landscape"],
   "background_color": "#0E0F13", "theme_color": "#0E0F13",
   "categories": ["developer", "utilities"],
   "icons": [

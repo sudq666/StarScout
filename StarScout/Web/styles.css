@@ -1,4 +1,4 @@
-/* StarScout 1.0.1 — clean-room stylesheet. All class names and rules are original to this rewrite. */
+/* StarScout 1.0.2 — clean-room stylesheet. All class names and rules are original to this rewrite. */
 
 :root {
   --font-scale: 1;
@@ -213,7 +213,7 @@ svg { display: inline-block; }
 
 /* ── Feed + application cards ───────────────────────────────────────────── */
 .st-feed { display: flex; flex-direction: column; gap: 14px; }
-.st-feed.is-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; align-items: start; }
+.st-feed.is-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; align-items: stretch; }
 .st-app {
   position: relative; padding: 16px; border-radius: var(--radius-card);
   background: var(--card); border: 1px solid var(--line); box-shadow: var(--card-shadow);
@@ -262,14 +262,14 @@ html[data-theme="light"] .st-new-tag { color: #d42a5a; background: rgba(212, 42,
 .st-app-actions { display: flex; gap: 8px; margin-top: 14px; }
 .st-app.is-fav-card .st-heart { color: #ff5c7a; }
 
-.st-feed.is-grid .st-app { padding: 13px; border-radius: 18px; display: flex; flex-direction: column; }
+.st-feed.is-grid .st-app { padding: 13px; border-radius: 18px; display: flex; flex-direction: column; height: 100%; }
 .st-feed.is-grid .st-app-head { gap: 8px; }
 .st-feed.is-grid .st-avatar { width: 42px !important; height: 42px !important; font-size: 14px !important; }
-.st-feed.is-grid .st-app-title { font-size: 1.02rem; }
+.st-feed.is-grid .st-app-title { font-size: 1.02rem; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .st-feed.is-grid .st-app-slug { font-size: .65rem; }
 .st-feed.is-grid .st-heart { width: 28px; height: 28px; margin-right: -3px; }
 .st-feed.is-grid .st-heart svg { width: 21px; height: 21px; }
-.st-feed.is-grid .st-app-desc { margin: 9px 0 0; font-size: .83rem; line-height: 1.5; -webkit-line-clamp: 3; }
+.st-feed.is-grid .st-app-desc { margin: 9px 0 0; font-size: .83rem; line-height: 1.5; -webkit-line-clamp: 2; }
 .st-feed.is-grid .st-app-metrics { gap: 5px 10px; font-size: .74rem; margin-top: 10px; }
 .st-feed.is-grid .st-app-time { font-size: .7rem; }
 .st-feed.is-grid .st-app-actions { margin-top: auto; padding-top: 12px; gap: 6px; }
@@ -630,4 +630,79 @@ html[data-theme="light"] .st-prose pre.st-code { color: #1e293b; background: #f1
   .st-orb-btn { width: 30px; height: 30px; }
   .st-detail-stats { gap: 8px; }
   .st-metric strong { font-size: 1.08rem; }
+}
+
+/* ── 左侧导航（仅大屏横屏分栏显示，手机/竖屏隐藏） ─────────────────────── */
+.st-side-nav { display: none; }
+.st-side-nav-title { display: none; }
+.st-side-nav-btn {
+  display: flex; align-items: center; gap: 11px; height: 46px; padding: 0 12px; border: 0;
+  border-radius: 13px; background: transparent; color: var(--muted);
+  font-size: .92rem; font-weight: 650; cursor: pointer; text-align: left; font-family: inherit;
+}
+.st-side-nav-btn .st-tab-ico {
+  flex: none; width: 30px; height: 30px; border-radius: 11px;
+  display: flex; align-items: center; justify-content: center;
+}
+.st-side-nav-btn .st-tab-label { display: block; line-height: 30px; }
+.st-side-nav-btn[data-nav="favorites"] .st-tab-label { transform: translateY(1px); }
+.st-side-nav-btn.is-on { color: var(--accent-deep); font-weight: 700; }
+.st-side-nav-btn.is-on .st-tab-ico { background: var(--accent-soft); }
+.st-side-nav-btn svg { width: 21px; height: 21px; }
+
+/* ── 大屏横屏（≥1024px）：左菜单 + 主浏览区，详情走居中弹窗 ─────────────── */
+@media (min-width: 1024px) {
+  .st-frame { display: flex; max-width: 100%; min-height: 100vh; margin: 0; align-items: stretch; }
+  .st-side-nav {
+    display: flex; flex: none; width: 204px; height: 100vh; flex-direction: column; gap: 6px;
+    padding: 18px 16px 22px; border-right: 1px solid var(--line-soft); box-sizing: border-box;
+  }
+  .st-stage { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+  .st-topbar { flex: none; }
+  .st-view { max-width: 100%; }
+  .st-tabbar { display: none; }
+
+  /* 横屏网格：三列铺满主区；列表模式仍保持单列 */
+  .st-feed.is-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+
+  /* 详情弹窗：横屏用全屏遮罩 + 居中卡片，沿用手机式弹窗形态（不做右侧常驻面板） */
+  #detailLayer { align-items: center; justify-content: center; padding: 24px; }
+  #detailLayer .st-sheet {
+    width: min(100%, 660px); max-height: 88vh;
+    border-radius: 26px; border: 1px solid var(--line); border-bottom: 1px solid var(--line);
+    touch-action: pan-x pan-y;
+  }
+
+  .st-view { padding-left: 20px; padding-right: 20px; }
+
+  /* 标题移入左栏；主区大标题与顶栏整条隐藏，工具按钮与搜索框移到左栏底部 */
+  .st-side-nav-title {
+    display: flex; flex-direction: column;
+    padding: 6px 14px 24px; border-bottom: 1px solid var(--line-soft); margin-bottom: 14px;
+  }
+  .st-side-nav-hero { font-size: 1.5rem; line-height: 1.12; letter-spacing: -.02em; }
+  .st-side-nav-hero em { font-style: normal; color: var(--accent-deep); }
+  .st-hero { display: none; }
+  .st-topbar { display: none; }
+  .st-side-nav { gap: 10px; }
+  .st-side-nav-btn { padding: 13px 12px; font-size: .98rem; }
+  .st-side-nav-foot { margin-top: auto; padding-top: 16px; display: flex; flex-direction: column; gap: 12px; }
+  .st-side-nav-tools { display: flex; align-items: center; gap: 6px; padding: 0 12px; }
+  .st-side-nav-search {
+    display: flex; align-items: center; gap: 9px; width: 100%; box-sizing: border-box;
+    padding: 12px 14px; border-radius: 14px; border: 1px solid var(--line);
+    background: var(--card-2); color: var(--muted); font-size: .88rem;
+    font-family: inherit; text-align: left;
+  }
+  .st-side-nav-search svg { width: 19px; height: 19px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+  .st-side-nav-search input {
+    flex: 1; min-width: 0; border: 0; background: transparent; color: var(--text);
+    font: inherit; font-family: inherit; outline: none; padding: 0;
+  }
+  .st-side-nav-search input::placeholder { color: var(--muted); }
+}
+
+/* ── 更宽横屏（≥1280px）：网格升级为四列 ─────────────────────────────────── */
+@media (min-width: 1280px) {
+  .st-feed.is-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 }
