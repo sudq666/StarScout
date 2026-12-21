@@ -28,7 +28,10 @@ jobs:
       # GitHub ubuntu 镜像已预装 Android SDK（/usr/local/lib/android/sdk），无需 setup-android 动作；
       # 该动作在新版 cmdline-tools 16.0 下会尝试安装已移除的 legacy `tools` 包而失败。
       - name: Install SDK components
-        run: yes | sdkmanager "platforms;android-35" "build-tools;35.0.1"
+        run: |
+          SDKMANAGER=$(ls "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager 2>/dev/null | head -1)
+          echo "Using $SDKMANAGER"
+          yes | "$SDKMANAGER" "platforms;android-35" "build-tools;35.0.1"
 
       - name: Install python deps
         run: pip install sentencepiece
