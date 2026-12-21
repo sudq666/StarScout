@@ -1,5 +1,5 @@
 /*
- * StarScout 1.0.3 — clean-room browser layer.
+ * StarScout 1.1.0 — clean-room browser layer.
  *
  * Original implementation authored from the 2026-12-20 rewrite brief, product screenshots and
  * black-box behaviour notes. No older StarScout web code or third-party project code is reused.
@@ -22,7 +22,7 @@
     tags: 'ss-tags', ipaResults: 'ss-ipa-res', releaseCounts: 'ss-rel-count', searchStats: 'ss-search-stats',
     releasesCache: 'ss-releases-cache', readmeCache: 'ss-readme-cache', onboarded: 'ss-onboarded',
     mirror: 'ss-mirror', favoriteLastCheck: 'ss-fav-lastcheck', searched: 'ss-searched',
-    trCache: 'ss-tr-cache'
+    trCache: 'ss-tr-cache', updateCache: 'ss-update-cache', updateDismissed: 'ss-update-dismissed'
   });
 
   var ACCENT_ORDER = Object.freeze(['blue', 'teal', 'purple', 'orange']);
@@ -43,6 +43,10 @@
   var PLATFORM_MARKS = Object.freeze({ ios: '', android: '🤖', macos: '💻', windows: '🪟', linux: '🐧' });
   var MIRROR_PRESETS = Object.freeze(['https://gh-proxy.com/', 'https://gh.llkk.cc/']);
   var MIRROR_TTL_MS = 5 * 60 * 1000;
+  // In-app update: self repository, 24h result cache, and per-platform asset naming rules.
+  var UPDATE_REPO = 'sudq666/StarScout';
+  var UPDATE_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
+  var UPDATE_BODY_LIMIT = 600;
   var RELEASE_CACHE_LIMIT = 12;
   var README_CACHE_LIMIT = 20;
   var README_NAMES = Object.freeze(['README.md', 'readme.md', 'Readme.md', 'README.MD', 'README.markdown', 'README.rst', 'README.txt']);
@@ -375,6 +379,109 @@
   Core.apiReleases = function (repoId) {
     return Core.requestGitHub('https://api.github.com/repos/' + String(repoId) + '/releases?per_page=20');
   };
+
+  // ── In-app update detection (self repository, platform-aware, no sideload/VPN binding) ──
+  function parseSemVer(input) {
+    var raw = String(input || '').trim().replace(/^v/i, '');
+    var m = raw.match(/(\d+)(?:\.(\d+))?(?:\.(\d+))?(?:\.(\d+))?/);
+    if (!m) return { valid: false, raw: raw, major: 0, minor: 0, patch: 0, build: 0, version: '' };
+    var major = Number(m[1]) || 0, minor = Number(m[2]) || 0, patch = Number(m[3]) || 0;
+    var build = 0;
+    var bm = raw.match(/build[.\-]?(\d+)/i) || raw.match(/[.\-](\d+)$/);
+    if (bm) build = Number(bm[1]) || 0;
+    return { valid: true, raw: raw, major: major, minor: minor, patch: patch, build: build, version: major + '.' + minor + '.' + patch };
+  }
+
+  function compareVersion(a, b) {
+    var keys = ['major', 'minor', 'patch'];
+    for (var i = 0; i < keys.length; i += 1) {
+      var k = keys[i];
+      if (a[k] !== b[k]) return a[k] > b[k] ? 1 : -1;
+    }
+    return 0;
+  }
+
+  function runtimePlatform() {
+    if (globalScope.__STAR_NATIVE__ === true) return 'ios';
+    try {
+      var ua = (typeof navigator !== 'undefined' && navigator.userAgent) ? navigator.userAgent : '';
+      if (/android/i.test(ua)) return /android[ _-]?tv|tv[ _-]?android/i.test(ua) ? 'androidtv' : 'android';
+    } catch (err) { /* fall through to ios default */ }
+    return 'ios';
+  }
+
+  function assetIsTv(name) { return /(^|[^a-z])tv([^a-z]|$)|androidtv|android-tv/i.test(name); }
+
+  function matchAssetForPlatform(assets, platform) {
+    var list = (Array.isArray(assets) ? assets : []).filter(function (a) { return a && a.name; });
+    function score(a) {
+      var name = String(a.name).toLowerCase();
+      var s = 0;
+      if (platform === 'ios') {
+        if (/\.(ipa|tipa)$/.test(name)) s += 100;
+        if (/ios|iphone|ipad/.test(name)) s += 20;
+      } else if (platform === 'androidtv') {
+        if (/\.(apk|apks|aab)$/.test(name)) s += 80;
+        if (assetIsTv(name)) s += 60;
+      } else if (platform === 'android') {
+        if (/\.(apk|apks|aab)$/.test(name)) s += 100;
+        if (/android/.test(name)) s += 20;
+        if (assetIsTv(name)) s -= 60;
+      }
+      return s;
+    }
+    var best = null, bestScore = -1;
+    list.forEach(function (a) {
+      var sc = score(a);
+      if (sc > bestScore) { bestScore = sc; best = a; }
+    });
+    if (!best || bestScore <= 0) return null;
+    return { name: String(best.name), url: String(best.browser_download_url || best.url || ''), size: Number(best.size) || 0 };
+  }
+
+  function buildUpdateResult(release, installed, platform) {
+    if (!release || release.draft || release.prerelease) return { hasUpdate: false, reason: 'unavailable', platform: platform };
+    var latest = parseSemVer(release.tag_name || release.name || '');
+    var cur = parseSemVer((installed && installed.version) || '0.0.0');
+    if (!latest.valid) return { hasUpdate: false, reason: 'unparsable', platform: platform };
+    var cmp = compareVersion(latest, cur);
+    if (cmp === 0) {
+      var latestBuild = Number(latest.build) || 0;
+      var curBuild = Number(installed && installed.build) || 0;
+      cmp = latestBuild > curBuild ? 1 : 0;
+    }
+    if (cmp <= 0) return { hasUpdate: false, reason: 'latest', platform: platform, latestVersion: latest.version };
+    var asset = matchAssetForPlatform(release.assets, platform);
+    var body = String(release.body || '').trim();
+    return {
+      hasUpdate: true,
+      latestVersion: latest.version,
+      latestBuild: latest.build,
+      releaseTag: String(release.tag_name || ''),
+      releaseName: String(release.name || release.tag_name || ''),
+      body: body.length > UPDATE_BODY_LIMIT ? body.slice(0, UPDATE_BODY_LIMIT) + '…' : body,
+      asset: asset,
+      releaseUrl: String(release.html_url || ('https://github.com/' + UPDATE_REPO + '/releases/tag/' + encodeURIComponent(latest.raw))),
+      platform: platform
+    };
+  }
+
+  Core.apiLatestRelease = function () {
+    return Core.requestGitHub('https://api.github.com/repos/' + UPDATE_REPO + '/releases/latest');
+  };
+
+  Core.checkForUpdate = function (opts) {
+    var opt = opts || {};
+    var installed = opt.installed || { version: Core.version, build: 0 };
+    var platform = opt.platform || runtimePlatform();
+    return Core.apiLatestRelease().then(function (release) { return buildUpdateResult(release, installed, platform); });
+  };
+
+  Core.parseSemVer = parseSemVer;
+  Core.compareVersion = compareVersion;
+  Core.runtimePlatform = runtimePlatform;
+  Core.matchAssetForPlatform = matchAssetForPlatform;
+  Core.buildUpdateResult = buildUpdateResult;
 
   Core.apiUserRepos = function (owner) {
     return Core.requestGitHub('https://api.github.com/users/' + encodeURIComponent(String(owner)) + '/repos?per_page=100&sort=updated');
@@ -1246,6 +1353,7 @@
     recent: [], seen: {}, tags: { seen: {}, latest: {} }, ipaResults: {}, releaseCounts: {},
     releasesCache: {}, readmeCache: {}, searchStats: { total: 0, items: [] }, searched: [],
     releasePending: new Map(),
+    update: { checking: false, result: null, dismissedDay: '' },
     detail: { token: 0, app: null, releases: null, releasesLoaded: false, releasesError: null, readme: '', readmeState: 'idle', translated: false, translating: false, readmeZh: null, descZh: null, installReport: null, readmeExpanded: false, readmePromise: null, packPrompt: false },
     toastTimer: null
   };
@@ -1303,6 +1411,7 @@
     runtime.searchStats = memory.searchStats;
     runtime.searched = memory.searched;
     Core.setMirrorOverride(memory.mirror || '');
+    runtime.update.dismissedDay = readRaw(STORAGE_KEYS.updateDismissed) || '';
 
     (Catalog.SEED_CATALOG || []).forEach(function (app) { runtime.known.set(app.id, app); });
     runtime.recent.forEach(function (app) { runtime.known.set(app.id, app); });
@@ -2597,6 +2706,12 @@
         '<div class="st-setting-row"><div class="st-setting-info"><strong>清空最近查看</strong><span>清除「最近查看」记录</span></div><button type="button" class="st-btn st-btn-pill" data-act="clear-recent">清空</button></div>' +
         '<div class="st-setting-row"><div class="st-setting-info"><strong>清空搜索记录</strong><span>清除搜索统计与历史词</span></div><button type="button" class="st-btn st-btn-pill" data-act="clear-search-history">清空</button></div>' +
       '</div>' +
+      '<h4 class="st-group-label">更新</h4>' +
+      '<div class="st-settings-card">' +
+        '<div class="st-setting-row"><div class="st-setting-info"><strong>当前版本</strong><span>' + escapeHtml(Catalog.RELEASE.label) + '</span></div>' +
+        '<button type="button" class="st-btn st-btn-pill" data-act="check-update"' + (runtime.update.checking ? ' disabled' : '') + '>' + (runtime.update.checking ? '检查中…' : '检查更新') + '</button></div>' +
+        updateSettingHint() +
+      '</div>' +
       '<h4 class="st-group-label">关于</h4>' +
       '<div class="st-about-card"><img src="icons/icon-152.png" alt="StarScout 星空猫图标" width="66" height="66">' +
         '<div class="st-about-copy"><strong>StarScout · iOS 版</strong><em>' + escapeHtml(Catalog.RELEASE.label) + '</em>' +
@@ -2607,6 +2722,109 @@
   function renderSettings() {
     var mount = byId('settingsMount');
     if (mount) mount.innerHTML = settingsMarkup();
+  }
+
+  // ── In-app update controller: cached check, silent auto-prompt, centered modal ──
+  function todayStamp() {
+    var d = new Date();
+    var mm = String(d.getMonth() + 1).padStart(2, '0');
+    var dd = String(d.getDate()).padStart(2, '0');
+    return d.getFullYear() + '-' + mm + '-' + dd;
+  }
+
+  function readUpdateCache() {
+    var cached = readJson(STORAGE_KEYS.updateCache, null);
+    if (!cached || !cached.checkedAt) return null;
+    if (Core.net.now() - Number(cached.checkedAt) > UPDATE_CACHE_TTL_MS) return null;
+    return cached;
+  }
+
+  function writeUpdateCache(result) { writeJson(STORAGE_KEYS.updateCache, { checkedAt: Core.net.now(), result: result }); }
+
+  function updateSettingHint() {
+    if (runtime.update.checking) return '';
+    var res = runtime.update.result;
+    if (res && res.hasUpdate) {
+      return '<div class="st-setting-row st-update-hint"><div class="st-setting-info"><strong>发现新版本 ' + escapeHtml(res.latestVersion) + '</strong><span>请在 App 外准备好网络与侧载环境后再前往下载</span></div></div>';
+    }
+    if (res && !res.hasUpdate) {
+      return '<div class="st-setting-row"><div class="st-setting-info"><span>当前已是最新版本</span></div></div>';
+    }
+    return '';
+  }
+
+  function maybeAutoPrompt(result) {
+    if (!result || !result.hasUpdate) return;
+    if (runtime.update.dismissedDay === todayStamp()) return;
+    openUpdateSheet(result);
+  }
+
+  function runUpdateCheck(opts) {
+    var opt = opts || {};
+    var silent = !!opt.silent;
+    if (runtime.update.checking) return Promise.resolve(runtime.update.result);
+    var cached = readUpdateCache();
+    if (!opt.force && cached) {
+      runtime.update.result = cached.result;
+      if (silent) maybeAutoPrompt(cached.result);
+      else renderSettings();
+      return Promise.resolve(cached.result);
+    }
+    runtime.update.checking = true;
+    if (!silent) renderSettings();
+    return Core.checkForUpdate({ installed: { version: Catalog.RELEASE.version, build: Catalog.RELEASE.build } }).then(function (result) {
+      runtime.update.checking = false;
+      runtime.update.result = result;
+      writeUpdateCache(result);
+      if (!silent) {
+        renderSettings();
+        if (result && result.hasUpdate) openUpdateSheet(result);
+        else showToast(result && result.reason === 'latest' ? '当前已是最新版本' : '检查完成，暂无更新');
+      } else {
+        maybeAutoPrompt(result);
+      }
+      return result;
+    }, function () {
+      runtime.update.checking = false;
+      if (!silent) { renderSettings(); showToast('检查更新失败：网络或接口限流，请稍后再试'); }
+      return null;
+    });
+  }
+
+  function openUpdateSheet(result) {
+    runtime.update.result = result;
+    var mount = byId('updateSheet');
+    if (!mount) return;
+    var versionLine = '新版本 ' + escapeHtml(result.latestVersion) + (result.latestBuild ? '（Build ' + result.latestBuild + '）' : '');
+    var assetLine = result.asset && result.asset.name ? '<div class="st-update-asset">安装包：' + escapeHtml(result.asset.name) + '</div>' : '';
+    var bodyHtml = result.body ? '<div class="st-prose st-prose-release st-update-body">' + Core.renderMarkdown(result.body, { base: result.releaseUrl }) + '</div>' : '';
+    mount.innerHTML =
+      '<div class="st-sheet-head"><strong>发现新版本</strong><button type="button" class="st-icon-btn" data-act="update-dismiss" aria-label="关闭">' + ICONS.close + '</button></div>' +
+      '<div class="st-update-banner">更新前请先在 App 外连接好所需网络与侧载环境；本 App 不会自动连接网络、也不会自动安装应用。</div>' +
+      '<div class="st-update-version">' + versionLine + '</div>' +
+      assetLine + bodyHtml +
+      '<div class="st-update-actions">' +
+        '<button type="button" class="st-btn st-btn-pill" data-act="update-open">前往下载</button>' +
+        '<button type="button" class="st-outline" data-act="update-dismiss">稍后再说</button>' +
+      '</div>';
+    openLayer('updateLayer');
+  }
+
+  function openUpdateDownload() {
+    var res = runtime.update.result;
+    if (!res) return;
+    var direct = res.asset && res.asset.url ? res.asset.url : '';
+    if (direct) {
+      Core.pickMirror().then(function (prefix) { launchOutsideBrowser(Core.mirrorLink(prefix, direct)); }, function () { launchOutsideBrowser(direct); });
+    } else {
+      launchOutsideBrowser(res.releaseUrl);
+    }
+  }
+
+  function dismissUpdate() {
+    runtime.update.dismissedDay = todayStamp();
+    writeRaw(STORAGE_KEYS.updateDismissed, runtime.update.dismissedDay);
+    closeLayer('updateLayer');
   }
 
   function persistPreference(key, value) { writeRaw(key, value); }
@@ -2770,7 +2988,9 @@
     var target = ev.target;
     if (target && target.classList && target.classList.contains('st-layer')) {
       var layerId = target.id;
-      if (layerId === 'detailLayer') dismissDetail(); else closeLayer(layerId);
+      if (layerId === 'detailLayer') dismissDetail();
+      else if (layerId === 'updateLayer') dismissUpdate();
+      else closeLayer(layerId);
       return;
     }
     var hit = target && target.closest ? target.closest('[data-act]') : null;
@@ -2866,6 +3086,9 @@
         break;
       case 'close-detail': dismissDetail(); break;
       case 'close-layer': closeLayer(hit.getAttribute('data-layer') || 'importLayer'); break;
+      case 'check-update': runUpdateCheck({ force: true }); break;
+      case 'update-open': openUpdateDownload(); break;
+      case 'update-dismiss': dismissUpdate(); break;
       case 'open-developer': openDeveloper(hit.getAttribute('data-owner')); break;
       case 'translate-detail': onTranslateDetail(); break;
       case 'open-releases': openReleasesSheet(runtime.detail.app, { force: false }); break;
@@ -3007,6 +3230,7 @@
     syncSearchInput();
     renderSearch();
     loadDiscovery('hot', false);
+    runUpdateCheck({ silent: true });
   }
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);

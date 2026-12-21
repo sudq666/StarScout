@@ -1,6 +1,6 @@
-# Third-Party Notices — StarScout 1.0.3
+# Third-Party Notices — StarScout 1.1.0
 
-StarScout 1.0.3 is a clean-room rewrite. The application bundle contains only original source and
+StarScout 1.1.0 is a clean-room rewrite. The application bundle contains only original source and
 the user-supplied Starry Cat artwork. No third-party JavaScript/CSS library, CDN, analytics SDK,
 package manager dependency or upstream project source is bundled.
 

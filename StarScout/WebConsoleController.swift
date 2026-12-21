@@ -2,7 +2,7 @@ import SwiftUI
 import UIKit
 import WebKit
 
-/// SwiftUI bridge for the 1.0.3 native console.
+/// SwiftUI bridge for the 1.1.0 native console.
 struct WebConsoleRepresentable: UIViewControllerRepresentable {
     func makeUIViewController(context: Context) -> WebConsoleController {
         WebConsoleController()
@@ -11,7 +11,7 @@ struct WebConsoleRepresentable: UIViewControllerRepresentable {
     func updateUIViewController(_ uiViewController: WebConsoleController, context: Context) {}
 }
 
-/// StarScout's native shell, rewritten from scratch for the 1.0.3 clean-room.
+/// StarScout's native shell, rewritten from scratch for the 1.1.0 clean-room.
 ///
 /// The controller only hosts a persistent WKWebView pointed at the bundled Web/index.html. It
 /// injects a marker at document start and hands http(s) links that leave the local document to the

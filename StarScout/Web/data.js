@@ -1,12 +1,12 @@
 /*
- * StarScout 1.0.3 — clean-room catalogue layer.
+ * StarScout 1.1.0 — clean-room catalogue layer.
  * This file is an original implementation written from the product brief only.
  * It contains no code or data copied from the older web layer or any upstream project.
  */
 (function (globalScope) {
   'use strict';
 
-  var RELEASE = Object.freeze({ version: '1.0.3', build: 3, label: '版本 1.0.3 · iOS 浏览版' });
+  var RELEASE = Object.freeze({ version: '1.1.0', build: 4, label: '版本 1.1.0 · iOS 浏览版' });
 
   // Ordered navigation taxonomy. Keys are the persisted category ids used in app records.
   var TAXONOMY = Object.freeze([

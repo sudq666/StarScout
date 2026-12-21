@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /*
- * StarScout 1.0.3 clean-room regression suite.
+ * StarScout 1.1.0 clean-room regression suite.
  * Runs the real data.js + app.js inside a Node vm sandbox with mocked fetch/DOM-less runtime.
  * No third-party packages. Usage: node tests/run-tests.mjs
  */
@@ -64,9 +64,9 @@ const POOL = [
 
 // ── Catalog layer ────────────────────────────────────────────────────────────────────────────────
 group('catalog');
-await test('release constant is 1.0.3 build 3', () => {
-  assert.equal(Data.RELEASE.version, '1.0.3'); assert.equal(Data.RELEASE.build, 3);
-  assert.match(Data.RELEASE.label, /1\.0\.3/);
+await test('release constant is 1.1.0 build 4', () => {
+  assert.equal(Data.RELEASE.version, '1.1.0'); assert.equal(Data.RELEASE.build, 4);
+  assert.match(Data.RELEASE.label, /1\.1\.0/);
 });
 await test('14 taxonomy chips: 全部 + 13 categories', () => {
   assert.equal(Data.TAXONOMY.length, 14);
@@ -538,6 +538,67 @@ await test('asset grouping keeps platform order, caps handled by UI, and archive
   assert.equal(grouped.groups.linux[0].sizeLabel, '50 B');
   assert.deepEqual(grouped.archives.map(a => a.name), ['App-iOS.zip']);
 });
+
+// ── In-app update detection ─────────────────────────────────────────────────────
+group('update detection');
+await test('SemVer parses tags and compares higher/equal/lower', () => {
+  const parsed = Core.parseSemVer('v1.1.0');
+  assert.equal(parsed.valid, true);
+  assert.equal(parsed.major, 1); assert.equal(parsed.minor, 1); assert.equal(parsed.patch, 0);
+  assert.equal(parsed.version, '1.1.0');
+  assert.equal(Core.compareVersion(Core.parseSemVer('1.1.0'), Core.parseSemVer('1.0.3')), 1);
+  assert.equal(Core.compareVersion(Core.parseSemVer('1.0.3'), Core.parseSemVer('1.1.0')), -1);
+  assert.equal(Core.compareVersion(Core.parseSemVer('1.0.3'), Core.parseSemVer('1.0.3')), 0);
+});
+await test('higher iOS release with IPA is detected and iOS asset matched', () => {
+  const release = {
+    tag_name: 'v1.1.0', name: '1.1.0', prerelease: false, draft: false,
+    html_url: 'https://github.com/sudq666/StarScout/releases/tag/v1.1.0',
+    body: '### 新功能\n- 应用内更新提醒',
+    assets: [
+      { name: 'StarScout-iOS.ipa', size: 2600000, browser_download_url: 'https://github.com/sudq666/StarScout/releases/download/v1.1.0/StarScout-iOS.ipa' },
+      { name: 'StarScout-Android.apk', size: 3000000, browser_download_url: 'https://github.com/sudq666/StarScout/releases/download/v1.1.0/StarScout-Android.apk' }
+    ]
+  };
+  const res = Core.buildUpdateResult(release, { version: '1.0.3', build: 3 }, 'ios');
+  assert.equal(res.hasUpdate, true);
+  assert.equal(res.latestVersion, '1.1.0');
+  assert.equal(res.asset.name, 'StarScout-iOS.ipa');
+  assert.match(res.asset.url, /StarScout-iOS\.ipa$/);
+  assert.equal(res.releaseUrl, release.html_url);
+  assert.ok(res.body.includes('应用内更新提醒'));
+});
+await test('draft and prerelease releases are skipped', () => {
+  const base = { tag_name: 'v9.9.0', prerelease: false, draft: false, assets: [] };
+  assert.equal(Core.buildUpdateResult(Object.assign({}, base, { draft: true }), { version: '1.0.3' }, 'ios').hasUpdate, false);
+  assert.equal(Core.buildUpdateResult(Object.assign({}, base, { prerelease: true }), { version: '1.0.3' }, 'ios').hasUpdate, false);
+});
+await test('same or older version is not reported as an update', () => {
+  const same = { tag_name: 'v1.0.3', prerelease: false, draft: false, assets: [] };
+  assert.equal(Core.buildUpdateResult(same, { version: '1.0.3', build: 3 }, 'ios').reason, 'latest');
+  const older = { tag_name: 'v1.0.2', prerelease: false, draft: false, assets: [] };
+  assert.equal(Core.buildUpdateResult(older, { version: '1.0.3', build: 3 }, 'ios').hasUpdate, false);
+});
+await test('android TV asset wins for androidtv and generic apk for android', () => {
+  const assets = [
+    { name: 'StarScout-AndroidTV.apk', browser_download_url: 'https://x/tv.apk' },
+    { name: 'StarScout-Android.apk', browser_download_url: 'https://x/phone.apk' }
+  ];
+  assert.equal(Core.matchAssetForPlatform(assets, 'androidtv').name, 'StarScout-AndroidTV.apk');
+  assert.equal(Core.matchAssetForPlatform(assets, 'android').name, 'StarScout-Android.apk');
+  assert.equal(Core.matchAssetForPlatform([{ name: 'StarScout-iOS.ipa', browser_download_url: 'https://x/i.ipa' }], 'android'), null);
+});
+await test('checkForUpdate fetches the latest self release and reports the update', async () => {
+  resetNetwork();
+  Core.net.fetchImpl = async () => jsonResponse({
+    tag_name: 'v1.1.0', prerelease: false, draft: false,
+    html_url: 'https://github.com/sudq666/StarScout/releases/tag/v1.1.0', body: '修复',
+    assets: [{ name: 'StarScout-iOS.ipa', browser_download_url: 'https://x/i.ipa' }]
+  });
+  const res = await Core.checkForUpdate({ installed: { version: '1.0.3', build: 3 }, platform: 'ios' });
+  assert.equal(res.hasUpdate, true);
+  assert.equal(res.asset.name, 'StarScout-iOS.ipa');
+});
 await test('install hints detect all listed channels', () => {
   const cases = [
     ['Get it on TestFlight', 'testflight'], ['Download on the App Store', 'appstore'], ['Use AltStore for sideloading', 'altstore'], ['Install through TrollStore', 'trollstore'],
@@ -632,7 +693,7 @@ await test('restoreMemory defaults and corrupt values are safe', () => {
 // ── Summary ──────────────────────────────────────────────────────────────────────────────────────
 const passed = results.filter(r => r.ok).length;
 const failed = results.length - passed;
-const report = { generatedAt: new Date().toISOString(), suite: 'StarScout 1.0.3 clean-room Node vm regression', total: results.length, passed, failed, results };
+const report = { generatedAt: new Date().toISOString(), suite: 'StarScout 1.1.0 clean-room Node vm regression', total: results.length, passed, failed, results };
 fs.writeFileSync(path.join(here, 'last-results.json'), JSON.stringify(report, null, 2) + '\n', 'utf8');
 console.log('\n' + passed + ' passed, ' + failed + ' failed, ' + results.length + ' total');
 process.exitCode = failed ? 1 : 0;

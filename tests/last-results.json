@@ -1,13 +1,13 @@
 {
-  "generatedAt": "2026-12-21T04:38:23.976Z",
-  "suite": "StarScout 1.0.3 clean-room Node vm regression",
-  "total": 62,
-  "passed": 62,
+  "generatedAt": "2026-12-21T05:20:23.387Z",
+  "suite": "StarScout 1.1.0 clean-room Node vm regression",
+  "total": 68,
+  "passed": 68,
   "failed": 0,
   "results": [
     {
       "group": "catalog",
-      "name": "release constant is 1.0.3 build 3",
+      "name": "release constant is 1.1.0 build 4",
       "ok": true
     },
     {
@@ -271,22 +271,52 @@
       "ok": true
     },
     {
-      "group": "install detection",
+      "group": "update detection",
+      "name": "SemVer parses tags and compares higher/equal/lower",
+      "ok": true
+    },
+    {
+      "group": "update detection",
+      "name": "higher iOS release with IPA is detected and iOS asset matched",
+      "ok": true
+    },
+    {
+      "group": "update detection",
+      "name": "draft and prerelease releases are skipped",
+      "ok": true
+    },
+    {
+      "group": "update detection",
+      "name": "same or older version is not reported as an update",
+      "ok": true
+    },
+    {
+      "group": "update detection",
+      "name": "android TV asset wins for androidtv and generic apk for android",
+      "ok": true
+    },
+    {
+      "group": "update detection",
+      "name": "checkForUpdate fetches the latest self release and reports the update",
+      "ok": true
+    },
+    {
+      "group": "update detection",
       "name": "install hints detect all listed channels",
       "ok": true
     },
     {
-      "group": "install detection",
+      "group": "update detection",
       "name": "full report: platforms, archive, hints and filtered links",
       "ok": true
     },
     {
-      "group": "install detection",
+      "group": "update detection",
       "name": "no packages and no hints yields empty report",
       "ok": true
     },
     {
-      "group": "install detection",
+      "group": "update detection",
       "name": "iOS archive alone is not counted as an installable IPA",
       "ok": true
     },

@@ -29,7 +29,7 @@ const missingIds = referencedIds.filter(id => !knownIds.has(id));
 check('every byId() reference resolves to an HTML or template id', missingIds.length === 0, missingIds.join(', '));
 check('dynamic template ids are unique where expected', dynamicIds.includes('ipaCheck') && dynamicIds.includes('detailHeart') && dynamicIds.includes('detailReleasesBtn'));
 check('search input exists', htmlIds.includes('qInput') && htmlIds.includes('qSubmit') && htmlIds.includes('qClear'));
-check('required layers exist', ['detailLayer', 'releaseLayer', 'devLayer', 'importLayer'].every(id => htmlIds.includes(id)));
+check('required layers exist', ['detailLayer', 'releaseLayer', 'devLayer', 'importLayer', 'updateLayer'].every(id => htmlIds.includes(id)));
 
 // 2. Ensure legacy element IDs observed in the running 1.0.3 UI are not carried over.
 const legacyIds = ['themeBtn', 'accentBtn', 'searchTopBtn', 'viewToggleBtn', 'sheetClose', 'translateBtn', 'releasesBtn', 'doubaoBtn', 'copyLinkBtn', 'shareBtn', 'relClose', 'favCheckBtn', 'searchInput', 'searchGo', 'clearSearch', 'fltRelease', 'fltIpa', 'fltSeen', 'onboardClose', 'onboardOk'];
@@ -59,12 +59,12 @@ for (const relative of ['index.html', 'styles.css', 'data.js', 'app.js', 'manife
 check('all manifest icons exist on disk', manifest.icons.every(icon => fs.existsSync(path.join(web, icon.src))));
 
 // 5. Version + feature hooks required by the brief.
-check('release label is 版本 1.0.3 · iOS 浏览版', data.includes("label: '版本 1.0.3 · iOS 浏览版'"));
+check('release label is 版本 1.1.0 · iOS 浏览版', data.includes("label: '版本 1.1.0 · iOS 浏览版'"));
 check('no 1.0.1 old version string remains in web code', !['index.html', 'styles.css', 'data.js', 'app.js', 'manifest.json'].some(file => fs.readFileSync(path.join(web, file), 'utf8').includes('1.0.1')));
-const featureHooks = ['ipaCheck', 'translate-detail', 'open-releases', 'mirror-url', 'toggle-fav', 'fav-export', 'fav-import-open', 'recentList', 'settingsMount', 'readme-load', 'toggle-readme', 'raw.githubusercontent.com', 'gh-proxy.com', 'gh.llkk.cc', 'x-safari-https://', 'doubao://', '__STAR_NATIVE__', '__STAR_BRIDGE__', 'starTranslate', 'tr-prepare', 'tr-pack-download', 'tr-pack-dismiss', 'descPackPrompt', '__STAR_NATIVE_TRANSLATION__', 'ss-tr-cache', 'clear-browse-cache', 'clear-recent', 'clear-search-history'];
+const featureHooks = ['ipaCheck', 'translate-detail', 'open-releases', 'mirror-url', 'toggle-fav', 'fav-export', 'fav-import-open', 'recentList', 'settingsMount', 'readme-load', 'toggle-readme', 'raw.githubusercontent.com', 'gh-proxy.com', 'gh.llkk.cc', 'x-safari-https://', 'doubao://', '__STAR_NATIVE__', '__STAR_BRIDGE__', 'starTranslate', 'tr-prepare', 'tr-pack-download', 'tr-pack-dismiss', 'descPackPrompt', '__STAR_NATIVE_TRANSLATION__', 'ss-tr-cache', 'clear-browse-cache', 'clear-recent', 'clear-search-history', 'check-update', 'update-open', 'update-dismiss', 'updateSheet'];
 const missingHooks = featureHooks.filter(token => !(js.includes(token) || index.includes(token)));
 check('all feature hooks are present', missingHooks.length === 0, missingHooks.join(', '));
-check('storage contract includes all ss-* keys', ['ss-theme', 'ss-accent', 'ss-favs', 'ss-font', 'ss-layout', 'ss-autoreadme', 'ss-autocheckfav', 'ss-seen', 'ss-recent', 'ss-tags', 'ss-ipa-res', 'ss-rel-count', 'ss-search-stats', 'ss-releases-cache', 'ss-readme-cache', 'ss-onboarded', 'ss-mirror', 'ss-fav-lastcheck', 'ss-searched'].every(k => data.includes("'" + k + "'") || js.includes("'" + k + "'")));
+check('storage contract includes all ss-* keys', ['ss-theme', 'ss-accent', 'ss-favs', 'ss-font', 'ss-layout', 'ss-autoreadme', 'ss-autocheckfav', 'ss-seen', 'ss-recent', 'ss-tags', 'ss-ipa-res', 'ss-rel-count', 'ss-search-stats', 'ss-releases-cache', 'ss-readme-cache', 'ss-onboarded', 'ss-mirror', 'ss-fav-lastcheck', 'ss-searched', 'ss-update-cache', 'ss-update-dismissed'].every(k => data.includes("'" + k + "'") || js.includes("'" + k + "'")));
 check('browser layer contains no old-brand mention in source comments', !/komi/i.test(js + data + css + index));
 
 const failed = checks.filter(c => !c.ok).length;
