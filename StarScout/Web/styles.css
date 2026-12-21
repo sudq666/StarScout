@@ -1,4 +1,4 @@
-/* StarScout 1.1.2 — clean-room stylesheet. All class names and rules are original to this rewrite. */
+/* StarScout 1.1.3 — clean-room stylesheet. All class names and rules are original to this rewrite. */
 
 :root {
   --font-scale: 1;
@@ -695,6 +695,9 @@ html[data-theme="light"] .st-prose pre.st-code { color: #1e293b; background: #f1
   }
   .st-tabbar { display: none; }
   .st-view { max-width: 100%; padding-left: 20px; padding-right: 20px; padding-bottom: calc(28px + env(safe-area-inset-bottom, 0px)); }
+
+  /* 分栏模式底部导航隐藏：回到顶部按钮贴右浏览区右下角，靠右靠下，不压卡片按钮 */
+  .st-fab-top { right: 20px; bottom: calc(20px + env(safe-area-inset-bottom, 0px)); }
 
   /* 详情弹窗：横屏全屏遮罩 + 居中卡片，沿用手机式弹窗形态（不做右侧常驻面板） */
   #detailLayer { align-items: center; justify-content: center; padding: 24px; }

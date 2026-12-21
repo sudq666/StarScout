@@ -1,5 +1,5 @@
 /*
- * StarScout 1.1.2 — clean-room browser layer.
+ * StarScout 1.1.3 — clean-room browser layer.
  *
  * Original implementation authored from the 2026-12-20 rewrite brief, product screenshots and
  * black-box behaviour notes. No older StarScout web code or third-party project code is reused.
@@ -1681,8 +1681,8 @@
 
     var segment = byId('feedSegment');
     if (segment) {
-      Array.prototype.forEach.call(segment.querySelectorAll('[data-feed]'), function (btn) {
-        var on = btn.getAttribute('data-feed') === runtime.feedKind;
+      Array.prototype.forEach.call(segment.querySelectorAll('[data-kind]'), function (btn) {
+        var on = btn.getAttribute('data-kind') === runtime.feedKind;
         btn.classList.toggle('is-on', on);
         btn.setAttribute('aria-pressed', String(on));
       });

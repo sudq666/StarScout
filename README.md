@@ -1,14 +1,13 @@
 # StarScout · iOS 原生版
 
-**版本 1.1.2（build 6）** — Clean-Room 全新实现。StarScout（星探）是一款只读的 GitHub 开源应用浏览器：发现优质项目、搜索筛选、查看详情与版本资产、收藏、最近查看，并用本地 WKWebView 原生壳交付 iOS。
+**版本 1.1.3（build 7）** — Clean-Room 全新实现。StarScout（星探）是一款只读的 GitHub 开源应用浏览器：发现优质项目、搜索筛选、查看详情与版本资产、收藏、最近查看，并用本地 WKWebView 原生壳交付 iOS。
 
 > 图标沿用用户的原创「星空猫」AI 图标，未替换、未重新设计。
 
-## 1.1.2 更新亮点
+## 1.1.3 更新亮点
 
-- **更新检测加固**：检测请求显式绕过本地 / WebView 缓存（`no-store`），避免拿到旧的 Release 响应；手动「检查更新」同时清空会话内的响应内存缓存与镜像选择缓存，强制重新取最新。
-- **多镜像兜底**：直连失败后依次尝试全部预设镜像，首个可用即返回；全失败才提示网络异常。
-- **诊断可见**：设置页「已是最新」提示同时显示本地版本与远端版本号，便于核对检测到的远端是否最新。
+- **排序高亮跟随**：修复发现页「热门 / 最新 / 最近更新」切换后选中高亮不跟随、始终停在第一项的问题。
+- **回到顶部按钮定位**：分栏横屏下悬浮按钮改贴右浏览区右下角，不再压住卡片「查看详情」按钮。
 
 ## 1.1.1 更新亮点
 
@@ -69,7 +68,7 @@
 
 - 收藏：详情页心形、长按卡片移除、检查更新（最新 tag 与已读 seen 比较）、有新版本徽标与 Tab 角标、导出 `JSON`、导入收藏弹层（校验并去重合并）。
 - 最近：首页横滑条与最近页，记录打开过的完整应用快照，去重前移，一键清空。
-- 设置：深色模式、字号小 / 中 / 大（`--font-scale` 0.90 / 1 / 1.14）、4 套强调色（蓝 / 黛青 / 紫 / 橙）、自动加载 README（默认开）、自动检查收藏更新（默认关，5 分钟节流）、清空最近查看、清空搜索记录、清理浏览缓存、检查应用更新（版本 1.1.2 · iOS 浏览版）。
+- 设置：深色模式、字号小 / 中 / 大（`--font-scale` 0.90 / 1 / 1.14）、4 套强调色（蓝 / 黛青 / 紫 / 橙）、自动加载 README（默认开）、自动检查收藏更新（默认关，5 分钟节流）、清空最近查看、清空搜索记录、清理浏览缓存、检查应用更新（版本 1.1.3 · iOS 浏览版）。
 - 弹层左右滑关闭阈值 70px；主视图不做横向滑动。
 
 ## 项目结构
@@ -78,7 +77,7 @@
 StarScout/
 ├── StarScoutMain.swift          # SwiftUI @main 入口
 ├── WebConsoleController.swift   # WKWebView 原生壳与导航路由
-├── Info.plist                   # 1.1.2 / build 6，iOS 15.6+，arm64，Universal（iPhone + iPad）
+├── Info.plist                   # 1.1.3 / build 7，iOS 15.6+，arm64，Universal（iPhone + iPad）
 ├── Assets.xcassets/             # 沿用星空猫 App 图标
 └── Web/
     ├── index.html               # 页面骨架
@@ -113,7 +112,7 @@ project.yml / codemagic.yaml
 
 上传到 GitHub Release 的安装包按「平台在前、版本号在后」命名，下载下来即可区分版本：
 
-- iOS：`StarScout-iOS-<版本号>.ipa`，如 `StarScout-iOS-1.1.2.ipa`
+- iOS：`StarScout-iOS-<版本号>.ipa`，如 `StarScout-iOS-1.1.3.ipa`
 - Android 手机：`StarScout-Android-<版本号>.apk`
 - Android TV：`StarScout-AndroidTV-<版本号>.apk`
 
