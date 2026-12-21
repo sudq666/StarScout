@@ -70,6 +70,11 @@ public class MainActivity extends AppCompatActivity {
         checkWebViewVersion();
 
         webView.loadUrl(START_URL);
+
+        // 测速入口：am start ... --ez bench true
+        if (getIntent() != null && getIntent().getBooleanExtra("bench", false)) {
+            MtBench.run(((StarScoutApp) getApplication()).translation());
+        }
     }
 
     private void buildAssetLoader() {
@@ -191,7 +196,9 @@ public class MainActivity extends AppCompatActivity {
                     WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout());
             Insets ime = insets.getInsets(WindowInsetsCompat.Type.ime());
             int bottom = Math.max(bars.bottom, ime.bottom);
-            v.setPadding(bars.left, bars.top, bars.right, bottom);
+            // 横向不加安全区内边距：WebView 满幅铺满，避免平板/异形屏两侧留出黑边。
+            // 纵向仍避让状态栏、导航栏与输入法。
+            v.setPadding(0, bars.top, 0, bottom);
             return insets;
         });
     }
@@ -274,6 +281,29 @@ public class MainActivity extends AppCompatActivity {
         });
     }
 
+    /** 系统分享面板（页面的 navigator.share 落到这里）。 */
+    void nativeShare(String title, String text, String url) {
+        runOnUiThread(() -> {
+            try {
+                StringBuilder body = new StringBuilder();
+                if (text != null && !text.isEmpty()) body.append(text);
+                if (url != null && !url.isEmpty()) {
+                    if (body.length() > 0) body.append('\n');
+                    body.append(url);
+                }
+                Intent send = new Intent(Intent.ACTION_SEND);
+                send.setType("text/plain");
+                if (title != null && !title.isEmpty()) send.putExtra(Intent.EXTRA_SUBJECT, title);
+                send.putExtra(Intent.EXTRA_TEXT, body.toString());
+                Intent chooser = Intent.createChooser(send, "分享到");
+                chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                startActivity(chooser);
+            } catch (Exception e) {
+                Toast.makeText(this, "分享不可用", Toast.LENGTH_SHORT).show();
+            }
+        });
+    }
+
     @Override
     public void onBackPressed() {
         if (layerOpen) {
@@ -317,6 +347,7 @@ public class MainActivity extends AppCompatActivity {
 
     @Override
     protected void onDestroy() {
+        super.onDestroy();
         if (webView != null) {
             webView.loadUrl("about:blank");
             webView.destroy();
@@ -326,6 +357,5 @@ public class MainActivity extends AppCompatActivity {
             bridge.shutdown();
             bridge = null;
         }
-        super.onDestroy();
     }
 }
