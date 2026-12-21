@@ -2,7 +2,7 @@ import SwiftUI
 import UIKit
 import WebKit
 
-/// SwiftUI bridge for the 1.1.3 native console.
+/// SwiftUI bridge for the 1.1.4 native console.
 struct WebConsoleRepresentable: UIViewControllerRepresentable {
     func makeUIViewController(context: Context) -> WebConsoleController {
         WebConsoleController()
@@ -11,7 +11,7 @@ struct WebConsoleRepresentable: UIViewControllerRepresentable {
     func updateUIViewController(_ uiViewController: WebConsoleController, context: Context) {}
 }
 
-/// StarScout's native shell, rewritten from scratch for the 1.1.3 clean-room.
+/// StarScout's native shell, rewritten from scratch for the 1.1.4 clean-room.
 ///
 /// The controller only hosts a persistent WKWebView pointed at the bundled Web/index.html. It
 /// injects a marker at document start and hands http(s) links that leave the local document to the
@@ -42,8 +42,10 @@ final class WebConsoleController: UIViewController, WKNavigationDelegate, WKUIDe
 
         let bootstrap = WKUserScript(source: Surface.marker, injectionTime: .atDocumentStart, forMainFrameOnly: false)
         configuration.userContentController.addUserScript(bootstrap)
-        // Translation requests from the bundled page: offline Apple on-device engine only.
+        // Translation fallback requests: on-device Apple engine after the online channel.
         configuration.userContentController.add(TranslationBridge.shared, name: TranslationBridge.handlerName)
+        // App-lock settings toggle from the bundled page.
+        configuration.userContentController.add(LockBridge.shared, name: LockBridge.handlerName)
 
         let web = WKWebView(frame: .zero, configuration: configuration)
         web.translatesAutoresizingMaskIntoConstraints = false
@@ -69,6 +71,7 @@ final class WebConsoleController: UIViewController, WKNavigationDelegate, WKUIDe
         NSLayoutConstraint.activate(pinned)
         consoleView = web
         TranslationBridge.shared.console = web
+        LockBridge.shared.console = web
         startLocalApp()
     }
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /*
- * StarScout 1.1.3 clean-room regression suite.
+ * StarScout 1.1.4 clean-room regression suite.
  * Runs the real data.js + app.js inside a Node vm sandbox with mocked fetch/DOM-less runtime.
  * No third-party packages. Usage: node tests/run-tests.mjs
  */
@@ -64,13 +64,18 @@ const POOL = [
 
 // ── Catalog layer ────────────────────────────────────────────────────────────────────────────────
 group('catalog');
-await test('release constant is 1.1.3 build 7', () => {
-  assert.equal(Data.RELEASE.version, '1.1.3'); assert.equal(Data.RELEASE.build, 7);
-  assert.match(Data.RELEASE.label, /1\.1\.3/);
+await test('release constant is 1.1.4 build 8', () => {
+  assert.equal(Data.RELEASE.version, '1.1.4'); assert.equal(Data.RELEASE.build, 8);
+  assert.match(Data.RELEASE.label, /1\.1\.4/);
 });
 await test('14 taxonomy chips: 全部 + 13 categories', () => {
   assert.equal(Data.TAXONOMY.length, 14);
   assert.deepEqual(Data.TAXONOMY.map(x => x.key), ['all','network','media','tools','dev','ai','security','system','reading','efficiency','games','education','privacy','design']);
+});
+await test('every category has an online fallback query', () => {
+  for (const key of Data.TAXONOMY.filter(x => x.key !== 'all').map(x => x.key)) {
+    assert.ok(Data.CATEGORY_QUERIES[key], 'missing query for ' + key);
+  }
 });
 await test('built-in catalogue is fresh and covers every category', () => {
   assert.equal(Data.SEED_CATALOG.length, 18);
@@ -337,10 +342,13 @@ function networkCalls() {
   Core.net.fetchImpl = async (url) => { calls.push(url); throw new Error('translation must not reach the network: ' + url); };
   return calls;
 }
-await test('plain translation with no bridge returns null without fetching', async () => {
+function googleResponse(text) {
+  return { ok: true, status: 200, json: async () => [[[text, 'en']]] };
+}
+await test('plain translation with no bridge returns null after online attempt', async () => {
   resetNetwork(); const calls = networkCalls();
   assert.equal(await Core.translatePlain('Fast open-source browser'), null);
-  assert.equal(calls.length, 0);
+  assert.ok(calls.length >= 1, 'online channel is attempted first');
 });
 await test('chunker keeps every piece <= 1000 and preserves exact text', () => {
   const source = ('alpha beta gamma delta epsilon zeta eta theta iota kappa lambda. '.repeat(42)).trim();
@@ -355,8 +363,9 @@ await test('README translation: larger chunks, code blocks untouched, progress r
   const md = '# Project title\n\n' + para + '\n\n' + code + '\n\n' + para + '\n\n[Homepage](https://example.com)';
   const progress = [];
   const translated = await Core.translateMarkdown(md, (done, total) => progress.push([done, total]));
-  // No bridge: prose chunks are kept verbatim, code block restored verbatim, no fetch.
-  assert.equal(calls.length, 0);
+  // No bridge: online channel is attempted for prose chunks, then kept verbatim; code block restored verbatim.
+  assert.ok(calls.length > 0, 'online channel attempted for prose chunks');
+  assert.ok(calls.every(u => !String(u).includes('CODE_MUST_NOT_BE_SENT')), 'code block is never sent');
   assert.ok(translated.includes(code), 'fenced code block restored verbatim');
   // Chunks are re-joined with their own whitespace; the markdown structure and every token survive.
   assert.ok(translated.includes('# Project title'));
@@ -387,23 +396,33 @@ function resetBridgeState() {
   Core.translation.onPrepared = null;
 }
 
-await test('device translation answers before any network call', async () => {
+await test('online unreachable falls back to the offline engine', async () => {
   resetNetwork(); resetBridgeState();
   const calls = networkCalls();
   const sent = fakeBridge(msg => sandbox.__STAR_NATIVE_TRANSLATION__({ type: 'result', id: msg.id, ok: true, text: '离线:' + msg.text, engine: 'apple' }));
   assert.equal(await Core.translatePlain('Hello world'), '离线:Hello world');
-  assert.equal(calls.length, 0, 'no fetch while the native engine answers');
+  assert.ok(calls.length >= 1, 'online channel attempted before falling back');
   assert.equal(sent[0].action, 'translate');
   assert.equal(Core.translation.engine, 'apple');
   dropBridge();
 });
 
-await test('native failure keeps the original text and does not call any remote service', async () => {
+await test('online answers directly without touching the offline bridge', async () => {
+  resetNetwork(); resetBridgeState();
+  Core.net.fetchImpl = async () => googleResponse('你好，世界');
+  const sent = fakeBridge(msg => sandbox.__STAR_NATIVE_TRANSLATION__({ type: 'result', id: msg.id, ok: true, text: '离线:' + msg.text, engine: 'apple' }));
+  assert.equal(await Core.translatePlain('Hello world'), '你好，世界');
+  assert.equal(sent.length, 0, 'offline bridge not contacted when online answers');
+  assert.equal(Core.translation.engine, 'google');
+  dropBridge();
+});
+
+await test('both channels fail keeps the original text', async () => {
   resetNetwork(); resetBridgeState();
   const calls = networkCalls();
   fakeBridge(msg => sandbox.__STAR_NATIVE_TRANSLATION__({ type: 'result', id: msg.id, ok: false, text: '', engine: 'none' }));
   assert.equal(await Core.translatePlain('Fallback text'), null);
-  assert.equal(calls.length, 0, 'no remote fallback after offline failure');
+  assert.ok(calls.length >= 1, 'online channel attempted first');
   dropBridge();
 });
 
@@ -705,7 +724,7 @@ await test('restoreMemory defaults and corrupt values are safe', () => {
 // ── Summary ──────────────────────────────────────────────────────────────────────────────────────
 const passed = results.filter(r => r.ok).length;
 const failed = results.length - passed;
-const report = { generatedAt: new Date().toISOString(), suite: 'StarScout 1.1.3 clean-room Node vm regression', total: results.length, passed, failed, results };
+const report = { generatedAt: new Date().toISOString(), suite: 'StarScout 1.1.4 clean-room Node vm regression', total: results.length, passed, failed, results };
 fs.writeFileSync(path.join(here, 'last-results.json'), JSON.stringify(report, null, 2) + '\n', 'utf8');
 console.log('\n' + passed + ' passed, ' + failed + ' failed, ' + results.length + ' total');
 process.exitCode = failed ? 1 : 0;

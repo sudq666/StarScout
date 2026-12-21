@@ -5,16 +5,16 @@ import WebKit
 import Translation
 #endif
 
-/// On-device translation bridge.
+/// On-device translation fallback bridge.
 ///
 /// The bundled page posts `{action, id, text}` to the `starTranslate` message handler and receives
 /// one plain object per answer through `window.__STAR_NATIVE_TRANSLATION__`.
 ///
-/// Only one engine runs here: Apple's on-device Translation framework (iOS 18+). No network, no
-/// proxy, no quota; the only prerequisite is the English/Simplified-Chinese language pack being
-/// installed once. All online providers are omitted, so when
-/// the offline engine cannot answer the bridge reports `ok: false` and the page keeps the original
-/// text instead of falling back to a remote service.
+/// The online channel is tried in the web layer first; this bridge provides Apple's on-device
+/// Translation framework (iOS 18+) as the offline fallback when the network endpoint is
+/// unreachable. The prerequisite is the English/Simplified-Chinese language pack being installed
+/// once. When neither engine can answer, the bridge reports `ok: false` and the page keeps the
+/// original text.
 final class TranslationBridge: NSObject, WKScriptMessageHandler {
     static let shared = TranslationBridge()
     static let handlerName = "starTranslate"

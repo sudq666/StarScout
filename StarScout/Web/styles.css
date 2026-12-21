@@ -1,4 +1,4 @@
-/* StarScout 1.1.3 — clean-room stylesheet. All class names and rules are original to this rewrite. */
+/* StarScout 1.1.4 — clean-room stylesheet. All class names and rules are original to this rewrite. */
 
 :root {
   --font-scale: 1;
@@ -57,7 +57,7 @@ html[data-theme="light"][data-accent="orange"] { --accent: #df671d; --accent-2: 
 
 *, *::before, *::after { box-sizing: border-box; }
 [hidden] { display: none !important; }
-html, body { margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; overflow-x: hidden; }
 body {
   min-height: 100vh;
   font-family: var(--font-stack);
@@ -77,7 +77,8 @@ button { -webkit-tap-highlight-color: transparent; }
 button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 svg { display: inline-block; }
 
-.st-frame { position: relative; width: 100%; max-width: 560px; min-height: 100vh; margin: 0 auto; }
+.st-frame { position: relative; width: 100%; max-width: 560px; min-height: 100vh; margin: 0 auto; overflow-x: hidden; }
+.st-stage { overflow-x: hidden; }
 
 /* ── Top bar ───────────────────────────────────────────────────────────── */
 .st-topbar {
@@ -87,21 +88,22 @@ svg { display: inline-block; }
   background: var(--topbar);
   -webkit-backdrop-filter: saturate(1.4) blur(18px);
   backdrop-filter: saturate(1.4) blur(18px);
+  font-size: 16px;
 }
-.st-brand { display: flex; align-items: center; gap: 9px; flex: none; }
-.st-brand-mark { width: 36px; height: 36px; border-radius: 10px; display: block; box-shadow: 0 2px 10px rgba(0, 0, 0, .25); }
-.st-brand-name { font-size: 1.28rem; font-weight: 850; letter-spacing: -.02em; color: var(--text); white-space: nowrap; }
+.st-brand { display: flex; align-items: center; gap: 9px; flex: none; min-width: 0; }
+.st-brand-mark { width: 36px; height: 36px; border-radius: 10px; display: block; box-shadow: 0 2px 10px rgba(0, 0, 0, .25); flex: none; }
+.st-brand-name { font-size: 20px; font-weight: 850; letter-spacing: -.02em; color: var(--text); white-space: nowrap; }
 .st-source {
-  display: inline-flex; align-items: center; gap: 6px;
+  display: inline-flex; align-items: center; gap: 6px; flex: none;
   padding: 4px 9px; border-radius: var(--radius-pill);
-  font-size: .72rem; font-weight: 700; white-space: nowrap; letter-spacing: .01em;
+  font-size: 11.5px; font-weight: 700; white-space: nowrap; letter-spacing: .01em;
 }
 .st-source i { width: 6px; height: 6px; border-radius: 50%; background: currentColor; box-shadow: 0 0 8px currentColor; }
 .st-source.is-live { color: #48d7a2; background: rgba(72, 215, 162, .12); }
 .st-source.is-offline { color: #f2b45d; background: rgba(242, 180, 93, .13); }
-.st-top-tools { margin-left: auto; display: flex; align-items: center; gap: 4px; }
+.st-top-tools { margin-left: auto; display: flex; align-items: center; gap: 4px; flex: none; }
 .st-orb-btn {
-  width: 34px; height: 34px; border: 0; border-radius: 50%;
+  width: 34px; height: 34px; border: 0; border-radius: 50%; flex: none;
   background: transparent; color: var(--muted);
   display: grid; place-items: center; padding: 0; cursor: pointer;
   transition: background .18s, color .18s, transform .15s;
@@ -114,7 +116,7 @@ svg { display: inline-block; }
 
 /* ── Views and typography ───────────────────────────────────────────────── */
 .st-stage { display: block; }
-.st-view { display: none; padding: 0 18px calc(112px + env(safe-area-inset-bottom, 0px)); }
+.st-view { display: none; width: 100%; max-width: 100%; padding: 0 18px calc(112px + env(safe-area-inset-bottom, 0px)); }
 .st-view.is-on { display: block; animation: st-fade-in .24s ease both; }
 .st-hero { padding: 16px 2px 14px; }
 .st-hero-title {
@@ -163,7 +165,7 @@ svg { display: inline-block; }
 .st-linklike { background: none; border: 0; padding: 0; color: var(--accent-deep); font-size: .76rem; font-weight: 650; cursor: pointer; font-family: inherit; }
 
 /* ── Chips, rails, switches ─────────────────────────────────────────────── */
-.st-rail { display: flex; gap: 8px; overflow-x: auto; padding: 2px 0 4px; scrollbar-width: none; -ms-overflow-style: none; }
+.st-rail { display: flex; gap: 8px; overflow-x: auto; max-width: 100%; padding: 2px 0 4px; scrollbar-width: none; -ms-overflow-style: none; }
 .st-rail::-webkit-scrollbar { display: none; }
 .st-chip {
   flex: 0 0 auto; height: 36px; padding: 0 15px; border-radius: var(--radius-pill);
@@ -288,10 +290,10 @@ html[data-theme="light"] .st-new-tag { color: #d42a5a; background: rgba(212, 42,
 .st-skel-actions { display: flex; gap: 8px; margin-top: 16px; }
 .st-skel-actions i { display: block; flex: 1; height: 44px; border-radius: 14px; background: var(--card-2); }
 .st-skel-actions i.st-skel-square { flex: none; width: 48px; }
-.st-empty { text-align: center; padding: 42px 18px 36px; color: var(--muted); }
+.st-empty { display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 230px; text-align: center; padding: 42px 18px 36px; color: var(--muted); }
 .st-empty-glyph { font-size: 2.6rem; line-height: 1.2; margin-bottom: 10px; opacity: .9; }
 .st-empty h4 { margin: 0 0 7px; font-size: 1.02rem; font-weight: 750; color: var(--text); }
-.st-empty p { margin: 0; font-size: .85rem; line-height: 1.6; color: var(--faint); }
+.st-empty p { margin: 0; max-width: 260px; font-size: .85rem; line-height: 1.6; color: var(--faint); }
 
 /* ── Search ─────────────────────────────────────────────────────────────── */
 .st-searchbox {
@@ -415,6 +417,7 @@ html[data-theme="light"] .st-install-failure { color: #b4234b; }
 .st-package-title { font-size: .86rem; font-weight: 700; line-height: 1.45; color: var(--text-2); margin-bottom: 7px; }
 .st-package-ok { color: #47d493; }
 html[data-theme="light"] .st-package-ok { color: #0c8759; }
+.st-package-other { color: var(--muted); }
 .st-package-archive .st-package-title { color: #f3bd6c; }
 html[data-theme="light"] .st-package-archive .st-package-title { color: #a15c07; }
 .st-package-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 7px; }
@@ -653,8 +656,8 @@ html[data-theme="light"] .st-prose pre.st-code { color: #1e293b; background: #f1
 
 @media (max-width: 360px) {
   .st-hero-title { font-size: 2.25rem; }
-  .st-brand-name { font-size: 1.12rem; }
-  .st-source { font-size: .66rem; padding: 4px 7px; }
+  .st-brand-name { font-size: 18px; }
+  .st-source { font-size: 11px; padding: 4px 7px; }
   .st-topbar { gap: 6px; padding-left: 12px; padding-right: 10px; }
   .st-view { padding-left: 14px; padding-right: 14px; }
   .st-orb-btn { width: 30px; height: 30px; }

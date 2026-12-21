@@ -1,12 +1,12 @@
 /*
- * StarScout 1.1.3 — clean-room catalogue layer.
+ * StarScout 1.1.4 — clean-room catalogue layer.
  * This file is an original implementation written from the product brief only.
  * It contains no code or data copied from the older web layer or any upstream project.
  */
 (function (globalScope) {
   'use strict';
 
-  var RELEASE = Object.freeze({ version: '1.1.3', build: 7, label: '版本 1.1.3 · iOS 浏览版' });
+  var RELEASE = Object.freeze({ version: '1.1.4', build: 8, label: '版本 1.1.4 · iOS 浏览版' });
 
   // Ordered navigation taxonomy. Keys are the persisted category ids used in app records.
   var TAXONOMY = Object.freeze([
@@ -109,20 +109,38 @@
   }
 
   var TOPIC_LEXICON = [
-    ['ai', ['artificial-intelligence', 'machine-learning', 'deep-learning', 'llm', 'llms', 'ollama', 'openai', 'inference', 'transformer', 'diffusion', 'agent', 'agents', 'rag', 'chatbot', 'gpt', 'qwen', 'genai', 'ai']],
-    ['games', ['game-engine', 'gamedev', 'game-development', 'godot', 'unity3d', 'minecraft', 'emulator', 'retro-gaming', 'steam', 'games', 'game']],
-    ['education', ['education', 'learning', 'tutorial', 'tutorials', 'course', 'curriculum', 'algorithms', 'interview', 'programming-practice', 'freecodecamp', 'awesome-list']],
-    ['reading', ['ebook', 'ebooks', 'epub', 'reader', 'reading', 'rss', 'feed-reader', 'book', 'pdf-reader', 'wallabag', 'pocket']],
-    ['design', ['design', 'diagram', 'whiteboard', 'wireframe', 'ui-design', 'vector', 'figma', 'excalidraw', 'penpot', 'drawing', 'graphics']],
-    ['efficiency', ['note-taking', 'notes', 'notes-app', 'todo', 'task-management', 'productivity', 'bookmark', 'calendar', 'knowledge-base', 'pkm', 'joplin']],
-    ['privacy', ['privacy', 'anonymous', 'anonymity', 'tor', 'adblock', 'tracker', 'gdpr', 'password-manager', 'bitwarden']],
-    ['security', ['security', 'encryption', 'cryptography', 'vulnerability', 'penetration-testing', 'pentest', 'firewall', '2fa', 'authenticator', 'keepass']],
-    ['network', ['network', 'proxy', 'vpn', 'wireguard', 'mesh', 'dns', 'tunnel', 'ssh', 'tcp', 'http-client', 'api-client', 'tailscale', 'networking']],
-    ['media', ['media', 'music', 'video', 'media-player', 'streaming', 'photo', 'image-gallery', 'podcast', 'ffmpeg', 'mpv', 'vlc', 'jellyfin', 'audio']],
-    ['system', ['linux', 'kernel', 'bootloader', 'bootable', 'usb', 'operating-system', 'filesystem', 'driver', 'dotfiles', 'ventoy', 'system']],
-    ['dev', ['developer-tools', 'programming', 'package-manager', 'build-tool', 'compiler', 'compiler-construction', 'framework', 'sdk', 'git', 'python', 'rust', 'golang', 'javascript', 'typescript', 'programming-language']],
-    ['tools', ['command-line-tool', 'cli', 'tool', 'utility', 'terminal', 'search', 'regex', 'grep', 'file-transfer', 'airdrop', 'clipboard', 'screenshot', 'automation', 'localsend', 'ripgrep']]
+    ['ai', ['artificial-intelligence', 'machine-learning', 'deep-learning', 'llm', 'llms', 'ollama', 'openai', 'inference', 'transformer', 'diffusion', 'agent', 'agents', 'rag', 'chatbot', 'gpt', 'qwen', 'genai', 'ai', 'neural-network', 'embedding', 'copilot']],
+    ['games', ['game-engine', 'gamedev', 'game-development', 'godot', 'unity3d', 'minecraft', 'emulator', 'retro-gaming', 'steam', 'games', 'game', 'gaming', 'game-hacking', 'game-mod']],
+    ['education', ['education', 'learning', 'tutorial', 'tutorials', 'course', 'curriculum', 'algorithms', 'interview', 'programming-practice', 'freecodecamp', 'awesome-list', 'books', 'teaching', 'school', 'quiz', 'practice']],
+    ['reading', ['ebook', 'ebooks', 'epub', 'reader', 'reading', 'rss', 'feed-reader', 'book', 'pdf-reader', 'wallabag', 'pocket', 'news-reader', 'article', 'read-it-later', 'manga', 'comic']],
+    ['design', ['design', 'diagram', 'whiteboard', 'wireframe', 'ui-design', 'vector', 'figma', 'excalidraw', 'penpot', 'drawing', 'graphics', 'image-processing', 'photo', 'icon', 'svg', 'illustration']],
+    ['efficiency', ['note-taking', 'notes', 'notes-app', 'todo', 'task-management', 'productivity', 'bookmark', 'calendar', 'knowledge-base', 'pkm', 'joplin', 'focus', 'habit', 'planner', 'organizer']],
+    ['privacy', ['privacy', 'anonymous', 'anonymity', 'tor', 'adblock', 'tracker', 'gdpr', 'password-manager', 'bitwarden', 'encryption-privacy', 'anti-tracking', 'decentralized-identity']],
+    ['security', ['security', 'encryption', 'cryptography', 'vulnerability', 'penetration-testing', 'pentest', 'firewall', '2fa', 'authenticator', 'keepass', 'malware', 'forensics', 'security-tools', 'auth']],
+    ['network', ['network', 'proxy', 'vpn', 'wireguard', 'mesh', 'dns', 'tunnel', 'ssh', 'tcp', 'http-client', 'api-client', 'tailscale', 'networking', 'cdn', 'websocket', 'router']],
+    ['media', ['media', 'music', 'video', 'media-player', 'streaming', 'photo', 'image-gallery', 'podcast', 'ffmpeg', 'mpv', 'vlc', 'jellyfin', 'audio', 'player', 'subtitles', 'streaming-server']],
+    ['system', ['linux', 'kernel', 'bootloader', 'bootable', 'usb', 'operating-system', 'filesystem', 'driver', 'dotfiles', 'ventoy', 'system', 'shell', 'terminal-emulator', 'monitoring', 'system-monitor', 'backup', 'service-manager']],
+    ['dev', ['developer-tools', 'programming', 'package-manager', 'build-tool', 'compiler', 'compiler-construction', 'framework', 'sdk', 'git', 'python', 'rust', 'golang', 'javascript', 'typescript', 'programming-language', 'debugger', 'linter', 'testing', 'devops', 'cli-development']],
+    ['tools', ['command-line-tool', 'cli', 'tool', 'utility', 'terminal', 'search', 'regex', 'grep', 'file-transfer', 'airdrop', 'clipboard', 'screenshot', 'automation', 'localsend', 'ripgrep', 'converter', 'calculator', 'productivity-tool']]
   ];
+
+  // Map each taxonomy key to GitHub search keywords used when the local pool has
+  // no matching item for that category, so a filter can fall back to an online query.
+  var CATEGORY_QUERIES = Object.freeze({
+    network: 'proxy OR vpn OR dns OR tunnel OR wireguard',
+    media: 'music OR video OR media-player OR streaming OR audio',
+    tools: 'cli OR utility OR tool OR automation OR clipboard',
+    dev: 'developer-tools OR package-manager OR framework OR sdk OR compiler',
+    ai: 'llm OR artificial-intelligence OR machine-learning OR agent',
+    security: 'security OR encryption OR password-manager OR authenticator',
+    system: 'linux OR filesystem OR backup OR system-monitor OR dotfiles',
+    reading: 'ebook OR reader OR rss OR pdf-reader OR read-it-later',
+    efficiency: 'note-taking OR todo OR task-management OR productivity OR calendar',
+    games: 'game-engine OR emulator OR games OR gaming',
+    education: 'education OR learning OR tutorial OR course OR interview',
+    privacy: 'privacy OR anonymity OR adblock OR password-manager',
+    design: 'design OR whiteboard OR ui-design OR vector OR illustration'
+  });
 
   function classifyRepository(raw) {
     if (!raw) return 'tools';
@@ -198,6 +216,7 @@
   var exported = Object.freeze({
     RELEASE: RELEASE,
     TAXONOMY: TAXONOMY,
+    CATEGORY_QUERIES: CATEGORY_QUERIES,
     LANGUAGE_SWATCH: LANGUAGE_SWATCH,
     SEED_CATALOG: SEED_CATALOG,
     swatchFor: swatchFor,

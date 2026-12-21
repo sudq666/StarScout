@@ -1,8 +1,15 @@
 # StarScout · iOS 原生版
 
-**版本 1.1.3（build 7）** — Clean-Room 全新实现。StarScout（星探）是一款只读的 GitHub 开源应用浏览器：发现优质项目、搜索筛选、查看详情与版本资产、收藏、最近查看，并用本地 WKWebView 原生壳交付 iOS。
+**版本 1.1.4（build 8）** — Clean-Room 全新实现。StarScout（星探）是一款只读的 GitHub 开源应用浏览器：发现优质项目、搜索筛选、查看详情与版本资产、收藏、最近查看，并用本地 WKWebView 原生壳交付 iOS。
 
 > 图标沿用用户的原创「星空猫」AI 图标，未替换、未重新设计。
+
+## 1.1.4 更新亮点
+
+- **热门按星标排序、分类在线兜底**：热门取消高星硬门槛（`stars:>50`）由高到低排列；某分类本地为空时按关键词在线补全，列表 / 九宫格空状态统一。
+- **翻译在线优先、离线兜底**：先走在线翻译，不通即无缝切设备端离线包；缓存合并到浏览缓存并显示占用体积。
+- **生物应用锁**：Face ID / Touch ID（设备密码兜底），启动与回前台校验。
+- **界面协调**：顶栏锁定中字号不随全局放大；收敛横向溢出、左右对称；安装包仅「本设备适用 / 其它平台」两色。
 
 ## 1.1.3 更新亮点
 
@@ -68,7 +75,7 @@
 
 - 收藏：详情页心形、长按卡片移除、检查更新（最新 tag 与已读 seen 比较）、有新版本徽标与 Tab 角标、导出 `JSON`、导入收藏弹层（校验并去重合并）。
 - 最近：首页横滑条与最近页，记录打开过的完整应用快照，去重前移，一键清空。
-- 设置：深色模式、字号小 / 中 / 大（`--font-scale` 0.90 / 1 / 1.14）、4 套强调色（蓝 / 黛青 / 紫 / 橙）、自动加载 README（默认开）、自动检查收藏更新（默认关，5 分钟节流）、清空最近查看、清空搜索记录、清理浏览缓存、检查应用更新（版本 1.1.3 · iOS 浏览版）。
+- 设置：深色模式、字号小 / 中 / 大（`--font-scale` 0.90 / 1 / 1.14，顶栏锁定中字号）、4 套强调色（蓝 / 黛青 / 紫 / 橙）、自动加载 README（默认开）、自动检查收藏更新（默认关，5 分钟节流）、应用锁（Face ID / Touch ID）、清空最近查看、清空搜索记录、清理浏览缓存（含译文、显示占用）、检查应用更新（版本 1.1.4 · iOS 浏览版）。
 - 弹层左右滑关闭阈值 70px；主视图不做横向滑动。
 
 ## 项目结构
@@ -77,7 +84,10 @@
 StarScout/
 ├── StarScoutMain.swift          # SwiftUI @main 入口
 ├── WebConsoleController.swift   # WKWebView 原生壳与导航路由
-├── Info.plist                   # 1.1.3 / build 7，iOS 15.6+，arm64，Universal（iPhone + iPad）
+├── TranslationBridge.swift      # 设备端离线翻译兜底桥
+├── AppLockManager.swift         # Face ID / Touch ID 应用锁管理
+├── LockBridge.swift             # 应用锁设置页桥接
+├── Info.plist                   # 1.1.4 / build 8，iOS 15.6+，arm64，Universal（iPhone + iPad）
 ├── Assets.xcassets/             # 沿用星空猫 App 图标
 └── Web/
     ├── index.html               # 页面骨架
@@ -112,7 +122,7 @@ project.yml / codemagic.yaml
 
 上传到 GitHub Release 的安装包按「平台在前、版本号在后」命名，下载下来即可区分版本：
 
-- iOS：`StarScout-iOS-<版本号>.ipa`，如 `StarScout-iOS-1.1.3.ipa`
+- iOS：`StarScout-iOS-<版本号>.ipa`，如 `StarScout-iOS-1.1.4.ipa`
 - Android 手机：`StarScout-Android-<版本号>.apk`
 - Android TV：`StarScout-AndroidTV-<版本号>.apk`
 

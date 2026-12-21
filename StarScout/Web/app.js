@@ -1,5 +1,5 @@
 /*
- * StarScout 1.1.3 — clean-room browser layer.
+ * StarScout 1.1.4 — clean-room browser layer.
  *
  * Original implementation authored from the 2026-12-20 rewrite brief, product screenshots and
  * black-box behaviour notes. No older StarScout web code or third-party project code is reused.
@@ -35,7 +35,14 @@
     catch (err) { return false; }
   }
   // 分栏模式下右侧浏览区是独立滚动容器，左栏固定不随动；竖屏仍由 window 滚动。统一取当前滚动目标。
+  function activeSheet() {
+    if (typeof document === 'undefined' || !document.querySelectorAll) return null;
+    var open = document.querySelectorAll('.st-layer.is-open .st-sheet');
+    return open.length ? open[open.length - 1] : null;
+  }
   function scrollTarget() {
+    var sheet = activeSheet();
+    if (sheet) return sheet;
     if (isWideScreen()) {
       var stage = byId('stage');
       if (stage) return stage;
@@ -274,7 +281,7 @@
     RELEASE_CACHE_LIMIT: RELEASE_CACHE_LIMIT,
     README_CACHE_LIMIT: README_CACHE_LIMIT,
     // test seams
-    net: { fetchImpl: null, githubMs: 9000, readmeMs: 9000, probeMs: 3000, nativeTranslationMs: 15000, now: function () { return Date.now(); } },
+    net: { fetchImpl: null, githubMs: 9000, readmeMs: 9000, probeMs: 3000, nativeTranslationMs: 15000, onlineTranslateMs: 1200, now: function () { return Date.now(); } },
     ghMemo: ghMemo,
     mirrorCache: null,
     mirrorOverride: '',
@@ -516,8 +523,8 @@
     var now = Number(nowMs) || Date.now();
     function daysAgo(days) { return new Date(now - days * 86400000).toISOString().slice(0, 10); }
     if (kind === 'fresh') return { query: 'created:>' + daysAgo(45) + ' stars:>10', sort: 'stars', order: 'desc', perPage: 30 };
-    if (kind === 'updated') return { query: 'pushed:>' + daysAgo(3) + ' stars:>250', sort: 'updated', order: 'desc', perPage: 30 };
-    return { query: 'stars:>10000', sort: 'stars', order: 'desc', perPage: 30 };
+    if (kind === 'updated') return { query: 'pushed:>' + daysAgo(3) + ' stars:>50', sort: 'updated', order: 'desc', perPage: 30 };
+    return { query: 'stars:>50', sort: 'stars', order: 'desc', perPage: 30 };
   };
 
   Core.discover = function (kind, nowMs) {
@@ -627,7 +634,7 @@
   };
 
   // ─────────────────────────────────────────────────────────────────────────────────────────────
-  // 5. Core: translation (device offline only) with code-block protection
+  // 5. Core: translation (online first, on-device offline fallback) with code-block protection
   // ─────────────────────────────────────────────────────────────────────────────────────────────
   var TRANSLATION_CACHE_LIMIT = 300;
 
@@ -641,10 +648,9 @@
   };
 
   // ── Native bridge ─────────────────────────────────────────────────────────────────────────────
-  // Inside the iOS shell the page hands translation to native code: Apple's on-device engine only
-  // (works with no network, no proxy, no quota). No online provider is used; if the
-  // shell is absent or the offline pack cannot answer, the original text is kept instead of
-  // calling any remote service.
+  // Inside the iOS shell the page hands translation to native code after the online attempt.
+  // Online translation is tried first; when the endpoint is unreachable the on-device Apple
+  // engine answers, and only then does the page keep the original text.
 
   function nativeBridge() {
     var scope = globalScope || {};
@@ -652,6 +658,31 @@
     return (scope.__STAR_BRIDGE__ && kit && kit.messageHandlers && kit.messageHandlers.starTranslate) || null;
   }
   Core.nativeBridge = nativeBridge;
+
+  function lockBridge() {
+    var scope = globalScope || {};
+    var kit = scope.webkit;
+    return (scope.__STAR_BRIDGE__ && kit && kit.messageHandlers && kit.messageHandlers.starLock) || null;
+  }
+
+  function postLockMessage(payload) {
+    var bridge = lockBridge();
+    if (!bridge) return;
+    try { bridge.postMessage(payload); } catch (err) { /* noop */ }
+  }
+
+  function requestLockStatus() {
+    if (!lockBridge()) {
+      runtime.lockAvailable = false;
+      runtime.lockEnabled = false;
+      return;
+    }
+    postLockMessage({ action: 'status' });
+  }
+
+  function setLockEnabled(on) {
+    postLockMessage({ action: 'set', value: !!on });
+  }
 
   function loadTranslationCache() {
     var stored = readJson(STORAGE_KEYS.trCache, null);
@@ -718,6 +749,40 @@
   }
   Core.nativeTranslate = nativeTranslate;
 
+  // Online machine translation (GTX endpoint). Resolves null on any failure/timeout so the
+  // caller can fall back to the on-device pack without a visible stall.
+  function onlineTranslate(text) {
+    var source = String(text == null ? '' : text);
+    var url = 'https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=zh-CN&dt=t&q=' + encodeURIComponent(source);
+    return fetchWithTimeout(url, { method: 'GET', cache: 'no-store', headers: { Accept: 'application/json' } }, Core.net.onlineTranslateMs)
+      .then(function (res) {
+        if (!responseIsOk(res)) throw new Error('translate http ' + (res && res.status));
+        return res.json();
+      })
+      .then(function (payload) {
+        if (!Array.isArray(payload) || !Array.isArray(payload[0])) return null;
+        var out = payload[0].map(function (seg) { return Array.isArray(seg) && seg[0] ? String(seg[0]) : ''; }).join('');
+        return out.trim() ? out : null;
+      });
+  }
+  Core.onlineTranslate = onlineTranslate;
+
+  // Online first; if the network endpoint is unreachable or times out, hand off to the
+  // on-device offline pack. Only when both fail does the caller keep the original text.
+  function translateWithFallback(text) {
+    var offline = function () {
+      return nativeTranslate(text).then(function (offlineText) {
+        if (offlineText) { Core.translation.engine = 'apple'; return offlineText; }
+        return null;
+      });
+    };
+    return onlineTranslate(text).then(function (onlineText) {
+      if (onlineText) { Core.translation.engine = 'google'; return onlineText; }
+      return offline();
+    }, offline);
+  }
+  Core.translateWithFallback = translateWithFallback;
+
   function requestTranslationStatus() {
     var bridge = nativeBridge();
     if (!bridge) return;
@@ -767,7 +832,7 @@
   }
   Core.clearTranslationCache = clearTranslationCache;
 
-  var ENGINE_LABELS = { apple: '设备端离线', none: '未使用' };
+  var ENGINE_LABELS = { apple: '设备端离线', google: '在线翻译', none: '未使用' };
 
   /** The pure-logic test harness runs without a DOM, so every UI side effect checks first. */
   function uiReady() {
@@ -808,26 +873,35 @@
     }
   };
 
-  /** Description-sized text: the on-device engine only; no remote fallback. */
+  // App-lock replies from the native shell.
+  globalScope.__STAR_NATIVE_LOCK__ = function (payload) {
+    if (!payload || typeof payload !== 'object') return;
+    if (typeof payload.enabled === 'boolean') runtime.lockEnabled = payload.enabled;
+    if (typeof payload.available === 'boolean') runtime.lockAvailable = payload.available;
+    if (typeof payload.locked === 'boolean') runtime.lockLocked = payload.locked;
+    if (uiReady() && runtime && runtime.view === 'settings') renderSettings();
+  };
+
+  /** Description-sized text: online engine first, on-device pack as fallback. */
   Core.translatePlain = function (text) {
     var source = String(text == null ? '' : text).trim();
     if (!source) return Promise.resolve('');
     var cacheKey = 'plain:' + source;
     if (Core.translation.cache[cacheKey]) return Promise.resolve(Core.translation.cache[cacheKey]);
-    return nativeTranslate(source).then(function (viaNative) {
+    return translateWithFallback(source).then(function (viaNative) {
       if (!viaNative) return null;
       rememberTranslation(cacheKey, viaNative);
       return viaNative;
     });
   };
 
-  /** A single README chunk: the on-device engine only; the original chunk is kept on failure. */
+  /** A single README chunk: online first, on-device pack fallback; original kept on failure. */
   Core.translateChunk = function (chunk) {
     var text = String(chunk == null ? '' : chunk);
     if (!text.trim()) return Promise.resolve(text);
     var cacheKey = 'chunk:' + text;
     if (Core.translation.cache[cacheKey] !== undefined) return Promise.resolve(Core.translation.cache[cacheKey]);
-    return nativeTranslate(text).then(function (viaNative) {
+    return translateWithFallback(text).then(function (viaNative) {
       var finalText = viaNative == null ? text : viaNative;
       rememberTranslation(cacheKey, finalText);
       return finalText;
@@ -1371,12 +1445,13 @@
     view: 'discover', source: 'boot', onboarded: false,
     theme: 'dark', accent: 'blue', font: 'normal', layout: 'list',
     autoReadme: true, autoCheckFavorites: false,
-    feedKind: 'hot', discoverCategory: 'all', feedLoading: {}, feedTickets: {}, feedSource: {}, discovery: { hot: null, fresh: null, updated: null },
+    feedKind: 'hot', discoverCategory: 'all', feedLoading: {}, feedTickets: {}, feedSource: {}, discovery: { hot: null, fresh: null, updated: null }, categoryFallback: {},
     known: new Map(),
     search: { query: '', categories: new Set(), language: 'all', sortKey: 'stars', requireRelease: false, requireIpa: false, hideSeen: false, pool: null, onlineQuery: '', onlineLanguage: 'all', loading: false, ticket: 0 },
     favorites: new Set(), favoriteUpdates: new Set(), favChecking: false, hydrated: new Set(),
     recent: [], seen: {}, tags: { seen: {}, latest: {} }, ipaResults: {}, releaseCounts: {},
     releasesCache: {}, readmeCache: {}, searchStats: { total: 0, items: [] }, searched: [],
+    lockEnabled: false, lockAvailable: true, lockLocked: false,
     releasePending: new Map(),
     update: { checking: false, result: null, dismissedDay: '' },
     detail: { token: 0, app: null, releases: null, releasesLoaded: false, releasesError: null, readme: '', readmeState: 'idle', translated: false, translating: false, readmeZh: null, descZh: null, installReport: null, readmeExpanded: false, readmePromise: null, packPrompt: false },
@@ -1661,10 +1736,44 @@
     return Promise.resolve(runtime.discovery[kind]);
   }
 
+  function combinedDiscoverPool() {
+    var live = []
+      .concat(runtime.discovery.hot || [], runtime.discovery.fresh || [], runtime.discovery.updated || [], runtime.recent || []);
+    Object.keys(runtime.categoryFallback || {}).forEach(function (key) {
+      live = live.concat(runtime.categoryFallback[key] || []);
+    });
+    return mergeSearchPools(live, Catalog.SEED_CATALOG);
+  }
+
   function discoverListForDisplay() {
-    var apps = runtime.discovery[runtime.feedKind] || [];
+    var apps = combinedDiscoverPool();
     if (runtime.discoverCategory !== 'all') apps = apps.filter(function (app) { return app.category === runtime.discoverCategory; });
-    return apps;
+    return apps.slice().sort(function (a, b) {
+      var delta = (Number(b.stars) || 0) - (Number(a.stars) || 0);
+      if (delta !== 0) return delta;
+      return String(a.name || '').localeCompare(String(b.name || ''), 'en', { sensitivity: 'base' });
+    });
+  }
+
+  // When the local pool has no item for a chosen category, relax to an online query
+  // built from the category keywords instead of showing an empty screen.
+  function ensureCategoryFallback() {
+    var key = runtime.discoverCategory;
+    if (key === 'all') return;
+    if (runtime.categoryFallback[key]) return;
+    var query = Catalog.CATEGORY_QUERIES[key];
+    if (!query) return;
+    runtime.categoryFallback[key] = [];
+    Core.apiSearch(query, { sort: 'stars', order: 'desc', perPage: 30 }).then(function (payload) {
+      var items = payload && Array.isArray(payload.items) ? payload.items : [];
+      var recs = items.map(function (raw) { return Catalog.toApplicationRecord(raw, Core.net.now()); });
+      recs.forEach(function (app) { app.category = key; });
+      runtime.categoryFallback[key] = recs;
+      recs.forEach(function (app) { runtime.known.set(app.id, app); });
+      if (runtime.view === 'discover') paintDiscover();
+    }, function () {
+      runtime.categoryFallback[key] = [];
+    });
   }
 
   function messageFontHtml() {
@@ -1706,7 +1815,8 @@
     if (runtime.feedLoading[runtime.feedKind]) { feed.innerHTML = skeletonCardsHtml(3); return; }
     var apps = discoverListForDisplay();
     if (!apps.length) {
-      feed.innerHTML = emptyStateHtml('🛰️', '这个分类暂时没有内容', '换个分类看看，或稍后刷新。');
+      ensureCategoryFallback();
+      feed.innerHTML = emptyStateHtml('🛰️', '这个分类暂时没有内容', '正在为你联网查找，或稍后刷新。');
       return;
     }
     feed.innerHTML = apps.map(function (app) { return appCardHtml(app); }).join('');
@@ -1956,7 +2066,7 @@
         '<button type="button" class="st-tool" data-act="copy-link"><strong>复制链接</strong><small>GitHub</small></button>' +
         '<button type="button" class="st-tool" data-act="share-app"><strong>分享</strong><small>系统分享</small></button>' +
       '</div>' +
-      '<p class="st-download-note">⚠️ 点击下载将在 Safari 中打开；IPA / APK / PC 安装包需在对应系统上安装。</p>' +
+      '<p class="st-download-note">⚠️ 点击下载将在浏览器中打开；IPA / APK / PC 安装包需在对应系统上安装。</p>' +
       '<div id="platformTiles" class="st-platform-tiles"></div>' +
       '<div class="st-detail-stats">' + ordered.map(function (item) {
         return '<div class="st-metric"><strong data-stat="' + item[0] + '">' + escapeHtml(item[2]) + '</strong><span>' + item[1] + '</span></div>';
@@ -2089,10 +2199,15 @@
     var report = d.installReport;
     var hasAnything = report.packageCount > 0 || report.archives.length > 0 || report.hints.length > 0;
     var blocks = [];
+    var currentPlatform = Core.runtimePlatform();
     PLATFORM_ORDER.forEach(function (platform) {
       var assets = report.platforms[platform] || [];
       if (!assets.length) return;
-      blocks.push('<div class="st-package-group"><div class="st-package-title st-package-ok">✅ ' + escapeHtml(PLATFORM_LABELS[platform]) + ' · ' + assets.length + ' 个安装包</div>' + assetListHtml(assets, 5) + '</div>');
+      var isMine = platform === currentPlatform;
+      var titleClass = isMine ? 'st-package-title st-package-ok' : 'st-package-title st-package-other';
+      var marker = isMine ? '✅' : '▫️';
+      var suffix = isMine ? '' : '（其它平台）';
+      blocks.push('<div class="st-package-group"><div class="' + titleClass + '">' + marker + ' ' + escapeHtml(PLATFORM_LABELS[platform]) + suffix + ' · ' + assets.length + ' 个安装包</div>' + assetListHtml(assets, 5) + '</div>');
     });
     if (report.archives.length) {
       blocks.push('<div class="st-package-group st-package-archive"><div class="st-package-title">📦 疑似 iOS 压缩包 · ' + report.archives.length + ' 个</div>' + assetListHtml(report.archives, 5) + '</div>');
@@ -2577,20 +2692,33 @@
     if (runtime.view === 'search') renderSearch();
   }
 
-  /** Clear regenerable browse caches (README / releases / tags / asset recognition), keeping favorites, preferences, recent, search history and translated text. */
+  /** Clear regenerable browse caches: README, release info, tag/asset recognition and translated text. Keeps favorites, preferences, recent and search history. */
   function clearBrowseCache() {
     runtime.readmeCache = {};
     runtime.releasesCache = {};
     runtime.tags = { seen: {}, latest: {} };
     runtime.ipaResults = {};
     runtime.releaseCounts = {};
+    Core.translation.cache = Object.create(null);
+    Core.translation.cacheDirty = false;
     writeJson(STORAGE_KEYS.readmeCache, runtime.readmeCache);
     writeJson(STORAGE_KEYS.releasesCache, runtime.releasesCache);
     writeJson(STORAGE_KEYS.tags, runtime.tags);
     writeJson(STORAGE_KEYS.ipaResults, runtime.ipaResults);
     writeJson(STORAGE_KEYS.releaseCounts, runtime.releaseCounts);
-    showToast('已清理浏览缓存');
+    writeJson(STORAGE_KEYS.trCache, {});
+    showToast('已清理浏览缓存与译文缓存');
     if (runtime.view === 'discover') paintDiscover();
+  }
+
+  function roughObjectBytes(obj) {
+    try { return Math.round(JSON.stringify(obj || {}).length * 2); } catch (err) { return 0; }
+  }
+
+  /** Approximate on-device footprint of all regenerable browse/translation caches. */
+  function browseCacheSizeBytes() {
+    var groups = [runtime.readmeCache, runtime.releasesCache, Core.translation.cache, runtime.tags, runtime.ipaResults, runtime.releaseCounts];
+    return groups.reduce(function (sum, group) { return sum + roughObjectBytes(group); }, 0);
   }
 
   function downloadTextFile(filename, text) {
@@ -2718,16 +2846,16 @@
       '<div class="st-settings-card">' +
         '<div class="st-setting-row"><div class="st-setting-info"><strong>自动加载项目介绍</strong><span>打开详情时自动加载 README</span></div>' + sw('toggle-autoreadme', runtime.autoReadme, '自动加载项目介绍') + '</div>' +
         '<div class="st-setting-row"><div class="st-setting-info"><strong>自动检查收藏更新</strong><span>打开收藏页时检查是否有新版本</span></div>' + sw('toggle-autocheck', runtime.autoCheckFavorites, '自动检查收藏更新') + '</div>' +
+        '<div class="st-setting-row"><div class="st-setting-info"><strong>应用锁</strong><span>' + (runtime.lockAvailable ? 'Face ID / Touch ID 验证后进入' : '当前设备不支持生物识别') + '</span></div>' + (runtime.lockAvailable ? sw('toggle-lock', runtime.lockEnabled, '应用锁') : '<span class="st-tag">不可用</span>') + '</div>' +
       '</div>' +
       '<h4 class="st-group-label">翻译</h4>' +
       '<div class="st-settings-card">' +
         '<div class="st-setting-row"><div class="st-setting-info"><strong>设备端离线翻译</strong><span>' + escapeHtml(offlinePackHint()) + '</span></div>' + offlinePackControl() + '</div>' +
-        '<div class="st-setting-row"><div class="st-setting-info"><strong>翻译引擎</strong><span>仅使用设备端离线翻译，不联网、不消耗额度</span></div><span class="st-tag">' + escapeHtml(engineLabel()) + '</span></div>' +
-        '<div class="st-setting-row"><div class="st-setting-info"><strong>翻译缓存</strong><span>已缓存 ' + translationCacheCount() + ' 条译文，清空后需重新翻译</span></div><button type="button" class="st-btn st-btn-pill" data-act="tr-clear-cache">清空</button></div>' +
+        '<div class="st-setting-row"><div class="st-setting-info"><strong>翻译引擎</strong><span>在线优先，不通时自动切换设备端离线</span></div><span class="st-tag">' + escapeHtml(engineLabel()) + '</span></div>' +
       '</div>' +
       '<h4 class="st-group-label">数据</h4>' +
       '<div class="st-settings-card">' +
-        '<div class="st-setting-row"><div class="st-setting-info"><strong>清理浏览缓存</strong><span>清除 README、版本信息等可重新加载的缓存，不影响收藏与译文</span></div><button type="button" class="st-btn st-btn-pill" data-act="clear-browse-cache">清理</button></div>' +
+        '<div class="st-setting-row"><div class="st-setting-info"><strong>清理浏览缓存</strong><span>清除 README、版本信息与译文等可重新加载缓存 · 已占用 ' + escapeHtml(Catalog.readableBytes(browseCacheSizeBytes())) + '</span></div><button type="button" class="st-btn st-btn-pill" data-act="clear-browse-cache">清理</button></div>' +
         '<div class="st-setting-row"><div class="st-setting-info"><strong>清空最近查看</strong><span>清除「最近查看」记录</span></div><button type="button" class="st-btn st-btn-pill" data-act="clear-recent">清空</button></div>' +
         '<div class="st-setting-row"><div class="st-setting-info"><strong>清空搜索记录</strong><span>清除搜索统计与历史词</span></div><button type="button" class="st-btn st-btn-pill" data-act="clear-search-history">清空</button></div>' +
       '</div>' +
@@ -3178,6 +3306,7 @@
       case 'settings-font': chooseFont(hit.getAttribute('data-size')); break;
       case 'toggle-autoreadme': toggleAutoReadme(); break;
       case 'toggle-autocheck': toggleAutoCheckFavorites(); break;
+      case 'toggle-lock': setLockEnabled(!runtime.lockEnabled); break;
       default: break;
     }
   }
@@ -3241,11 +3370,15 @@
     }
     function syncFab() {
       var fab = byId('fabTop');
-      if (fab) fab.classList.toggle('is-visible', currentScrollTop() > 520);
+      if (fab) fab.classList.toggle('is-visible', currentScrollTop() > 320);
     }
     globalScope.addEventListener('scroll', syncFab, {passive:true});
     var stageEl = byId('stage');
     if (stageEl) stageEl.addEventListener('scroll', syncFab, {passive:true});
+    var sheets = document.querySelectorAll('.st-sheet');
+    Array.prototype.forEach.call(sheets, function (sheet) {
+      sheet.addEventListener('scroll', syncFab, {passive:true});
+    });
   }
 
   function boot() {
@@ -3253,6 +3386,7 @@
     applyPreferences();
     loadTranslationCache();
     requestTranslationStatus();
+    requestLockStatus();
     paintSourceBadge();
     updateTabBadge();
     document.addEventListener('click', onDocumentClick);
