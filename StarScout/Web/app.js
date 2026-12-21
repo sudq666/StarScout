@@ -67,13 +67,13 @@
   var FONT_ORDER = Object.freeze(['small', 'normal', 'large']);
   var PLATFORM_ORDER = Object.freeze(['ios', 'android', 'macos', 'windows', 'linux']);
   var PLATFORM_LABELS = Object.freeze({ ios: 'iOS', android: 'Android', macos: 'macOS', windows: 'Windows', linux: 'Linux' });
-  var APPLE_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17.05 12.54c-.03-2.88 2.35-4.26 2.46-4.33-1.34-1.96-3.42-2.23-4.15-2.26-1.76-.18-3.44 1.06-4.33 1.06-.89 0-2.27-1.03-3.74-1.0-1.92.03-3.69 1.12-4.68 2.84-2 3.46-.51 8.59 1.44 11.41.95 1.37 2.08 2.91 3.56 2.85 1.43-.06 1.97-.92 3.69-.92 1.72 0 2.21.92 3.71.89 1.54-.03 2.51-1.39 3.45-2.76 1.08-1.58 1.52-3.11 1.55-3.19-.03-.01-2.96-1.13-2.99-4.45ZM14.2 4.42c.78-.95 1.31-2.27 1.16-3.58-1.12.05-2.48.75-3.29 1.7-.72.83-1.35 2.16-1.18 3.45 1.25.1 2.53-.64 3.31-1.57Z"/></svg>';
+  var APPLE_ICON = '<svg class="st-apple-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M17.05 12.54c-.03-2.88 2.35-4.26 2.46-4.33-1.34-1.96-3.42-2.23-4.15-2.26-1.76-.18-3.44 1.06-4.33 1.06-.89 0-2.27-1.03-3.74-1.0-1.92.03-3.69 1.12-4.68 2.84-2 3.46-.51 8.59 1.44 11.41.95 1.37 2.08 2.91 3.56 2.85 1.43-.06 1.97-.92 3.69-.92 1.72 0 2.21.92 3.71.89 1.54-.03 2.51-1.39 3.45-2.76 1.08-1.58 1.52-3.11 1.55-3.19-.03-.01-2.96-1.13-2.99-4.45ZM14.2 4.42c.78-.95 1.31-2.27 1.16-3.58-1.12.05-2.48.75-3.29 1.7-.72.83-1.35 2.16-1.18 3.45 1.25.1 2.53-.64 3.31-1.57Z"/></svg>';
   var CODE_ICON = '<i class="st-source-ico" aria-hidden="true"></i>';
   var PLATFORM_ICONS = Object.freeze({
     ios: APPLE_ICON,
     macos: APPLE_ICON,
     android: '<img src="icons/platform/android.png" alt="" class="st-platform-img">',
-    windows: '<img src="icons/platform/windows.png" alt="" class="st-platform-img">',
+    windows: '<svg class="st-win-ico" viewBox="0 0 24 24" aria-hidden="true"><path fill="#0095c5" d="M1 1h10.2v10.2H1zM12.8 1h10.2v10.2H12.8zM1 12.8h10.2v10.2H1zM12.8 12.8h10.2v10.2H12.8z"/><path fill="#ffffff" d="M11.2 1h1.6v22h-1.6zM1 11.2h22v1.6H1z"/></svg>',
     linux: '<img src="icons/platform/linux.png" alt="" class="st-platform-img">',
     source: CODE_ICON
   });
@@ -655,43 +655,36 @@
   Core.probeMirror = function (prefix) {
     var target = normaliseMirrorPrefix(prefix);
     if (!target) return Promise.reject(new Error('无效的镜像地址'));
-    return fetchWithTimeout(target, { method: 'GET', mode: 'no-cors', cache: 'no-store' }, Core.net.probeMs).then(function (res) {
-      if (res && typeof res.type === 'undefined' && res.status === 0) return true;
-      return true;
-    });
+    return fetchWithTimeout(target, { method: 'GET', mode: 'no-cors', cache: 'no-store' }, Core.net.probeMs).then(function () { return true; });
   };
 
   Core.resetMirror = function () { Core.mirrorCache = null; };
 
   /**
-   * Race all candidates; first probe to succeed wins and is cached five minutes.
-   * If every probe fails, the primary preset is returned as fallback.
+   * Probe candidates in order; the first reachable one wins and is cached five minutes.
+   * A hanging/rejected mirror is skipped and the next candidate is tried. If every
+   * probe fails, the primary preset is returned as fallback.
    */
   Core.pickMirror = function () {
     var now = Core.net.now();
     if (Core.mirrorOverride) return Promise.resolve(Core.mirrorOverride);
     if (Core.mirrorCache && now - Core.mirrorCache.at < MIRROR_TTL_MS) return Promise.resolve(Core.mirrorCache.prefix);
     var candidates = Core.mirrorOptions();
-    return new Promise(function (resolve) {
-      var remaining = candidates.length;
-      var settled = false;
-      candidates.forEach(function (candidate) {
-        Core.probeMirror(candidate).then(function () {
-          if (settled) return;
-          settled = true;
-          Core.mirrorCache = { prefix: candidate, at: Core.net.now() };
-          resolve(candidate);
-        }, function () {
-          remaining -= 1;
-          if (remaining === 0 && !settled) {
-            settled = true;
-            var fallback = candidates[0] || MIRROR_PRESETS[0];
-            Core.mirrorCache = { prefix: fallback, at: Core.net.now() };
-            resolve(fallback);
-          }
-        });
-      });
-    });
+    var index = 0;
+    var next = function () {
+      if (index >= candidates.length) {
+        var fallback = candidates[0] || MIRROR_PRESETS[0];
+        Core.mirrorCache = { prefix: fallback, at: Core.net.now() };
+        return Promise.resolve(fallback);
+      }
+      var candidate = candidates[index];
+      index += 1;
+      return Core.probeMirror(candidate).then(function () {
+        Core.mirrorCache = { prefix: candidate, at: Core.net.now() };
+        return candidate;
+      }, function () { return next(); });
+    };
+    return next();
   };
 
   // ─────────────────────────────────────────────────────────────────────────────────────────────
@@ -3007,7 +3000,8 @@
       '<div class="st-update-version">' + versionLine + '</div>' +
       assetLine + bodyHtml +
       '<div class="st-update-actions">' +
-        '<button type="button" class="st-btn st-btn-pill" data-act="update-open">前往下载</button>' +
+        '<button type="button" class="st-btn st-btn-pill" data-act="update-open">原链接下载</button>' +
+        '<button type="button" class="st-outline st-outline-accent" data-act="update-mirror">镜像下载</button>' +
         '<button type="button" class="st-outline" data-act="update-dismiss">稍后再说</button>' +
       '</div>';
     openLayer('updateLayer');
@@ -3017,11 +3011,14 @@
     var res = runtime.update.result;
     if (!res) return;
     var direct = res.asset && res.asset.url ? res.asset.url : '';
-    if (direct) {
-      Core.pickMirror().then(function (prefix) { launchOutsideBrowser(Core.mirrorLink(prefix, direct)); }, function () { launchOutsideBrowser(direct); });
-    } else {
-      launchOutsideBrowser(res.releaseUrl);
-    }
+    if (direct) { launchOutsideBrowser(direct); } else { launchOutsideBrowser(res.releaseUrl); }
+  }
+
+  function openUpdateMirror() {
+    var res = runtime.update.result;
+    if (!res) return;
+    var direct = res.asset && res.asset.url ? res.asset.url : '';
+    if (direct) { fetchViaSelectedMirror(direct); } else { launchOutsideBrowser(res.releaseUrl); }
   }
 
   function dismissUpdate() {
@@ -3294,6 +3291,7 @@
       case 'close-layer': closeLayer(hit.getAttribute('data-layer') || 'importLayer'); break;
       case 'check-update': runUpdateCheck({ force: true }); break;
       case 'update-open': openUpdateDownload(); break;
+      case 'update-mirror': openUpdateMirror(); break;
       case 'update-dismiss': dismissUpdate(); break;
       case 'open-developer': openDeveloper(hit.getAttribute('data-owner')); break;
       case 'translate-detail': onTranslateDetail(); break;

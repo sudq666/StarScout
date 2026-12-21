@@ -466,6 +466,8 @@ html[data-theme="light"] .st-package-archive .st-package-title { color: #a15c07;
 .st-package-title { display: flex; align-items: center; gap: 7px; line-height: 1.45; }
 .st-platform-ico { display: inline-flex; align-items: center; justify-content: center; width: 17px; height: 17px; flex: none; align-self: center; }
 .st-platform-ico svg { width: 17px; height: 17px; fill: currentColor; }
+.st-platform-ico svg.st-apple-ico { fill: var(--text); }
+.st-platform-ico svg.st-win-ico { fill: none; }
 .st-platform-ico img { width: 17px; height: 17px; object-fit: contain; display: block; }
 .st-platform-ico .st-source-ico { width: 17px; height: 17px; background: currentColor; -webkit-mask: url("icons/platform/source.png") center/contain no-repeat; mask: url("icons/platform/source.png") center/contain no-repeat; }
 .st-platform-ico .st-stroke { fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; }

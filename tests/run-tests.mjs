@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /*
- * StarScout 1.1.6 clean-room regression suite.
+ * StarScout 1.1.7 clean-room regression suite.
  * Runs the real data.js + app.js inside a Node vm sandbox with mocked fetch/DOM-less runtime.
  * No third-party packages. Usage: node tests/run-tests.mjs
  */
@@ -64,9 +64,9 @@ const POOL = [
 
 // ── Catalog layer ────────────────────────────────────────────────────────────────────────────────
 group('catalog');
-await test('release constant is 1.1.6 build 10', () => {
-  assert.equal(Data.RELEASE.version, '1.1.6'); assert.equal(Data.RELEASE.build, 10);
-  assert.match(Data.RELEASE.label, /1\.1\.6/);
+await test('release constant is 1.1.7 build 11', () => {
+  assert.equal(Data.RELEASE.version, '1.1.7'); assert.equal(Data.RELEASE.build, 11);
+  assert.match(Data.RELEASE.label, /1\.1\.7/);
 });
 await test('14 taxonomy chips: 全部 + 13 categories', () => {
   assert.equal(Data.TAXONOMY.length, 14);
@@ -324,24 +324,32 @@ await test('preset candidates and override normalisation', () => {
   assert.equal(Core.mirrorLink('https://mirror.example', 'https://github.com/a/b/releases/download/v1/x.ipa'), 'https://mirror.example/https://github.com/a/b/releases/download/v1/x.ipa');
   Core.setMirrorOverride('not-a-url'); assert.deepEqual(Core.mirrorOptions(), ['https://gh-proxy.com/', 'https://gh.llkk.cc/']);
 });
-await test('parallel probe picks first responder and caches for 5 minutes', async () => {
+await test('serial probe picks first reachable preset in order and caches for 5 minutes', async () => {
   resetNetwork(); let clock = 1000000; Core.net.now = () => clock;
   const probed = [];
   Core.net.fetchImpl = (url, opts) => {
     probed.push(url);
     assert.equal(opts.mode, 'no-cors'); assert.equal(opts.cache, 'no-store');
-    const delay = url.includes('gh-proxy.com') ? 40 : 8;
-    return sleep(delay).then(() => ({ type: 'opaque', status: 0 }));
+    return Promise.resolve({ type: 'opaque', status: 0 });
   };
   const winner = await Core.pickMirror();
-  assert.equal(winner, 'https://gh.llkk.cc/');
-  assert.deepEqual(probed, ['https://gh-proxy.com/', 'https://gh.llkk.cc/']);
+  assert.equal(winner, 'https://gh-proxy.com/');
+  assert.deepEqual(probed, ['https://gh-proxy.com/'], 'second preset must not be probed once the first works');
   clock += 4 * 60 * 1000 + 59000;
-  assert.equal(await Core.pickMirror(), 'https://gh.llkk.cc/');
-  assert.equal(probed.length, 2, 'cache hit must not re-probe');
+  assert.equal(await Core.pickMirror(), 'https://gh-proxy.com/');
+  assert.equal(probed.length, 1, 'cache hit must not re-probe');
   clock += 2000;
   await Core.pickMirror();
-  assert.equal(probed.length, 4, 'expired cache re-probes');
+  assert.equal(probed.length, 2, 'expired cache re-probes');
+});
+await test('first mirror rejects, second reachable mirror wins', async () => {
+  resetNetwork(); const probed = [];
+  Core.net.fetchImpl = (url) => {
+    probed.push(url);
+    return url.includes('gh-proxy.com') ? Promise.reject(new Error('blocked')) : Promise.resolve({ type: 'opaque', status: 0 });
+  };
+  assert.equal(await Core.pickMirror(), 'https://gh.llkk.cc/');
+  assert.deepEqual(probed, ['https://gh-proxy.com/', 'https://gh.llkk.cc/']);
 });
 await test('all probes failing falls back to primary preset', async () => {
   resetNetwork(); const probed = [];
@@ -349,7 +357,7 @@ await test('all probes failing falls back to primary preset', async () => {
   const chosen = await Core.pickMirror();
   assert.equal(chosen, 'https://gh-proxy.com/'); assert.equal(probed.length, 2);
 });
-await test('a hanging probe times out (3s setting) and the other still wins', async () => {
+await test('a hanging probe times out (3s setting) and the next mirror still wins', async () => {
   resetNetwork(); Core.net.probeMs = 35;
   Core.net.fetchImpl = (url, opts) => url.includes('gh-proxy') ? new Promise((resolve, reject) => { if (opts.signal) opts.signal.addEventListener('abort', () => reject(new Error('aborted'))); }) : Promise.resolve({ type: 'opaque', status: 0 });
   assert.equal(await Core.pickMirror(), 'https://gh.llkk.cc/');
@@ -766,7 +774,7 @@ await test('restoreMemory defaults and corrupt values are safe', () => {
 // ── Summary ──────────────────────────────────────────────────────────────────────────────────────
 const passed = results.filter(r => r.ok).length;
 const failed = results.length - passed;
-const report = { generatedAt: new Date().toISOString(), suite: 'StarScout 1.1.6 clean-room Node vm regression', total: results.length, passed, failed, results };
+const report = { generatedAt: new Date().toISOString(), suite: 'StarScout 1.1.7 clean-room Node vm regression', total: results.length, passed, failed, results };
 fs.writeFileSync(path.join(here, 'last-results.json'), JSON.stringify(report, null, 2) + '\n', 'utf8');
 console.log('\n' + passed + ' passed, ' + failed + ' failed, ' + results.length + ' total');
 process.exitCode = failed ? 1 : 0;

@@ -1,8 +1,13 @@
 # StarScout · iOS 原生版
 
-**版本 1.1.6（build 10）** — Clean-Room 全新实现。StarScout（星探）是一款只读的 GitHub 开源应用浏览器：发现优质项目、搜索筛选、查看详情与版本资产、收藏、最近查看，并用本地 WKWebView 原生壳交付 iOS。
+**版本 1.1.7（build 11）** — Clean-Room 全新实现。StarScout（星探）是一款只读的 GitHub 开源应用浏览器：发现优质项目、搜索筛选、查看详情与版本资产、收藏、最近查看，并用本地 WKWebView 原生壳交付 iOS。
 
 > 图标沿用用户的原创「星空猫」AI 图标，未替换、未重新设计。
+
+## 1.1.7 更新亮点
+
+- **下载入口统一「原链接 + 镜像」**：不再做自动探测跳转；详情卡片与更新弹窗均提供原链接、镜像两个独立按钮，镜像按清单顺序串行逐个探测。
+- **平台图标修瑕**：苹果图标随主题切换（浅色黑 / 深色白），不再跟随分组标题变色；Windows 四格改为内联矢量图，外围白底彻底去除，中间白色十字保留。
 
 ## 1.1.6 更新亮点
 
@@ -80,7 +85,7 @@
 
 - 收藏：详情页心形、长按卡片移除、检查更新（最新 tag 与已读 seen 比较）、有新版本徽标与 Tab 角标、导出 `JSON`、导入收藏弹层（校验并去重合并）。
 - 最近：首页横滑条与最近页，记录打开过的完整应用快照，去重前移，一键清空。
-- 设置：深色模式、字号小 / 中 / 大（`--font-scale` 0.90 / 1 / 1.14，顶栏锁定中字号）、4 套强调色（蓝 / 黛青 / 紫 / 橙）、自动加载 README（默认开）、自动检查收藏更新（默认关，5 分钟节流）、清空最近查看、清空搜索记录、清理浏览缓存（含译文、显示占用）、检查应用更新（版本 1.1.6 · iOS 浏览版）。
+- 设置：深色模式、字号小 / 中 / 大（`--font-scale` 0.90 / 1 / 1.14，顶栏锁定中字号）、4 套强调色（蓝 / 黛青 / 紫 / 橙）、自动加载 README（默认开）、自动检查收藏更新（默认关，5 分钟节流）、清空最近查看、清空搜索记录、清理浏览缓存（含译文、显示占用）、检查应用更新（版本 1.1.7 · iOS 浏览版）。
 - 弹层左右滑关闭阈值 70px；主视图不做横向滑动。
 
 ## 项目结构
@@ -90,7 +95,7 @@ StarScout/
 ├── StarScoutMain.swift          # SwiftUI @main 入口
 ├── WebConsoleController.swift   # WKWebView 原生壳与导航路由
 ├── TranslationBridge.swift      # 设备端离线翻译兜底桥
-├── Info.plist                   # 1.1.6 / build 10，iOS 15.6+，arm64，Universal（iPhone + iPad）
+├── Info.plist                   # 1.1.7 / build 11，iOS 15.6+，arm64，Universal（iPhone + iPad）
 ├── Assets.xcassets/             # 沿用星空猫 App 图标
 └── Web/
     ├── index.html               # 页面骨架
@@ -100,7 +105,7 @@ StarScout/
     ├── manifest.json
     └── icons/                   # 图标集
 tests/
-├── run-tests.mjs                # Node vm 回归（71 项）
+├── run-tests.mjs                # Node vm 回归（76 项）
 ├── static-checks.mjs             # ID / CSS 配平 / 本地资产 / 版本静态检查（19 项）
 ├── similarity-check.mjs          # 外部基线/上游目录的长行重合率测量
 ├── last-results.json
@@ -125,7 +130,7 @@ project.yml / codemagic.yaml
 
 上传到 GitHub Release 的安装包按「平台在前、版本号在后」命名，下载下来即可区分版本：
 
-- iOS：`StarScout-iOS-<版本号>.ipa`，如 `StarScout-iOS-1.1.6.ipa`
+- iOS：`StarScout-iOS-<版本号>.ipa`，如 `StarScout-iOS-1.1.7.ipa`
 - Android 手机：`StarScout-Android-<版本号>.apk`
 - Android TV：`StarScout-AndroidTV-<版本号>.apk`
 

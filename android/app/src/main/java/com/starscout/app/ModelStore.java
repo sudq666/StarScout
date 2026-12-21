@@ -168,7 +168,7 @@ final class ModelStore {
                 cn.setConnectTimeout(20000);
                 cn.setReadTimeout(30000);
                 cn.setInstanceFollowRedirects(true);
-                cn.setRequestProperty("User-Agent", "StarScout-Android/1.1.6");
+                cn.setRequestProperty("User-Agent", "StarScout-Android/1.1.7");
                 if (start > 0) cn.setRequestProperty("Range", "bytes=" + start + "-");
                 int code = cn.getResponseCode();
                 if (start > 0 && code == 200) {
