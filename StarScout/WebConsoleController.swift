@@ -2,7 +2,7 @@ import SwiftUI
 import UIKit
 import WebKit
 
-/// SwiftUI bridge for the 1.1.4 native console.
+/// SwiftUI bridge for the 1.1.5 native console.
 struct WebConsoleRepresentable: UIViewControllerRepresentable {
     func makeUIViewController(context: Context) -> WebConsoleController {
         WebConsoleController()
@@ -11,7 +11,7 @@ struct WebConsoleRepresentable: UIViewControllerRepresentable {
     func updateUIViewController(_ uiViewController: WebConsoleController, context: Context) {}
 }
 
-/// StarScout's native shell, rewritten from scratch for the 1.1.4 clean-room.
+/// StarScout's native shell, rewritten from scratch for the 1.1.5 clean-room.
 ///
 /// The controller only hosts a persistent WKWebView pointed at the bundled Web/index.html. It
 /// injects a marker at document start and hands http(s) links that leave the local document to the
@@ -19,7 +19,7 @@ struct WebConsoleRepresentable: UIViewControllerRepresentable {
 final class WebConsoleController: UIViewController, WKNavigationDelegate, WKUIDelegate {
     private enum Surface {
         static let night = UIColor(red: 14.0 / 255.0, green: 15.0 / 255.0, blue: 19.0 / 255.0, alpha: 1)
-        static let marker = "window.__STAR_NATIVE__ = true; window.__STAR_BRIDGE__ = true;"
+        static let marker = "window.__STAR_NATIVE__ = true; window.__STAR_BRIDGE__ = true; window.__STAR_SHELL_PLATFORM__ = 'ios';"
     }
 
     private var consoleView: WKWebView!
@@ -44,8 +44,6 @@ final class WebConsoleController: UIViewController, WKNavigationDelegate, WKUIDe
         configuration.userContentController.addUserScript(bootstrap)
         // Translation fallback requests: on-device Apple engine after the online channel.
         configuration.userContentController.add(TranslationBridge.shared, name: TranslationBridge.handlerName)
-        // App-lock settings toggle from the bundled page.
-        configuration.userContentController.add(LockBridge.shared, name: LockBridge.handlerName)
 
         let web = WKWebView(frame: .zero, configuration: configuration)
         web.translatesAutoresizingMaskIntoConstraints = false
@@ -71,7 +69,6 @@ final class WebConsoleController: UIViewController, WKNavigationDelegate, WKUIDe
         NSLayoutConstraint.activate(pinned)
         consoleView = web
         TranslationBridge.shared.console = web
-        LockBridge.shared.console = web
         startLocalApp()
     }
 

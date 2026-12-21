@@ -1,15 +1,22 @@
 # StarScout · iOS 原生版
 
-**版本 1.1.4（build 8）** — Clean-Room 全新实现。StarScout（星探）是一款只读的 GitHub 开源应用浏览器：发现优质项目、搜索筛选、查看详情与版本资产、收藏、最近查看，并用本地 WKWebView 原生壳交付 iOS。
+**版本 1.1.5（build 9）** — Clean-Room 全新实现。StarScout（星探）是一款只读的 GitHub 开源应用浏览器：发现优质项目、搜索筛选、查看详情与版本资产、收藏、最近查看，并用本地 WKWebView 原生壳交付 iOS。
 
 > 图标沿用用户的原创「星空猫」AI 图标，未替换、未重新设计。
+
+## 1.1.5 更新亮点
+
+- **移除应用锁**：下线 Face ID / Touch ID 生物锁与相关桥接，启动、回前台不再弹窗，直接进入浏览。
+- **翻译在线优先、不通才回落**：Google 在线翻译有结果即采用，不触碰离线通道；在线网络不通、超时或返回空译文时，无缝切到设备端离线包，两层共用同一译文缓存。
+- **安装包配色收敛**：本设备适用包标题保持绿色，其它平台包标题改黄色；「其它安装方式」提示框改为中性卡片样式，不再使用黄色强调。
+- **项目介绍镜像兜底**：README 直连 raw.githubusercontent.com 失败（网络不通 / 超时 / 5xx）时串行回落 gh-proxy、llkk 镜像；404 仍按确定性不存在处理，改善部分安卓网络下介绍加载不出来的问题。
+- **图标提亮**：启动图星空背景明度上调一档（介于原图与柔靛蓝之间），纯黑猫剪影与白色五官保持不变。
 
 ## 1.1.4 更新亮点
 
 - **热门按星标排序、分类在线兜底**：热门取消高星硬门槛（`stars:>50`）由高到低排列；某分类本地为空时按关键词在线补全，列表 / 九宫格空状态统一。
 - **翻译在线优先、离线兜底**：先走在线翻译，不通即无缝切设备端离线包；缓存合并到浏览缓存并显示占用体积。
-- **生物应用锁**：Face ID / Touch ID（设备密码兜底），启动与回前台校验。
-- **界面协调**：顶栏锁定中字号不随全局放大；收敛横向溢出、左右对称；安装包仅「本设备适用 / 其它平台」两色。
+- **界面协调**：顶栏锁定中字号不随全局放大；收敛横向溢出、左右对称；安装包按「本设备适用 / 其它平台」两色着色。
 
 ## 1.1.3 更新亮点
 
@@ -59,10 +66,10 @@
 - 真实 GitHub 头像（失败回退首字母渐变）、`owner / repo`、版本标签、收藏心形、开发者入口。
 - `#ipaCheck` 安装检测：按 iOS → Android → macOS → Windows → Linux 归类最新版本资产；识别 `/ipa/.tipa/.apk/.aab/.dmg/.pkg/.exe/.msi/.msix/.AppImage/.deb/.rpm/.flatpak/.snap` 以及文件名里的平台关键词；疑似 iOS 压缩包单独归类；每平台最多列 5 个文件并显示大小与下载入口。
 - 安装方式线索：TestFlight、App Store、AltStore / 侧载 / 自签名、TrollStore、越狱源、Google Play、F-Droid、Microsoft Store、Homebrew、Flathub，并提取对应链接。
-- 简介与 README 翻译：仅走设备端离线引擎，进度显示、代码块绝不送出且原样保留、可切回原文；离线不可用时保留原文，不发任何网络请求。
+- 简介与 README 翻译：在线通道优先，代码块绝不送出且原样保留；在线不通时回落设备端离线引擎，两层都失败则保留原文；进度显示、可切回原文。
 - 六大统计格（星标 / 复刻 / 发布数 / Issue / 语言 / 协议）。
 - 「版本与下载 ⇩」主按钮、豆包 / 复制链接 / 分享、下载提示、全平台资产磁贴（原链接 / 镜像）。
-- 自动加载 README（raw.githubusercontent.com 依次尝试 7 种文件名）；长文折叠 / 展开；关闭自动加载后可手动重试。
+- 自动加载 README（raw.githubusercontent.com 依次尝试 7 种文件名，直连失败时回落镜像）；长文折叠 / 展开；关闭自动加载后可手动重试。
 
 ### 版本与下载
 
@@ -75,7 +82,7 @@
 
 - 收藏：详情页心形、长按卡片移除、检查更新（最新 tag 与已读 seen 比较）、有新版本徽标与 Tab 角标、导出 `JSON`、导入收藏弹层（校验并去重合并）。
 - 最近：首页横滑条与最近页，记录打开过的完整应用快照，去重前移，一键清空。
-- 设置：深色模式、字号小 / 中 / 大（`--font-scale` 0.90 / 1 / 1.14，顶栏锁定中字号）、4 套强调色（蓝 / 黛青 / 紫 / 橙）、自动加载 README（默认开）、自动检查收藏更新（默认关，5 分钟节流）、应用锁（Face ID / Touch ID）、清空最近查看、清空搜索记录、清理浏览缓存（含译文、显示占用）、检查应用更新（版本 1.1.4 · iOS 浏览版）。
+- 设置：深色模式、字号小 / 中 / 大（`--font-scale` 0.90 / 1 / 1.14，顶栏锁定中字号）、4 套强调色（蓝 / 黛青 / 紫 / 橙）、自动加载 README（默认开）、自动检查收藏更新（默认关，5 分钟节流）、清空最近查看、清空搜索记录、清理浏览缓存（含译文、显示占用）、检查应用更新（版本 1.1.5 · iOS 浏览版）。
 - 弹层左右滑关闭阈值 70px；主视图不做横向滑动。
 
 ## 项目结构
@@ -85,9 +92,7 @@ StarScout/
 ├── StarScoutMain.swift          # SwiftUI @main 入口
 ├── WebConsoleController.swift   # WKWebView 原生壳与导航路由
 ├── TranslationBridge.swift      # 设备端离线翻译兜底桥
-├── AppLockManager.swift         # Face ID / Touch ID 应用锁管理
-├── LockBridge.swift             # 应用锁设置页桥接
-├── Info.plist                   # 1.1.4 / build 8，iOS 15.6+，arm64，Universal（iPhone + iPad）
+├── Info.plist                   # 1.1.5 / build 9，iOS 15.6+，arm64，Universal（iPhone + iPad）
 ├── Assets.xcassets/             # 沿用星空猫 App 图标
 └── Web/
     ├── index.html               # 页面骨架
@@ -97,7 +102,7 @@ StarScout/
     ├── manifest.json
     └── icons/                   # 图标集
 tests/
-├── run-tests.mjs                # Node vm 回归（62 项）
+├── run-tests.mjs                # Node vm 回归（71 项）
 ├── static-checks.mjs             # ID / CSS 配平 / 本地资产 / 版本静态检查（19 项）
 ├── similarity-check.mjs          # 外部基线/上游目录的长行重合率测量
 ├── last-results.json
@@ -122,7 +127,7 @@ project.yml / codemagic.yaml
 
 上传到 GitHub Release 的安装包按「平台在前、版本号在后」命名，下载下来即可区分版本：
 
-- iOS：`StarScout-iOS-<版本号>.ipa`，如 `StarScout-iOS-1.1.4.ipa`
+- iOS：`StarScout-iOS-<版本号>.ipa`，如 `StarScout-iOS-1.1.5.ipa`
 - Android 手机：`StarScout-Android-<版本号>.apk`
 - Android TV：`StarScout-AndroidTV-<版本号>.apk`
 
@@ -140,7 +145,7 @@ python -m http.server 8080
 
 ```bash
 node --check StarScout/Web/app.js && node --check StarScout/Web/data.js
-node tests/run-tests.mjs          # 69 passed
+node tests/run-tests.mjs          # 71 passed
 node tests/static-checks.mjs      # 19 passed
 ```
 

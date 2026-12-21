@@ -1,4 +1,4 @@
-/* StarScout 1.1.4 — clean-room stylesheet. All class names and rules are original to this rewrite. */
+/* StarScout 1.1.5 — clean-room stylesheet. All class names and rules are original to this rewrite. */
 
 :root {
   --font-scale: 1;
@@ -417,20 +417,20 @@ html[data-theme="light"] .st-install-failure { color: #b4234b; }
 .st-package-title { font-size: .86rem; font-weight: 700; line-height: 1.45; color: var(--text-2); margin-bottom: 7px; }
 .st-package-ok { color: #47d493; }
 html[data-theme="light"] .st-package-ok { color: #0c8759; }
-.st-package-other { color: var(--muted); }
+.st-package-other { color: #f3bd6c; }
+html[data-theme="light"] .st-package-other { color: #a15c07; }
 .st-package-archive .st-package-title { color: #f3bd6c; }
 html[data-theme="light"] .st-package-archive .st-package-title { color: #a15c07; }
 .st-package-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 7px; }
 .st-package-list li { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .st-pkg-name { flex: 1; min-width: 0; color: var(--text-2); font-size: .8rem; line-height: 1.4; word-break: break-all; }
 .st-pkg-size { flex: none; color: var(--faint); font-size: .73rem; white-space: nowrap; }
-.st-install-hints { padding: 12px 14px 13px; border-radius: 16px; background: rgba(250, 179, 72, .075); border: 1px solid rgba(250, 179, 72, .32); }
-.st-hint-title { color: #f5c16c; font-size: .86rem; font-weight: 700; line-height: 1.5; }
-html[data-theme="light"] .st-hint-title { color: #9b5306; }
+.st-install-hints { padding: 12px 14px 13px; border-radius: 16px; background: var(--card); border: 1px solid var(--line); }
+.st-hint-title { color: var(--text-2); font-size: .86rem; font-weight: 700; line-height: 1.5; }
 .st-hint-links { display: flex; flex-direction: column; align-items: flex-start; gap: 0; margin-top: 8px; }
-.st-hint-link { background: none; border: 0; border-top: 1px solid rgba(250, 179, 72, .18); padding: 8px 0 0; margin-top: 8px; width: 100%; text-align: left; color: var(--accent-deep); font-size: .8rem; font-weight: 600; line-height: 1.45; cursor: pointer; font-family: inherit; word-break: break-all; }
+.st-hint-link { background: none; border: 0; border-top: 1px solid var(--line); padding: 8px 0 0; margin-top: 8px; width: 100%; text-align: left; color: var(--accent-deep); font-size: .8rem; font-weight: 600; line-height: 1.45; cursor: pointer; font-family: inherit; word-break: break-all; }
 .st-hint-link:first-child { border-top: 0; margin-top: 0; padding-top: 0; }
-.st-hint-link + .st-hint-link { border-top: 1px solid rgba(250, 179, 72, .18); }
+.st-hint-link + .st-hint-link { border-top: 1px solid var(--line); }
 .st-detail-desc { margin: 16px 0 0; color: var(--text-2); font-size: 1.01rem; line-height: 1.66; font-weight: 500; }
 .st-detail-desc-tools { margin-top: 10px; display: flex; gap: 8px; flex-wrap: wrap; }
 #detailTranslate { color: var(--accent-deep); font-weight: 700; }

@@ -1,13 +1,13 @@
 # StarScout Android
 
-StarScout 的 Android 移植版，与 iOS 版 **1.1.2** 共用同一套 Web 资产。
+StarScout 的 Android 移植版，与 iOS 版 **1.1.5** 共用同一套 Web 资产。
 
 - 包名：`com.starscout.app`
-- 版本：`1.1.2`（versionCode 6）
+- 版本：`1.1.5`（versionCode 7）
 - minSdk 26 / targetSdk 35
 - ABI：`armeabi-v7a` + `arm64-v8a`
 - 适配：手机 / 平板，竖屏 / 横屏
-- 安装包：**32.96 MB**（universal，双 ABI 合一）
+- 安装包：universal，双 ABI 合一（体积以实际产物为准）
 
 ## 与 iOS 版的关系
 

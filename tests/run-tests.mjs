@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /*
- * StarScout 1.1.4 clean-room regression suite.
+ * StarScout 1.1.5 clean-room regression suite.
  * Runs the real data.js + app.js inside a Node vm sandbox with mocked fetch/DOM-less runtime.
  * No third-party packages. Usage: node tests/run-tests.mjs
  */
@@ -64,9 +64,9 @@ const POOL = [
 
 // ── Catalog layer ────────────────────────────────────────────────────────────────────────────────
 group('catalog');
-await test('release constant is 1.1.4 build 8', () => {
-  assert.equal(Data.RELEASE.version, '1.1.4'); assert.equal(Data.RELEASE.build, 8);
-  assert.match(Data.RELEASE.label, /1\.1\.4/);
+await test('release constant is 1.1.5 build 9', () => {
+  assert.equal(Data.RELEASE.version, '1.1.5'); assert.equal(Data.RELEASE.build, 9);
+  assert.match(Data.RELEASE.label, /1\.1\.5/);
 });
 await test('14 taxonomy chips: 全部 + 13 categories', () => {
   assert.equal(Data.TAXONOMY.length, 14);
@@ -279,6 +279,15 @@ await test('README filename candidates are tried in the specified order', async 
   const text = await Core.fetchReadmeDocument({ owner: 'acme', repo: 'demo', version: 'dev' });
   assert.equal(text, '# Hi'); assert.equal(urls.length, 4);
   assert.match(urls[3], /^https:\/\/raw\.githubusercontent\.com\/acme\/demo\/dev\/README\.MD$/);
+});
+await test('README: direct network failure falls back to mirror', async () => {
+  resetNetwork(); const urls = [];
+  Core.net.fetchImpl = async (url) => { urls.push(url); if (url.startsWith('https://gh-proxy.com/')) return jsonResponse('# via mirror', 200); throw new Error('ECONNRESET'); };
+  const text = await Core.fetchReadmeDocument({ owner: 'acme', repo: 'demo', version: 'main' });
+  assert.equal(text, '# via mirror');
+  assert.equal(urls.length, 2);
+  assert.match(urls[0], /^https:\/\/raw\.githubusercontent\.com\/acme\/demo\/main\/README\.md/);
+  assert.match(urls[1], /^https:\/\/gh-proxy\.com\/https:\/\/raw\.githubusercontent\.com\//);
 });
 await test('release metadata request shape', async () => {
   resetNetwork(); const urls = [];
@@ -607,6 +616,21 @@ await test('android TV asset wins for androidtv and generic apk for android', ()
   assert.equal(Core.matchAssetForPlatform(assets, 'android').name, 'StarScout-Android.apk');
   assert.equal(Core.matchAssetForPlatform([{ name: 'StarScout-iOS.ipa', browser_download_url: 'https://x/i.ipa' }], 'android'), null);
 });
+await test('runtimePlatform prefers explicit shell marker, then native flag, then UA', () => {
+  sandbox.__STAR_SHELL_PLATFORM__ = 'android';
+  sandbox.__STAR_NATIVE__ = true;
+  assert.equal(Core.runtimePlatform(), 'android');
+  sandbox.__STAR_SHELL_PLATFORM__ = 'ios';
+  assert.equal(Core.runtimePlatform(), 'ios');
+  sandbox.__STAR_SHELL_PLATFORM__ = undefined;
+  assert.equal(Core.runtimePlatform(), 'ios'); // native shell flag defaults to ios
+  sandbox.__STAR_NATIVE__ = false;
+  sandbox.navigator = { userAgent: 'Mozilla/5.0 (Linux; Android 14; HONOR)' };
+  assert.equal(Core.runtimePlatform(), 'android');
+  delete sandbox.navigator;
+  sandbox.__STAR_NATIVE__ = undefined;
+  sandbox.__STAR_SHELL_PLATFORM__ = undefined;
+});
 await test('versioned asset names (platform first) still match by extension and keyword', () => {
   const assets = [
     { name: 'StarScout-iOS-1.1.2.ipa', size: 2654552, browser_download_url: 'https://github.com/sudq666/StarScout/releases/download/v1.1.2/StarScout-iOS-1.1.2.ipa' },
@@ -724,7 +748,7 @@ await test('restoreMemory defaults and corrupt values are safe', () => {
 // ── Summary ──────────────────────────────────────────────────────────────────────────────────────
 const passed = results.filter(r => r.ok).length;
 const failed = results.length - passed;
-const report = { generatedAt: new Date().toISOString(), suite: 'StarScout 1.1.4 clean-room Node vm regression', total: results.length, passed, failed, results };
+const report = { generatedAt: new Date().toISOString(), suite: 'StarScout 1.1.5 clean-room Node vm regression', total: results.length, passed, failed, results };
 fs.writeFileSync(path.join(here, 'last-results.json'), JSON.stringify(report, null, 2) + '\n', 'utf8');
 console.log('\n' + passed + ' passed, ' + failed + ' failed, ' + results.length + ' total');
 process.exitCode = failed ? 1 : 0;

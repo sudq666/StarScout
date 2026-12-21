@@ -37,6 +37,7 @@ final class NativeBridgeScript {
 
   if (window.__STAR_BRIDGE__) { return; }
   window.__STAR_NATIVE__ = true;
+  window.__STAR_SHELL_PLATFORM__ = 'android';
   var host = window.StarScoutHost;
   if (!host) { return; }
 

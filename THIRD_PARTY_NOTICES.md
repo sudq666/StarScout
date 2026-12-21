@@ -1,6 +1,6 @@
-# Third-Party Notices — StarScout 1.1.4
+# Third-Party Notices — StarScout 1.1.5
 
-StarScout 1.1.4 is a clean-room rewrite. The application bundle contains only original source and
+StarScout 1.1.5 is a clean-room rewrite. The application bundle contains only original source and
 the user-supplied Starry Cat artwork. No third-party JavaScript/CSS library, CDN, analytics SDK,
 package manager dependency or upstream project source is bundled.
 
@@ -34,9 +34,11 @@ nothing from these services. Their availability and terms are controlled by thei
 | GitHub REST API (`api.github.com`) | discovery, search, releases, public user repositories | anonymous requests; rate limited by GitHub |
 | GitHub raw content (`raw.githubusercontent.com`) | public README documents | read-only |
 | `gh-proxy.com` and `gh.llkk.cc` | optional download acceleration mirror | third-party mirrors selected by the user's network; responses are passed through untouched |
+| Google translate endpoint (`translate.googleapis.com`) | online translation channel | used only when the online channel is reachable; no translation service SDK is bundled |
 
-Translation runs entirely on Apple's on-device Translation framework; no translation third-party
-service is bundled or contacted.
+Translation first tries the online Google endpoint; when it is unreachable, times out or returns an
+empty result, the app falls back to Apple's on-device Translation framework. No translation
+third-party SDK is bundled.
 
 ## Upstream project relationship
 

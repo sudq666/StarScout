@@ -1,5 +1,5 @@
 /*
- * StarScout 1.1.4 — clean-room browser layer.
+ * StarScout 1.1.5 — clean-room browser layer.
  *
  * Original implementation authored from the 2026-12-20 rewrite brief, product screenshots and
  * black-box behaviour notes. No older StarScout web code or third-party project code is reused.
@@ -434,6 +434,8 @@
   }
 
   function runtimePlatform() {
+    var explicit = globalScope.__STAR_SHELL_PLATFORM__;
+    if (explicit === 'ios' || explicit === 'android' || explicit === 'androidtv') return explicit;
     if (globalScope.__STAR_NATIVE__ === true) return 'ios';
     try {
       var ua = (typeof navigator !== 'undefined' && navigator.userAgent) ? navigator.userAgent : '';
@@ -557,19 +559,40 @@
     var branch = opt.branch || app.version || 'main';
     var names = README_NAMES.slice();
     var index = 0;
+
+    // 单个源：成功返回文本；404 标记为确定性不存在；其余网络/5xx 失败交由上层尝试镜像。
+    function attemptUrl(url) {
+      return fetchWithTimeout(url, { method: 'GET', cache: 'no-store' }, Core.net.readmeMs)
+        .then(function (res) {
+          var status = Number(res && res.status) || 0;
+          if (responseIsOk(res) || status === 200) {
+            return res.text().then(function (text) { return text && text.trim() ? text : null; });
+          }
+          return { __readmeStatus: status };
+        }, function () { return { __readmeFail: true }; });
+    }
+
+    function trySources(sources, i) {
+      if (i >= sources.length) return Promise.resolve(null);
+      return attemptUrl(sources[i]).then(function (result) {
+        if (typeof result === 'string') return result;
+        if (result && result.__readmeStatus === 404) return null; // 确定性 404，不再试镜像
+        return trySources(sources, i + 1);
+      });
+    }
+
+    function tryName(name) {
+      var raw = 'https://raw.githubusercontent.com/' + encodeURIComponent(app.owner) + '/' + encodeURIComponent(app.repo) +
+        '/' + encodeURIComponent(branch) + '/' + name;
+      var sources = [raw].concat(Core.mirrorOptions().map(function (p) { return Core.mirrorLink(p, raw); }));
+      return trySources(sources, 0);
+    }
+
     function next() {
       if (index >= names.length) return Promise.resolve(null);
       var name = names[index];
       index += 1;
-      var url = 'https://raw.githubusercontent.com/' + encodeURIComponent(app.owner) + '/' + encodeURIComponent(app.repo) +
-        '/' + encodeURIComponent(branch) + '/' + name;
-      return fetchWithTimeout(url, { method: 'GET', cache: 'no-store' }, Core.net.readmeMs).then(function (res) {
-        var status = Number(res && res.status) || 0;
-        if (responseIsOk(res) || status === 200) {
-          return res.text();
-        }
-        return next();
-      }, function () { return next(); });
+      return tryName(name).then(function (text) { return text || next(); });
     }
     return next();
   };
@@ -658,31 +681,6 @@
     return (scope.__STAR_BRIDGE__ && kit && kit.messageHandlers && kit.messageHandlers.starTranslate) || null;
   }
   Core.nativeBridge = nativeBridge;
-
-  function lockBridge() {
-    var scope = globalScope || {};
-    var kit = scope.webkit;
-    return (scope.__STAR_BRIDGE__ && kit && kit.messageHandlers && kit.messageHandlers.starLock) || null;
-  }
-
-  function postLockMessage(payload) {
-    var bridge = lockBridge();
-    if (!bridge) return;
-    try { bridge.postMessage(payload); } catch (err) { /* noop */ }
-  }
-
-  function requestLockStatus() {
-    if (!lockBridge()) {
-      runtime.lockAvailable = false;
-      runtime.lockEnabled = false;
-      return;
-    }
-    postLockMessage({ action: 'status' });
-  }
-
-  function setLockEnabled(on) {
-    postLockMessage({ action: 'set', value: !!on });
-  }
 
   function loadTranslationCache() {
     var stored = readJson(STORAGE_KEYS.trCache, null);
@@ -871,15 +869,6 @@
       if (uiReady()) showToast(payload.ok ? '离线翻译语言包已就绪' : '语言包未能下载，将保留原文');
       if (uiReady() && runtime && runtime.view === 'settings') renderSettings();
     }
-  };
-
-  // App-lock replies from the native shell.
-  globalScope.__STAR_NATIVE_LOCK__ = function (payload) {
-    if (!payload || typeof payload !== 'object') return;
-    if (typeof payload.enabled === 'boolean') runtime.lockEnabled = payload.enabled;
-    if (typeof payload.available === 'boolean') runtime.lockAvailable = payload.available;
-    if (typeof payload.locked === 'boolean') runtime.lockLocked = payload.locked;
-    if (uiReady() && runtime && runtime.view === 'settings') renderSettings();
   };
 
   /** Description-sized text: online engine first, on-device pack as fallback. */
@@ -1451,7 +1440,6 @@
     favorites: new Set(), favoriteUpdates: new Set(), favChecking: false, hydrated: new Set(),
     recent: [], seen: {}, tags: { seen: {}, latest: {} }, ipaResults: {}, releaseCounts: {},
     releasesCache: {}, readmeCache: {}, searchStats: { total: 0, items: [] }, searched: [],
-    lockEnabled: false, lockAvailable: true, lockLocked: false,
     releasePending: new Map(),
     update: { checking: false, result: null, dismissedDay: '' },
     detail: { token: 0, app: null, releases: null, releasesLoaded: false, releasesError: null, readme: '', readmeState: 'idle', translated: false, translating: false, readmeZh: null, descZh: null, installReport: null, readmeExpanded: false, readmePromise: null, packPrompt: false },
@@ -2846,7 +2834,6 @@
       '<div class="st-settings-card">' +
         '<div class="st-setting-row"><div class="st-setting-info"><strong>自动加载项目介绍</strong><span>打开详情时自动加载 README</span></div>' + sw('toggle-autoreadme', runtime.autoReadme, '自动加载项目介绍') + '</div>' +
         '<div class="st-setting-row"><div class="st-setting-info"><strong>自动检查收藏更新</strong><span>打开收藏页时检查是否有新版本</span></div>' + sw('toggle-autocheck', runtime.autoCheckFavorites, '自动检查收藏更新') + '</div>' +
-        '<div class="st-setting-row"><div class="st-setting-info"><strong>应用锁</strong><span>' + (runtime.lockAvailable ? 'Face ID / Touch ID 验证后进入' : '当前设备不支持生物识别') + '</span></div>' + (runtime.lockAvailable ? sw('toggle-lock', runtime.lockEnabled, '应用锁') : '<span class="st-tag">不可用</span>') + '</div>' +
       '</div>' +
       '<h4 class="st-group-label">翻译</h4>' +
       '<div class="st-settings-card">' +
@@ -3306,7 +3293,6 @@
       case 'settings-font': chooseFont(hit.getAttribute('data-size')); break;
       case 'toggle-autoreadme': toggleAutoReadme(); break;
       case 'toggle-autocheck': toggleAutoCheckFavorites(); break;
-      case 'toggle-lock': setLockEnabled(!runtime.lockEnabled); break;
       default: break;
     }
   }
@@ -3386,7 +3372,6 @@
     applyPreferences();
     loadTranslationCache();
     requestTranslationStatus();
-    requestLockStatus();
     paintSourceBadge();
     updateTabBadge();
     document.addEventListener('click', onDocumentClick);
