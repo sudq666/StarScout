@@ -219,11 +219,16 @@ final class TranslationService {
             encIn.put("attention_mask", maskTensor);
             encResult = encoder.run(encIn);
 
-            float[][] h = (float[][]) encResult.get(0).getValue();
-            float[] flat = new float[n * 512];
-            for (int i = 0; i < n; i++) {
-                System.arraycopy(h[0][i], 0, flat, i * 512, 512);
+            // 输出是 [1, n, 512]；不同运行时的 getValue() 维度包装不一致（float[][][] / float[][]），
+            // 直接读底层缓冲更稳，只依赖元素总数
+            OnnxTensor encTensor = (OnnxTensor) encResult.get(0);
+            FloatBuffer encBuf = encTensor.getFloatBuffer();
+            int need = n * 512;
+            if (encBuf.remaining() < need) {
+                throw new IllegalStateException("编码器输出不足: " + encBuf.remaining() + " < " + need);
             }
+            float[] flat = new float[need];
+            encBuf.get(flat);
             hiddenTensor = OnnxTensor.createTensor(env, FloatBuffer.wrap(flat), new long[]{1, n, 512});
 
             return decodeLoop(maskTensor, hiddenTensor, budgetMs);
