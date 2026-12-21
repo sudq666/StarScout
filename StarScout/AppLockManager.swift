@@ -90,7 +90,7 @@ struct LockScreenView: View {
                     .font(.system(size: 46))
                     .foregroundColor(.secondary)
                 Text("StarScout 已锁定")
-                    .font(.title2).fontWeight(.800)
+                    .font(.title2).fontWeight(.heavy)
                     .foregroundColor(.white)
                 Text("验证身份后继续浏览")
                     .font(.subheadline)
