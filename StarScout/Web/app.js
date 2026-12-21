@@ -1,5 +1,5 @@
 /*
- * StarScout 1.1.0 — clean-room browser layer.
+ * StarScout 1.1.1 — clean-room browser layer.
  *
  * Original implementation authored from the 2026-12-20 rewrite brief, product screenshots and
  * black-box behaviour notes. No older StarScout web code or third-party project code is reused.
@@ -33,6 +33,26 @@
   function isWideScreen() {
     try { return !!(globalScope.matchMedia && globalScope.matchMedia(SPLIT_MEDIA).matches); }
     catch (err) { return false; }
+  }
+  // 分栏模式下右侧浏览区是独立滚动容器，左栏固定不随动；竖屏仍由 window 滚动。统一取当前滚动目标。
+  function scrollTarget() {
+    if (isWideScreen()) {
+      var stage = byId('stage');
+      if (stage) return stage;
+    }
+    return globalScope;
+  }
+  function currentScrollTop() {
+    var el = scrollTarget();
+    return (el && el !== globalScope) ? el.scrollTop : (globalScope.pageYOffset || document.documentElement.scrollTop || 0);
+  }
+  function scrollStageToTop(smooth) {
+    var el = scrollTarget();
+    if (el && el !== globalScope) {
+      try { el.scrollTo({ top: 0, behavior: smooth ? 'smooth' : 'auto' }); } catch (err) { el.scrollTop = 0; }
+    } else {
+      try { globalScope.scrollTo({ top: 0, behavior: smooth ? 'smooth' : 'auto' }); } catch (err) { globalScope.scrollTo(0, 0); }
+    }
   }
   // 未手动切换过视图时，宽屏默认九宫格，窄屏/手机默认列表；手动切换后以持久化偏好为准。
   function defaultLayout() { return isWideScreen() ? 'grid' : 'list'; }
@@ -2899,7 +2919,7 @@
       button.classList.toggle('is-on', active);
       button.setAttribute('aria-current', active ? 'page' : 'false');
     });
-    try { globalScope.scrollTo(0, 0); } catch (err) { /* noop */ }
+    scrollStageToTop(false);
     if (name === 'discover') {
       paintSourceBadge();
       paintDiscover();
@@ -3006,7 +3026,7 @@
         switchView('search');
         setTimeout(function () { var side = byId('sideSearchInput'); if (side) side.focus(); }, 60);
         break;
-      case 'scroll-top': try { globalScope.scrollTo({ top: 0, behavior: 'smooth' }); } catch (err) { globalScope.scrollTo(0, 0); } break;
+      case 'scroll-top': scrollStageToTop(true); break;
       case 'dismiss-onboard':
         runtime.onboarded = true;
         writeRaw(STORAGE_KEYS.onboarded, '1');
@@ -3204,10 +3224,13 @@
       favList.addEventListener('pointercancel', cancelHold);
       favList.addEventListener('pointerleave', cancelHold);
     }
-    globalScope.addEventListener('scroll', function () {
+    function syncFab() {
       var fab = byId('fabTop');
-      if (fab) fab.classList.toggle('is-visible', (globalScope.pageYOffset || document.documentElement.scrollTop || 0) > 520);
-    }, {passive:true});
+      if (fab) fab.classList.toggle('is-visible', currentScrollTop() > 520);
+    }
+    globalScope.addEventListener('scroll', syncFab, {passive:true});
+    var stageEl = byId('stage');
+    if (stageEl) stageEl.addEventListener('scroll', syncFab, {passive:true});
   }
 
   function boot() {

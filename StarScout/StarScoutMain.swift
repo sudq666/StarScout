@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Entry point for the clean-room 1.1.0 native shell.
+/// Entry point for the clean-room 1.1.1 native shell.
 /// The entire interface is rendered by the bundled local web layer inside a WKWebView.
 @main
 struct StarScoutApplication: App {

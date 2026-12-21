@@ -1,13 +1,13 @@
 {
-  "generatedAt": "2026-12-21T05:20:23.387Z",
-  "suite": "StarScout 1.1.0 clean-room Node vm regression",
+  "generatedAt": "2026-12-21T05:43:10.667Z",
+  "suite": "StarScout 1.1.1 clean-room Node vm regression",
   "total": 68,
   "passed": 68,
   "failed": 0,
   "results": [
     {
       "group": "catalog",
-      "name": "release constant is 1.1.0 build 4",
+      "name": "release constant is 1.1.1 build 5",
       "ok": true
     },
     {

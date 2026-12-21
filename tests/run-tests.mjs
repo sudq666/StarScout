@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /*
- * StarScout 1.1.0 clean-room regression suite.
+ * StarScout 1.1.1 clean-room regression suite.
  * Runs the real data.js + app.js inside a Node vm sandbox with mocked fetch/DOM-less runtime.
  * No third-party packages. Usage: node tests/run-tests.mjs
  */
@@ -64,9 +64,9 @@ const POOL = [
 
 // ── Catalog layer ────────────────────────────────────────────────────────────────────────────────
 group('catalog');
-await test('release constant is 1.1.0 build 4', () => {
-  assert.equal(Data.RELEASE.version, '1.1.0'); assert.equal(Data.RELEASE.build, 4);
-  assert.match(Data.RELEASE.label, /1\.1\.0/);
+await test('release constant is 1.1.1 build 5', () => {
+  assert.equal(Data.RELEASE.version, '1.1.1'); assert.equal(Data.RELEASE.build, 5);
+  assert.match(Data.RELEASE.label, /1\.1\.1/);
 });
 await test('14 taxonomy chips: 全部 + 13 categories', () => {
   assert.equal(Data.TAXONOMY.length, 14);
@@ -693,7 +693,7 @@ await test('restoreMemory defaults and corrupt values are safe', () => {
 // ── Summary ──────────────────────────────────────────────────────────────────────────────────────
 const passed = results.filter(r => r.ok).length;
 const failed = results.length - passed;
-const report = { generatedAt: new Date().toISOString(), suite: 'StarScout 1.1.0 clean-room Node vm regression', total: results.length, passed, failed, results };
+const report = { generatedAt: new Date().toISOString(), suite: 'StarScout 1.1.1 clean-room Node vm regression', total: results.length, passed, failed, results };
 fs.writeFileSync(path.join(here, 'last-results.json'), JSON.stringify(report, null, 2) + '\n', 'utf8');
 console.log('\n' + passed + ' passed, ' + failed + ' failed, ' + results.length + ' total');
 process.exitCode = failed ? 1 : 0;

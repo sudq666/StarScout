@@ -1,4 +1,4 @@
-/* StarScout 1.1.0 — clean-room stylesheet. All class names and rules are original to this rewrite. */
+/* StarScout 1.1.1 — clean-room stylesheet. All class names and rules are original to this rewrite. */
 
 :root {
   --font-scale: 1;
@@ -682,14 +682,19 @@ html[data-theme="light"] .st-prose pre.st-code { color: #1e293b; background: #f1
 
 /* ── 分栏模式：宽屏 ≥1024，或任意横屏（手机横屏照搬同一套左栏） ─────────── */
 @media (min-width: 1024px), (orientation: landscape) {
-  .st-frame { display: flex; max-width: 100%; min-height: 100vh; margin: 0; align-items: stretch; }
+  body { overflow: hidden; }
+  .st-frame { display: flex; max-width: 100%; height: 100vh; margin: 0; align-items: stretch; overflow: hidden; }
   .st-side-nav {
     display: flex; flex: none; height: 100vh; flex-direction: column;
     border-right: 1px solid var(--line-soft); box-sizing: border-box;
+    position: sticky; top: 0; overflow-y: auto; -webkit-overflow-scrolling: touch;
   }
-  .st-stage { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+  .st-stage {
+    flex: 1; min-width: 0; height: 100vh; display: flex; flex-direction: column;
+    overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch;
+  }
   .st-tabbar { display: none; }
-  .st-view { max-width: 100%; padding-left: 20px; padding-right: 20px; }
+  .st-view { max-width: 100%; padding-left: 20px; padding-right: 20px; padding-bottom: calc(28px + env(safe-area-inset-bottom, 0px)); }
 
   /* 详情弹窗：横屏全屏遮罩 + 居中卡片，沿用手机式弹窗形态（不做右侧常驻面板） */
   #detailLayer { align-items: center; justify-content: center; padding: 24px; }
