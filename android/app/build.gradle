@@ -8,7 +8,7 @@ if (keystorePropsFile.exists()) {
 }
 def hasReleaseKey = keystoreProps['storeFile'] != null
 
-// ── 从 iOS 源派生二进制资源，仓库里只存文本 ──────────────────────────────────
+// ── 从 iOS 源派生二进制资源，仓库里只存文本 ────────────────────────────────────────
 def iosRoot = rootProject.file('../StarScout')
 def webAssetsDir = file('src/main/assets/web')
 def resRoot = file('src/main/res')
@@ -113,7 +113,8 @@ android {
     buildFeatures { buildConfig true }
 
     androidResources {
-        noCompress 'onnx', 'spm', 'bin'
+        // 分词词表需要在运行时按字节读取，保持不压缩；ONNX 已不再打进包内（改为运行时按需下载）
+        noCompress 'bin'
     }
 
     buildTypes {

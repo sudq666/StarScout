@@ -19,7 +19,7 @@ final class NativeBridgeScript {
     st.id = 'star-android-layout';
     st.textContent = '@media (min-width:700px) and (max-width:1023.98px) and (orientation:portrait){.st-frame{max-width:680px}}'
       // 安卓中文字体（鸿蒙/思源）比 iOS 苹方宽：原设计只在 ≤360pt 做的「小屏降级」，
-      // 在 361–419pt 区间会溢出（标题被裁、顶栁搜索按钮出界、Markdown 折行）。
+      // 在 361–419pt 区间会溢出（标题被裁、顶栏搜索按钮出界、Markdown 折行）。
       // 这里把同一套降级规则在安卓侧延伸到 420pt。
       + '@media (max-width:419.98px){'
       + '.st-hero-title{font-size:2.25rem}'
@@ -87,13 +87,57 @@ final class NativeBridgeScript {
     try {
       var note = document.querySelector('.st-download-note');
       if (note && note.textContent.indexOf('Safari') >= 0) {
-        note.textContent = '\u26A0\uFE0F 点击下载将在系统浏览器中打开；IPA / APK / PC 安装包需在对应系统上安装。';
+        note.textContent = '\\u26A0\\uFE0F 点击下载将在系统浏览器中打开；IPA / APK / PC 安装包需在对应系统上安装。';
+      }
+    } catch (e) {}
+    // 版本标识同样来自共用资产（RELEASE.label 写的是「iOS 浏览版」），安卓上就地改写。
+    try {
+      var walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, null);
+      var hits = [], n;
+      while ((n = walker.nextNode())) {
+        var v = n.nodeValue;
+        if (v && v.indexOf('iOS ') >= 0) hits.push(n);
+      }
+      for (var i = 0; i < hits.length; i++) {
+        hits[i].nodeValue = hits[i].nodeValue
+          .replace(/iOS 浏览版/g, '安卓浏览版')
+          .replace(/iOS 版/g, '安卓版');
+      }
+    } catch (e) {}
+  }
+
+  // 更新检测：共用资产以 __STAR_NATIVE__ 判定平台为 ios，安卓上应匹配 .apk 资产。
+  // Core 是页面全局对象，这里包一层把 platform 固定成 android，不改动共用资产。
+  function patchCore(){
+    try {
+      var c = window.StarScoutCore;
+      if (!c || c.__starAndroid) return;
+      c.__starAndroid = true;
+      var orig = c.checkForUpdate;
+      if (typeof orig === 'function') {
+        c.checkForUpdate = function (opt) {
+          var o = {}, k;
+          for (k in (opt || {})) {
+            if (Object.prototype.hasOwnProperty.call(opt, k)) o[k] = opt[k];
+          }
+          o.platform = 'android';
+          var p = orig.call(c, o);
+          if (!p || typeof p.then !== 'function') return p;
+          // 最新 Release 里没有安卓安装包时不要提示更新，否则会把 .ipa 推给安卓用户
+          return p.then(function (r) {
+            if (r && r.hasUpdate && !r.asset) {
+              return { hasUpdate: false, reason: 'no-asset', platform: 'android', latestVersion: r.latestVersion };
+            }
+            return r;
+          });
+        };
       }
     } catch (e) {}
   }
 
   function report(){
     patchText();
+    patchCore();
     try {
       var open = document.querySelectorAll('.st-layer.is-open').length > 0;
       var on = document.querySelector('.st-view.is-on');
