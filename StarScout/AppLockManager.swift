@@ -83,7 +83,7 @@ struct LockScreenView: View {
 
     var body: some View {
         ZStack {
-            Color(red: 14.0 / 255.0, green: 15.0 / 255.0, blue: 19.0 / 255.0, alpha: 1)
+            Color(red: 14.0 / 255.0, green: 15.0 / 255.0, blue: 19.0 / 255.0, opacity: 1)
                 .ignoresSafeArea()
             VStack(spacing: 18) {
                 Image(systemName: "lock.shield.fill")

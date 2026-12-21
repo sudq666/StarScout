@@ -19,3 +19,4 @@ workflows:
         script: bash ci/build-ipa.sh
     artifacts:
       - build/*.ipa
+      - build/*.log
