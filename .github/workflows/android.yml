@@ -35,7 +35,7 @@ jobs:
 
       - name: Download models and build vocab
         working-directory: android
-        run: pwsh -File scripts/prepare.ps1
+        run: bash scripts/prepare.sh
 
       # 若仓库配置了签名 secret，则使用正式签名；否则回退 debug 签名（仍可安装）
       - name: Configure signing
