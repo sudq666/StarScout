@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /*
- * StarScout 1.1.5 clean-room regression suite.
+ * StarScout 1.1.6 clean-room regression suite.
  * Runs the real data.js + app.js inside a Node vm sandbox with mocked fetch/DOM-less runtime.
  * No third-party packages. Usage: node tests/run-tests.mjs
  */
@@ -64,9 +64,9 @@ const POOL = [
 
 // ── Catalog layer ────────────────────────────────────────────────────────────────────────────────
 group('catalog');
-await test('release constant is 1.1.5 build 9', () => {
-  assert.equal(Data.RELEASE.version, '1.1.5'); assert.equal(Data.RELEASE.build, 9);
-  assert.match(Data.RELEASE.label, /1\.1\.5/);
+await test('release constant is 1.1.6 build 10', () => {
+  assert.equal(Data.RELEASE.version, '1.1.6'); assert.equal(Data.RELEASE.build, 10);
+  assert.match(Data.RELEASE.label, /1\.1\.6/);
 });
 await test('14 taxonomy chips: 全部 + 13 categories', () => {
   assert.equal(Data.TAXONOMY.length, 14);
@@ -137,12 +137,30 @@ await test('sort chip toggles off back to default stars', () => {
   assert.equal(Core.nextSortKey('name', 'name'), 'stars');
   assert.equal(Core.nextSortKey('updated', 'stars'), 'stars');
 });
+await test('platform filter: persisted report wins over metadata heuristics', () => {
+  const pool = [
+    { id: 'a/one', name: 'one', desc: 'Android launcher', category: 'tools' },
+    { id: 'b/two', name: 'two', desc: 'Linux shell', category: 'tools' }
+  ];
+  const platformMap = { 'a/one': { ios: 1, android: 0, macos: 0, windows: 0, linux: 0 } };
+  assert.deepEqual(Core.filterSearchPool(pool, { platform: 'ios', platformMap }).map(x => x.id), ['a/one']);
+  assert.deepEqual(Core.filterSearchPool(pool, { platform: 'linux', platformMap }).map(x => x.id), ['b/two']);
+});
+await test('platform filter: keyword heuristics fall back when no report, source-only catches leftovers', () => {
+  const pool = [
+    { id: 'c/three', name: 'three', desc: 'A Windows desktop client', category: 'tools' },
+    { id: 'd/four', name: 'four', desc: 'Cross-platform toolkit', category: 'tools' }
+  ];
+  assert.deepEqual(Core.filterSearchPool(pool, { platform: 'windows' }).map(x => x.id), ['c/three']);
+  assert.deepEqual(Core.filterSearchPool(pool, { platform: 'source' }).map(x => x.id), ['d/four']);
+});
 await test('reset visibility condition only for non-default filters', () => {
   assert.equal(Core.searchFiltersAreDefault({ categories: new Set(), language: 'all', sortKey: 'stars', requireRelease: false, requireIpa: false, hideSeen: false }), true);
   assert.equal(Core.searchFiltersAreDefault({ categories: new Set(['ai']), language: 'all', sortKey: 'stars' }), false);
   assert.equal(Core.searchFiltersAreDefault({ categories: new Set(), language: 'Rust', sortKey: 'stars' }), false);
   assert.equal(Core.searchFiltersAreDefault({ categories: new Set(), language: 'all', sortKey: 'updated' }), false);
   assert.equal(Core.searchFiltersAreDefault({ categories: new Set(), language: 'all', sortKey: 'stars', hideSeen: true }), false);
+  assert.equal(Core.searchFiltersAreDefault({ categories: new Set(), language: 'all', sortKey: 'stars', platform: 'android' }), false);
 });
 await test('online result pool is reused for local recomputation', async () => {
   // One online fetch feeds a pool; filters and sorting afterwards never touch the transport.
@@ -748,7 +766,7 @@ await test('restoreMemory defaults and corrupt values are safe', () => {
 // ── Summary ──────────────────────────────────────────────────────────────────────────────────────
 const passed = results.filter(r => r.ok).length;
 const failed = results.length - passed;
-const report = { generatedAt: new Date().toISOString(), suite: 'StarScout 1.1.5 clean-room Node vm regression', total: results.length, passed, failed, results };
+const report = { generatedAt: new Date().toISOString(), suite: 'StarScout 1.1.6 clean-room Node vm regression', total: results.length, passed, failed, results };
 fs.writeFileSync(path.join(here, 'last-results.json'), JSON.stringify(report, null, 2) + '\n', 'utf8');
 console.log('\n' + passed + ' passed, ' + failed + ' failed, ' + results.length + ' total');
 process.exitCode = failed ? 1 : 0;

@@ -460,8 +460,20 @@ html[data-theme="light"] .st-package-archive .st-package-title { color: #a15c07;
 .st-platform-tiles:empty { display: none; margin: 0; }
 .st-platform-tile { padding: 12px; border-radius: 16px; background: var(--card); border: 1px solid var(--line); }
 .st-tile-head { display: flex; flex-direction: column; gap: 3px; }
+.st-tile-title { display: flex; align-items: center; gap: 7px; line-height: 1; }
 .st-tile-head strong { font-size: .91rem; font-weight: 750; color: var(--text); }
 .st-tile-head span { font-size: .73rem; color: var(--faint); }
+.st-package-title { display: flex; align-items: center; gap: 7px; line-height: 1.45; }
+.st-platform-ico { display: inline-flex; align-items: center; justify-content: center; width: 17px; height: 17px; flex: none; align-self: center; }
+.st-platform-ico svg { width: 17px; height: 17px; fill: currentColor; }
+.st-platform-ico img { width: 17px; height: 17px; object-fit: contain; display: block; }
+.st-platform-ico .st-source-ico { width: 17px; height: 17px; background: currentColor; -webkit-mask: url("icons/platform/source.png") center/contain no-repeat; mask: url("icons/platform/source.png") center/contain no-repeat; }
+.st-platform-ico .st-stroke { fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; }
+.st-platform-ico .st-hole { fill: var(--card); stroke: none; }
+.st-package-title .st-platform-ico { width: 16px; height: 16px; }
+.st-package-title .st-platform-ico svg { width: 16px; height: 16px; }
+.st-package-title .st-platform-ico img { width: 16px; height: 16px; }
+.st-package-title .st-platform-ico .st-source-ico { width: 16px; height: 16px; }
 .st-tile-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; margin-top: 10px; }
 .st-tile-actions .st-outline { padding: 7px 5px; text-align: center; }
 .st-detail-stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-top: 18px; }

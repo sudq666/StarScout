@@ -19,7 +19,7 @@
   var STORAGE_KEYS = Object.freeze({
     theme: 'ss-theme', accent: 'ss-accent', favorites: 'ss-favs', font: 'ss-font', layout: 'ss-layout',
     autoReadme: 'ss-autoreadme', autoCheckFavorites: 'ss-autocheckfav', seen: 'ss-seen', recent: 'ss-recent',
-    tags: 'ss-tags', ipaResults: 'ss-ipa-res', releaseCounts: 'ss-rel-count', searchStats: 'ss-search-stats',
+    tags: 'ss-tags', ipaResults: 'ss-ipa-res', releaseCounts: 'ss-rel-count', platformResults: 'ss-platform-res', searchStats: 'ss-search-stats',
     releasesCache: 'ss-releases-cache', readmeCache: 'ss-readme-cache', onboarded: 'ss-onboarded',
     mirror: 'ss-mirror', favoriteLastCheck: 'ss-fav-lastcheck', searched: 'ss-searched',
     trCache: 'ss-tr-cache', updateCache: 'ss-update-cache', updateDismissed: 'ss-update-dismissed'
@@ -67,7 +67,18 @@
   var FONT_ORDER = Object.freeze(['small', 'normal', 'large']);
   var PLATFORM_ORDER = Object.freeze(['ios', 'android', 'macos', 'windows', 'linux']);
   var PLATFORM_LABELS = Object.freeze({ ios: 'iOS', android: 'Android', macos: 'macOS', windows: 'Windows', linux: 'Linux' });
-  var PLATFORM_MARKS = Object.freeze({ ios: '', android: '🤖', macos: '💻', windows: '🪟', linux: '🐧' });
+  var APPLE_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17.05 12.54c-.03-2.88 2.35-4.26 2.46-4.33-1.34-1.96-3.42-2.23-4.15-2.26-1.76-.18-3.44 1.06-4.33 1.06-.89 0-2.27-1.03-3.74-1.0-1.92.03-3.69 1.12-4.68 2.84-2 3.46-.51 8.59 1.44 11.41.95 1.37 2.08 2.91 3.56 2.85 1.43-.06 1.97-.92 3.69-.92 1.72 0 2.21.92 3.71.89 1.54-.03 2.51-1.39 3.45-2.76 1.08-1.58 1.52-3.11 1.55-3.19-.03-.01-2.96-1.13-2.99-4.45ZM14.2 4.42c.78-.95 1.31-2.27 1.16-3.58-1.12.05-2.48.75-3.29 1.7-.72.83-1.35 2.16-1.18 3.45 1.25.1 2.53-.64 3.31-1.57Z"/></svg>';
+  var CODE_ICON = '<i class="st-source-ico" aria-hidden="true"></i>';
+  var PLATFORM_ICONS = Object.freeze({
+    ios: APPLE_ICON,
+    macos: APPLE_ICON,
+    android: '<img src="icons/platform/android.png" alt="" class="st-platform-img">',
+    windows: '<img src="icons/platform/windows.png" alt="" class="st-platform-img">',
+    linux: '<img src="icons/platform/linux.png" alt="" class="st-platform-img">',
+    source: CODE_ICON
+  });
+  function platformIconSvg(platform) { return PLATFORM_ICONS[platform] || ''; }
+  function platformIconHtml(platform) { return '<span class="st-platform-ico">' + platformIconSvg(platform) + '</span>'; }
   var MIRROR_PRESETS = Object.freeze(['https://gh-proxy.com/', 'https://gh.llkk.cc/']);
   var MIRROR_TTL_MS = 5 * 60 * 1000;
   // In-app update: self repository, 24h result cache, and per-platform asset naming rules.
@@ -163,6 +174,24 @@
    * criteria: { text, categories, language, sortKey, requireRelease, requireIpa, hideSeen,
    *             seenMap, ipaMap, releaseCountMap }
    */
+  /**
+   * Resolve which platforms an app ships for. Prefers the per-app install report
+   * persisted after opening detail; falls back to keyword signals from metadata.
+   * Returns counts per platform (0 = no signal).
+   */
+  function appPlatformSignals(app, opts) {
+    var known = opts && opts.platformMap && opts.platformMap[app.id];
+    if (known && typeof known === 'object') return known;
+    var text = [app.name, app.repo, app.desc, app.about, (app.topics || []).join(' ')].join(' ').toLowerCase();
+    var sig = { ios: 0, android: 0, macos: 0, windows: 0, linux: 0 };
+    if (/\b(android|apk|apks|aab)\b/.test(text)) sig.android = 1;
+    if (/\b(ios|iphone|ipad|ipados|ipa)\b/.test(text)) sig.ios = 1;
+    if (/\b(macos|osx|darwin|dmg|pkg)\b/.test(text)) sig.macos = 1;
+    if (/\b(windows|win32|win64|win-x64|win-arm64|msi|msix|exe)\b/.test(text)) sig.windows = 1;
+    if (/\b(linux|ubuntu|debian|fedora|appimage|deb|rpm|flatpak|snap)\b/.test(text)) sig.linux = 1;
+    return sig;
+  }
+
   function filterSearchPool(pool, criteria) {
     var opts = criteria || {};
     var selected = normaliseCategories(opts.categories);
@@ -172,6 +201,7 @@
     var seenMap = opts.seenMap || {};
     var ipaMap = opts.ipaMap || {};
     var releaseCountMap = opts.releaseCountMap || {};
+    var platformFilter = String(opts.platform || 'all');
     var source = Array.isArray(pool) ? pool : [];
     var filtered = source.filter(function (app) {
       if (!app || !app.id) return false;
@@ -187,6 +217,13 @@
         if (!hasIpa) return false;
       }
       if (opts.hideSeen && Object.prototype.hasOwnProperty.call(seenMap, app.id)) return false;
+      if (platformFilter !== 'all') {
+        var sig = appPlatformSignals(app, opts);
+        if (platformFilter === 'source') {
+          var anyPlatform = PLATFORM_ORDER.some(function (p) { return sig[p] > 0; });
+          if (anyPlatform) return false;
+        } else if (!(sig[platformFilter] > 0)) return false;
+      }
       return true;
     });
     var comparator = compareApplications(sortKey);
@@ -211,6 +248,7 @@
     if (!box) return true;
     var cats = normaliseCategories(box.categories);
     return cats.length === 0 && String(box.language || 'all') === 'all' &&
+      (!box.platform || box.platform === 'all') &&
       (!box.sortKey || box.sortKey === 'stars') && !box.requireRelease && !box.requireIpa && !box.hideSeen;
   }
 
@@ -1307,6 +1345,7 @@
   Core.platformOfAsset = platformOfAsset;
   Core.looksLikeArchive = looksLikeArchive;
   Core.groupReleaseAssets = groupReleaseAssets;
+  Core.appPlatformSignals = appPlatformSignals;
   Core.collectInstallSignals = collectInstallSignals;
   Core.buildInstallReport = buildInstallReport;
 
@@ -1380,6 +1419,7 @@
     var tags = maybe(raw[STORAGE_KEYS.tags], {});
     var ipa = maybe(raw[STORAGE_KEYS.ipaResults], {});
     var counts = maybe(raw[STORAGE_KEYS.releaseCounts], {});
+    var plats = maybe(raw[STORAGE_KEYS.platformResults], {});
     var releases = maybe(raw[STORAGE_KEYS.releasesCache], {});
     var readmes = maybe(raw[STORAGE_KEYS.readmeCache], {});
     var stats = maybe(raw[STORAGE_KEYS.searchStats], { total: 0, items: [] });
@@ -1402,6 +1442,7 @@
       tags: { seen: plain(tags) && plain(tags.seen) ? tags.seen : {}, latest: plain(tags) && plain(tags.latest) ? tags.latest : {} },
       ipaResults: plain(ipa) ? ipa : {},
       releaseCounts: plain(counts) ? counts : {},
+      platformResults: plain(plats) ? plats : {},
       releasesCache: plain(releases) ? releases : {},
       readmeCache: plain(readmes) ? readmes : {},
       searchStats: { total: Number(stats && stats.total) || 0, items: stats && Array.isArray(stats.items) ? stats.items.filter(function (item) { return item && typeof item.q === 'string'; }) : [] },
@@ -1436,9 +1477,9 @@
     autoReadme: true, autoCheckFavorites: false,
     feedKind: 'hot', discoverCategory: 'all', feedLoading: {}, feedTickets: {}, feedSource: {}, discovery: { hot: null, fresh: null, updated: null }, categoryFallback: {},
     known: new Map(),
-    search: { query: '', categories: new Set(), language: 'all', sortKey: 'stars', requireRelease: false, requireIpa: false, hideSeen: false, pool: null, onlineQuery: '', onlineLanguage: 'all', loading: false, ticket: 0 },
+    search: { query: '', categories: new Set(), language: 'all', sortKey: 'stars', platform: 'all', requireRelease: false, requireIpa: false, hideSeen: false, pool: null, onlineQuery: '', onlineLanguage: 'all', loading: false, ticket: 0 },
     favorites: new Set(), favoriteUpdates: new Set(), favChecking: false, hydrated: new Set(),
-    recent: [], seen: {}, tags: { seen: {}, latest: {} }, ipaResults: {}, releaseCounts: {},
+    recent: [], seen: {}, tags: { seen: {}, latest: {} }, ipaResults: {}, releaseCounts: {}, platformResults: {},
     releasesCache: {}, readmeCache: {}, searchStats: { total: 0, items: [] }, searched: [],
     releasePending: new Map(),
     update: { checking: false, result: null, dismissedDay: '' },
@@ -1494,6 +1535,7 @@
     runtime.tags = memory.tags;
     runtime.ipaResults = memory.ipaResults;
     runtime.releaseCounts = memory.releaseCounts;
+    runtime.platformResults = memory.platformResults;
     runtime.releasesCache = memory.releasesCache;
     runtime.readmeCache = memory.readmeCache;
     runtime.searchStats = memory.searchStats;
@@ -1824,7 +1866,7 @@
     return filterSearchPool(pool, {
       text: runtime.search.query, categories: runtime.search.categories, language: runtime.search.language,
       sortKey: runtime.search.sortKey, requireRelease: runtime.search.requireRelease, requireIpa: runtime.search.requireIpa,
-      hideSeen: runtime.search.hideSeen, seenMap: runtime.seen, ipaMap: runtime.ipaResults, releaseCountMap: runtime.releaseCounts
+      hideSeen: runtime.search.hideSeen, platform: runtime.search.platform, seenMap: runtime.seen, ipaMap: runtime.ipaResults, releaseCountMap: runtime.releaseCounts, platformMap: runtime.platformResults
     });
   }
 
@@ -1870,10 +1912,16 @@
     }
     var flagMount = byId('searchFlags');
     if (flagMount) {
-      var flags = [['release', '有发布版', s.requireRelease], ['ipa', '有 IPA', s.requireIpa], ['seen', '隐藏已看', s.hideSeen]];
-      flagMount.innerHTML = flags.map(function (item) {
-        return '<button type="button" class="st-chip st-chip-flag' + (item[2] ? ' is-on' : '') + '" data-act="search-flag" data-flag="' + item[0] + '" aria-pressed="' + item[2] + '">' + item[1] + '</button>';
+      var platformTabs = [
+        ['windows', 'Windows'], ['macos', 'macOS'], ['android', 'Android'],
+        ['ios', 'iOS'], ['linux', 'Linux'], ['source', '源码']
+      ];
+      var chips = platformTabs.map(function (tab) {
+        var on = s.platform === tab[0];
+        return '<button type="button" class="st-chip' + (on ? ' is-on' : '') + '" data-act="search-platform" data-platform="' + tab[0] + '" aria-pressed="' + on + '">' + tab[1] + '</button>';
       }).join('');
+      chips += '<button type="button" class="st-chip' + (s.hideSeen ? ' is-on' : '') + '" data-act="search-flag" data-flag="seen" aria-pressed="' + s.hideSeen + '">隐藏已看</button>';
+      flagMount.innerHTML = chips;
     }
     var suggestMount = byId('suggestMount');
     if (suggestMount) suggestMount.innerHTML = suggestionHtml();
@@ -2161,7 +2209,11 @@
     var report = buildInstallReport(d.releases || [], d.readmeState === 'ready' ? d.readme : '', proseExtra);
     d.installReport = report;
     runtime.ipaResults[d.app.id] = report.hasIpa;
+    var platformCounts = {};
+    PLATFORM_ORDER.forEach(function (p) { platformCounts[p] = report.platforms[p].length; });
+    runtime.platformResults[d.app.id] = platformCounts;
     writeJson(STORAGE_KEYS.ipaResults, runtime.ipaResults);
+    writeJson(STORAGE_KEYS.platformResults, runtime.platformResults);
     refreshInstallArea();
   }
 
@@ -2193,9 +2245,8 @@
       if (!assets.length) return;
       var isMine = platform === currentPlatform;
       var titleClass = isMine ? 'st-package-title st-package-ok' : 'st-package-title st-package-other';
-      var marker = isMine ? '✅' : '▫️';
       var suffix = isMine ? '' : '（其它平台）';
-      blocks.push('<div class="st-package-group"><div class="' + titleClass + '">' + marker + ' ' + escapeHtml(PLATFORM_LABELS[platform]) + suffix + ' · ' + assets.length + ' 个安装包</div>' + assetListHtml(assets, 5) + '</div>');
+      blocks.push('<div class="st-package-group"><div class="' + titleClass + '">' + platformIconHtml(platform) + ' ' + escapeHtml(PLATFORM_LABELS[platform]) + suffix + ' · ' + assets.length + ' 个安装包</div>' + assetListHtml(assets, 5) + '</div>');
     });
     if (report.archives.length) {
       blocks.push('<div class="st-package-group st-package-archive"><div class="st-package-title">📦 疑似 iOS 压缩包 · ' + report.archives.length + ' 个</div>' + assetListHtml(report.archives, 5) + '</div>');
@@ -2227,7 +2278,7 @@
       if (!assets || !assets.length) return;
       var total = assets.reduce(function (sum, asset) { return sum + (Number(asset.size) || 0); }, 0);
       var primary = assets.slice().sort(function (a, b) { return (Number(b.size) || 0) - (Number(a.size) || 0); })[0];
-      tiles.push('<div class="st-platform-tile"><div class="st-tile-head"><strong>' + escapeHtml(PLATFORM_MARKS[platform] + PLATFORM_LABELS[platform]) + '</strong>' +
+      tiles.push('<div class="st-platform-tile"><div class="st-tile-head"><span class="st-tile-title">' + platformIconHtml(platform) + '<strong>' + escapeHtml(PLATFORM_LABELS[platform]) + '</strong></span>' +
         '<span>' + escapeHtml(latest.tag_name || latest.name || '') + ' · ' + escapeHtml(Catalog.readableBytes(total)) + '</span></div>' +
         '<div class="st-tile-actions"><button type="button" class="st-outline" data-act="open-url" data-url="' + escapeAttr(primary.url) + '">原链接</button>' +
         '<button type="button" class="st-outline st-outline-accent" data-act="mirror-url" data-url="' + escapeAttr(primary.url) + '">镜像</button></div></div>');
@@ -2687,6 +2738,7 @@
     runtime.tags = { seen: {}, latest: {} };
     runtime.ipaResults = {};
     runtime.releaseCounts = {};
+    runtime.platformResults = {};
     Core.translation.cache = Object.create(null);
     Core.translation.cacheDirty = false;
     writeJson(STORAGE_KEYS.readmeCache, runtime.readmeCache);
@@ -2694,6 +2746,7 @@
     writeJson(STORAGE_KEYS.tags, runtime.tags);
     writeJson(STORAGE_KEYS.ipaResults, runtime.ipaResults);
     writeJson(STORAGE_KEYS.releaseCounts, runtime.releaseCounts);
+    writeJson(STORAGE_KEYS.platformResults, runtime.platformResults);
     writeJson(STORAGE_KEYS.trCache, {});
     showToast('已清理浏览缓存与译文缓存');
     if (runtime.view === 'discover') paintDiscover();
@@ -3204,16 +3257,19 @@
         s.sortKey = nextSortKey(s.sortKey, hit.getAttribute('data-sort'));
         renderSearch();
         break;
+      case 'search-platform':
+        var plat = hit.getAttribute('data-platform') || 'all';
+        s.platform = s.platform === plat ? 'all' : plat;
+        renderSearch();
+        break;
       case 'search-flag':
         var flag = hit.getAttribute('data-flag');
-        if (flag === 'release') s.requireRelease = !s.requireRelease;
-        else if (flag === 'ipa') s.requireIpa = !s.requireIpa;
-        else if (flag === 'seen') s.hideSeen = !s.hideSeen;
+        if (flag === 'seen') s.hideSeen = !s.hideSeen;
         renderSearch();
         break;
       case 'search-reset':
         var previousLanguage = s.language;
-        s.categories.clear(); s.language = 'all'; s.sortKey = 'stars';
+        s.categories.clear(); s.language = 'all'; s.sortKey = 'stars'; s.platform = 'all';
         s.requireRelease = false; s.requireIpa = false; s.hideSeen = false;
         if (s.pool !== null && s.onlineQuery && previousLanguage !== 'all') executeOnlineSearch(s.onlineQuery, 'all', false);
         else renderSearch();
