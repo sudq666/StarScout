@@ -73,12 +73,22 @@ body { display: flex; align-items: center; justify-content: center; }
 .st-group-label:first-of-type { margin-top: 6px; }
 .tv-proxy-row { width: 100%; text-align: left; background: transparent; border: 0; font: inherit; color: inherit; cursor: pointer; }
 #proxyTag { flex: none; }
+/* TV 宽屏下设置行不换行、左侧信息区允许收缩，右侧控件不被卡片圆角/边缘裁掉 */
+.st-setting-row { flex-wrap: nowrap; padding: 14px 20px; }
+.st-setting-info { flex: 1 1 0; min-width: 0; }
+.st-tag, .st-switch, .st-font-group, .st-swatches, .st-btn { flex: none; }
+/* 设置内容按自然高度排布，不被压进一屏；超出部分由右侧视图纵向滚动 */
+#viewSettings .st-settings-card, #viewSettings .st-about-card { flex-shrink: 0; }
+/* 设置标题固定，下方分组与关于卡片在独立滚动区上下滚动 */
+#viewSettings { flex: 1 1 auto; min-height: 0; }
+#viewSettings .st-view-heading { flex: none; }
+#viewSettings .st-settings-scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
 
 /* ── 浮层（详情 / 代理）：居中大卡片，内部滚动 ───────────────────────────── */
 .tv-overlay { position: absolute; inset: 0; z-index: 30; display: flex; align-items: center; justify-content: center; padding: 24px; background: rgba(4, 6, 10, .62); }
 .tv-overlay.hidden { display: none !important; }
 .tv-sheet {
-  position: relative; width: min(100%, 1480px); max-height: 90vh; height: 90vh; overflow-y: auto; overscroll-behavior: contain; flex: none;
+  position: relative; width: min(100%, 1480px); max-height: 90%; height: 90%; overflow-y: auto; overscroll-behavior: contain; flex: none;
   background: var(--sheet); color: var(--text); border: 1px solid var(--line); border-radius: 26px;
   box-shadow: 0 18px 54px rgba(0, 0, 0, .38); padding: 0 38px calc(34px + env(safe-area-inset-bottom, 0px));
 }
@@ -139,7 +149,7 @@ html[data-theme="dark"] .st-source-ico { content: url("icons/platform/source-whi
 .st-download-note { font-size: 1.18rem; margin: 18px 6px 2px; }
 
 /* ── 代理浮层紧凑布局 ────────────────────────────────────────────────────── */
-.proxy-sheet { width: 560px; display: flex; flex-direction: column; gap: 16px; padding: 28px; height: auto; max-height: 78vh; flex: none; }
+.proxy-sheet { width: 560px; display: flex; flex-direction: column; gap: 16px; padding: 28px; height: auto; max-height: 78%; flex: none; }
 .proxy-sheet h3 { font-size: 22px; font-weight: 800; margin: 0; }
 .proxy-sheet p { font-size: 15px; line-height: 1.6; color: var(--muted); margin: 0; }
 .proxy-sheet input { height: 46px; padding: 0 16px; border: 1px solid var(--line); border-radius: 14px; background: var(--card-2); color: var(--text); font: inherit; outline: none; }
@@ -160,6 +170,19 @@ button:not(.primary-btn):not(.st-switch):not(.st-heart):not(.st-outline-accent):
 .tv-card:focus { background: var(--accent-soft); border-color: var(--accent); }
 .st-tool:focus { background-color: var(--accent-soft); border-color: var(--accent); }
 
+/* JS 焦点类：输入框不抢原生焦点，:focus 环不会触发，高亮统一挂到 .tv-focus 上 */
+.tv-focus {
+  outline: 3px solid var(--accent);
+  outline-offset: 3px;
+  box-shadow: 0 0 0 5px var(--accent-soft), 0 8px 22px rgba(0, 0, 0, .28);
+}
+button.tv-focus:not(.primary-btn):not(.st-switch):not(.st-heart):not(.st-outline-accent) { background-color: var(--accent-soft); }
+.tv-card.tv-focus { background: var(--accent-soft); border-color: var(--accent); }
+.st-tool.tv-focus { background-color: var(--accent-soft); border-color: var(--accent); }
+/* 搜索框：焦点落在输入框时，整条搜索框边框与底色同步高亮 */
+#searchForm:has(.tv-focus) { border-color: var(--accent); background: var(--accent-soft); }
+#searchForm input.tv-focus { outline: none; box-shadow: none; }
+
 /* ── 轻量提示条 ─────────────────────────────────────────────────────────── */
 .st-toast {
   position: absolute; left: 50%; bottom: 64px; transform: translateX(-50%);
@@ -170,7 +193,7 @@ button:not(.primary-btn):not(.st-switch):not(.st-heart):not(.st-outline-accent):
 
 /* ── 九宫格大屏卡片：三列三行铺满，整体放大，保留深色风格与清晰度 ────────── */
 .st-stage { overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; }
-.st-view.is-on { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+.st-view.is-on { flex: 1 0 auto; min-height: 0; display: flex; flex-direction: column; }
 .st-feed.is-grid {
   flex: 1; min-height: 0;
   grid-template-rows: repeat(3, minmax(0, 1fr));
@@ -195,3 +218,73 @@ button:not(.primary-btn):not(.st-switch):not(.st-heart):not(.st-outline-accent):
 .st-page-indicator { display: flex; align-items: center; gap: 12px; margin-top: 16px; justify-content: center; color: var(--faint); font-size: 16px; flex: none; }
 .st-page-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--line); }
 .st-page-dot.is-on { background: var(--accent); }
+
+/* ── 搜索建议条（最近搜索 / 热搜词） ─────────────────────────────────────── */
+.st-suggest { padding: 18px 4px 4px; }
+.st-suggest-row { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; margin-bottom: 16px; }
+.st-suggest-label { font-size: 1.1rem; color: var(--faint); font-weight: 600; }
+.st-suggest-word {
+  border: 1px solid var(--line); background: var(--card); color: var(--text-2);
+  border-radius: var(--radius-pill); padding: 10px 20px; font-size: 1.1rem; font-weight: 600;
+  cursor: pointer; font-family: inherit;
+}
+.st-suggest-word:hover, .st-suggest-word:focus { border-color: var(--accent); color: var(--accent-deep); }
+.st-suggest-stats { color: var(--faint); font-size: 1rem; padding: 0 0 6px; }
+
+/* ── 安装块空态 / 加载态 ────────────────────────────────────────────────── */
+.st-install-none {
+  padding: 18px 20px; border-radius: 16px; background: var(--card); border: 1px solid var(--line);
+  color: var(--muted); font-size: 1.12rem; line-height: 1.55;
+}
+.st-install-loading, .st-readme-status {
+  display: flex; flex-direction: row; align-items: center; gap: 12px;
+  padding: 16px 18px; border-radius: 16px; background: var(--card); border: 1px solid var(--line);
+  color: var(--muted); font-size: 1.08rem;
+}
+.st-orbit {
+  display: inline-block; flex: none; width: 18px; height: 18px; border-radius: 50%;
+  border: 2px solid var(--line); border-top-color: var(--accent); animation: st-spin .8s linear infinite;
+}
+
+/* ── README / 项目介绍排版（对齐手机版口径，大屏放大） ────────────────────── */
+.st-prose { color: var(--text-2); font-size: 1.12rem; line-height: 1.78; word-break: break-word; }
+.st-prose > :first-child { margin-top: 0; }
+.st-prose > :last-child { margin-bottom: 0; }
+.st-prose h1, .st-prose h2, .st-prose h3, .st-prose h4, .st-prose h5, .st-prose h6 {
+  color: var(--text); font-weight: 850; line-height: 1.3; letter-spacing: -.015em; margin: 1.15em 0 .5em;
+}
+.st-prose h1 { font-size: 1.55rem; }
+.st-prose h2 { font-size: 1.32rem; padding-bottom: .2em; border-bottom: 1px solid var(--line-soft); }
+.st-prose h3 { font-size: 1.16rem; }
+.st-prose h4, .st-prose h5, .st-prose h6 { font-size: 1.06rem; }
+.st-prose p { margin: .68em 0; }
+.st-prose a { color: var(--accent-deep); text-decoration: none; border-bottom: 1px solid transparent; }
+.st-prose a:hover { border-bottom-color: currentColor; }
+.st-prose strong { color: var(--text); font-weight: 750; }
+.st-prose em { font-style: italic; }
+.st-prose del { opacity: .62; }
+.st-prose ul, .st-prose ol { margin: .62em 0; padding-left: 1.45em; }
+.st-prose li { margin: .28em 0; }
+.st-prose li > p { margin: .2em 0; }
+.st-prose code {
+  font-family: var(--mono-stack); font-size: .86em; background: var(--card-2);
+  border: 1px solid var(--line-soft); border-radius: 6px; padding: .08em .35em; color: var(--text-2);
+}
+.st-prose pre.st-code {
+  margin: .9em 0; padding: 14px 16px; border-radius: 14px; background: var(--card);
+  border: 1px solid var(--line); overflow-x: auto; font-size: .9rem; line-height: 1.58; color: #cbd5e1;
+}
+html[data-theme="light"] .st-prose pre.st-code { color: #1e293b; background: #f1f5fb; }
+.st-prose pre.st-code code { background: none; border: 0; padding: 0; font-size: inherit; color: inherit; white-space: pre; }
+.st-prose blockquote {
+  margin: .85em 0; padding: 9px 15px; border-left: 3px solid var(--accent);
+  border-radius: 0 10px 10px 0; background: var(--accent-soft); color: var(--muted);
+}
+.st-prose blockquote p { margin: .25em 0; }
+.st-prose img { max-width: 100%; height: auto; border-radius: 10px; vertical-align: middle; }
+.st-prose hr { border: 0; border-top: 1px solid var(--line); margin: 1.15em 0; }
+.st-prose table { border-collapse: collapse; width: 100%; font-size: .92rem; }
+.st-prose th, .st-prose td { border-bottom: 1px solid var(--line-soft); border-right: 1px solid var(--line-soft); padding: 8px 10px; text-align: left; vertical-align: top; }
+.st-prose th:last-child, .st-prose td:last-child { border-right: 0; }
+.st-prose tr:last-child td { border-bottom: 0; }
+.st-prose th { background: var(--card-2); color: var(--text); font-weight: 700; white-space: nowrap; }
