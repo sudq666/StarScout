@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-21T11:37:12.762Z",
+  "generatedAt": "2026-12-21T23:55:27.572Z",
   "total": 19,
   "passed": 19,
   "failed": 0,
@@ -75,12 +75,12 @@
       "detail": ""
     },
     {
-      "name": "release label is 版本 1.1.7 · iOS 浏览版",
+      "name": "release label is 版本 1.0.1",
       "ok": true,
       "detail": ""
     },
     {
-      "name": "no 1.0.1 old version string remains in web code",
+      "name": "no old 1.1.7 version string remains in web code",
       "ok": true,
       "detail": ""
     },
