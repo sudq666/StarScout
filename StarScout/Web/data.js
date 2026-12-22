@@ -1,12 +1,90 @@
 /*
- * StarScout 1.0.1 — clean-room catalogue layer.
+ * StarScout 1.0.2 — clean-room catalogue layer.
  * This file is an original implementation written from the product brief only.
  * It contains no code or data copied from the older web layer or any upstream project.
  */
 (function (globalScope) {
   'use strict';
 
-  var RELEASE = Object.freeze({ version: '1.0.1', build: 1, label: '版本 1.0.1' });
+  var RELEASE = Object.freeze({ version: '1.0.2', build: 2, label: '版本 1.0.2' });
+
+  // Time granularity filters shared by discover and search (based on the repo's last push).
+  var TIME_WINDOWS = Object.freeze([
+    { key: 'all', label: '不限', days: 0 },
+    { key: 'day', label: '天', days: 1 },
+    { key: 'week', label: '周', days: 7 },
+    { key: 'month', label: '月', days: 30 },
+    { key: 'year', label: '年', days: 365 }
+  ]);
+
+  // Star tiers instead of a hard-coded cut-off, so small projects stay reachable.
+  var STAR_TIERS = Object.freeze([
+    { key: 'all', label: '不限', min: 0 },
+    { key: '100', label: '100+', min: 100 },
+    { key: '1000', label: '1k+', min: 1000 }
+  ]);
+
+  // Plain Chinese -> English search aliases. The GitHub index is English-first, so a
+  // colloquial Chinese keyword alone finds very little without this bridge.
+  var SYNONYM_GROUPS = Object.freeze([
+    ['下载', 'download', 'downloader'],
+    ['网盘', 'cloud drive', 'cloud-storage', 'netdisk'],
+    ['播放器', 'player', 'video player'],
+    ['音乐', 'music', 'audio'],
+    ['视频', 'video', 'movie'],
+    ['笔记', 'note', 'notes', 'notebook'],
+    ['代理', 'proxy', 'vpn'],
+    ['字幕', 'subtitle', 'subtitles'],
+    ['截图', 'screenshot'],
+    ['编辑器', 'editor'],
+    ['浏览器', 'browser'],
+    ['终端', 'terminal', 'shell'],
+    ['文件', 'file', 'file manager'],
+    ['压缩', 'zip', 'archive'],
+    ['密码', 'password', 'password manager'],
+    ['同步', 'sync'],
+    ['翻译', 'translate', 'translation'],
+    ['聊天', 'chat', 'chatbot'],
+    ['图片', 'image', 'photo'],
+    ['阅读', 'reader', 'ebook'],
+    ['游戏', 'game', 'gaming'],
+    ['输入法', 'input method', 'ime'],
+    ['壁纸', 'wallpaper'],
+    ['监控', 'monitor', 'monitoring'],
+    ['备份', 'backup'],
+    ['清理', 'cleaner', 'cleanup'],
+    ['启动器', 'launcher'],
+    ['种子', 'torrent', 'bittorrent'],
+    ['直播', 'live', 'livestream'],
+    ['弹幕', 'danmaku', 'bullet chat']
+  ]);
+
+  function timeWindowDays(key) {
+    var found = null;
+    for (var i = 0; i < TIME_WINDOWS.length; i += 1) if (TIME_WINDOWS[i].key === key) { found = TIME_WINDOWS[i]; break; }
+    return found ? found.days : 0;
+  }
+
+  function starTierMin(key) {
+    var found = null;
+    for (var i = 0; i < STAR_TIERS.length; i += 1) if (STAR_TIERS[i].key === key) { found = STAR_TIERS[i]; break; }
+    return found ? found.min : 0;
+  }
+
+  // Expand a Chinese keyword into up to three English aliases used to widen the query.
+  function expandSearchTerms(input) {
+    var text = String(input == null ? '' : input).trim();
+    if (!text) return { text: '', aliases: [] };
+    var lower = text.toLowerCase();
+    var aliases = [];
+    SYNONYM_GROUPS.forEach(function (group) {
+      if (lower.indexOf(group[0]) === -1) return;
+      for (var i = 1; i < group.length; i += 1) {
+        if (aliases.indexOf(group[i]) === -1) aliases.push(group[i]);
+      }
+    });
+    return { text: text, aliases: aliases.slice(0, 3) };
+  }
 
   // Ordered navigation taxonomy. Keys are the persisted category ids used in app records.
   var TAXONOMY = Object.freeze([
@@ -217,6 +295,12 @@
     RELEASE: RELEASE,
     TAXONOMY: TAXONOMY,
     CATEGORY_QUERIES: CATEGORY_QUERIES,
+    TIME_WINDOWS: TIME_WINDOWS,
+    STAR_TIERS: STAR_TIERS,
+    SYNONYM_GROUPS: SYNONYM_GROUPS,
+    timeWindowDays: timeWindowDays,
+    starTierMin: starTierMin,
+    expandSearchTerms: expandSearchTerms,
     LANGUAGE_SWATCH: LANGUAGE_SWATCH,
     SEED_CATALOG: SEED_CATALOG,
     swatchFor: swatchFor,

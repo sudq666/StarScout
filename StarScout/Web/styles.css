@@ -195,7 +195,7 @@ svg { display: inline-block; }
 /* ── Discover controls ──────────────────────────────────────────────────── */
 .st-discover-bar { display: flex; gap: 10px; align-items: stretch; margin-bottom: 13px; }
 .st-segment {
-  flex: 1; display: grid; grid-template-columns: repeat(3, 1fr); gap: 2px; padding: 4px;
+  flex: 1; display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 2px; padding: 4px;
   background: var(--card); border: 1px solid var(--line); border-radius: 18px; box-shadow: var(--card-shadow);
 }
 .st-segment button {
@@ -324,6 +324,42 @@ html[data-theme="light"] .st-new-tag { color: #d42a5a; background: rgba(212, 42,
 .st-filters { display: flex; flex-direction: column; gap: 8px; padding-top: 12px; }
 .st-filters .st-chip { height: 36px; padding: 0 15px; font-size: .86rem; }
 .st-flag-rail { padding-top: 3px; }
+.st-time-rail { align-items: center; padding-top: 2px; }
+.st-rail-label { flex: none; font-size: .74rem; font-weight: 700; color: var(--faint); letter-spacing: .02em; padding-right: 2px; }
+.st-chip-more { border-style: dashed; }
+
+/* ── Search suggestions: history chips with per-item delete ───────────────── */
+.st-suggest-chips { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+.st-suggest-chip { display: inline-flex; align-items: stretch; border: 1px solid var(--line); border-radius: var(--radius-pill); background: var(--card); overflow: hidden; }
+.st-suggest-chip .st-suggest-word { border: 0; background: transparent; border-radius: 0; max-width: 46vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.st-suggest-drop {
+  border: 0; background: transparent; color: var(--faint); cursor: pointer; font-family: inherit;
+  padding: 0 9px 0 3px; font-size: .72rem; line-height: 1; display: grid; place-items: center;
+}
+.st-suggest-drop:hover, .st-suggest-drop:active { color: var(--danger, #e5484d); }
+.st-suggest-clear { border: 0; background: transparent; color: var(--faint); font-family: inherit; font-size: .74rem; font-weight: 600; cursor: pointer; padding: 2px 4px; margin-left: auto; }
+.st-suggest-clear:hover { color: var(--accent-deep); }
+.st-suggest-hit { display: inline-flex; align-items: baseline; gap: 6px; }
+.st-suggest-hit small { color: var(--faint); font-size: .68rem; font-weight: 500; }
+
+/* ── Load-more + filter sheet ─────────────────────────────────────────────── */
+.st-more-wrap { display: flex; justify-content: center; padding: 14px 0 6px; }
+.st-more-btn {
+  border: 1px solid var(--line); background: var(--card); color: var(--text-2);
+  padding: 10px 22px; border-radius: var(--radius-pill); font-family: inherit;
+  font-size: .84rem; font-weight: 700; cursor: pointer;
+}
+.st-more-btn:active { transform: scale(.97); }
+.st-more-btn[disabled] { opacity: .6; cursor: default; }
+.st-more-done { margin: 0; color: var(--faint); font-size: .76rem; }
+.st-filter-group { margin-bottom: 16px; }
+.st-filter-group h5 { margin: 0 0 8px; font-size: .8rem; font-weight: 800; color: var(--muted); letter-spacing: .02em; }
+.st-filter-actions { display: flex; gap: 10px; padding-top: 4px; }
+.st-empty-suggest {
+  display: block; margin: -8px auto 0; border: 1px dashed var(--line); background: transparent;
+  color: var(--accent-deep); border-radius: var(--radius-pill); padding: 8px 16px;
+  font-family: inherit; font-size: .8rem; font-weight: 650; cursor: pointer;
+}
 .st-query-meta { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 16px 2px 12px; min-height: 28px; }
 .st-meta-left { color: var(--faint); font-size: .8rem; font-weight: 500; }
 .st-meta-text { display: inline-flex; align-items: center; gap: 8px; }

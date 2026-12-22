@@ -78,11 +78,14 @@
             <button type="button" class="is-on" data-act="feed-kind" data-kind="hot" aria-pressed="true">热门</button>
             <button type="button" data-act="feed-kind" data-kind="fresh" aria-pressed="false">最新</button>
             <button type="button" data-act="feed-kind" data-kind="updated" aria-pressed="false">最近更新</button>
+            <button type="button" data-act="feed-kind" data-kind="rising" aria-pressed="false">新星</button>
           </div>
           <button type="button" class="st-square-btn" id="layoutToggle" data-act="layout-toggle" aria-label="切换列表或网格视图"></button>
         </div>
         <div class="st-rail st-cat-rail" id="discoverCategories" role="group" aria-label="应用分类"></div>
+        <div class="st-rail st-time-rail" id="discoverFilters" role="group" aria-label="更新时间"></div>
         <div class="st-feed" id="feedSlot" aria-live="polite"></div>
+        <div class="st-more-wrap" id="feedMore"></div>
       </section>
 
       <section class="st-view" id="viewSearch" data-view="search" aria-label="搜索">
@@ -95,12 +98,13 @@
         <div id="suggestMount"></div>
         <div class="st-filters" aria-label="搜索筛选">
           <div class="st-rail" id="searchCategories" role="group" aria-label="分类筛选"></div>
-          <div class="st-rail" id="searchLanguages" role="group" aria-label="语言筛选"></div>
-          <div class="st-rail" id="searchSorts" role="group" aria-label="排序"></div>
-          <div class="st-rail st-flag-rail" id="searchFlags" role="group" aria-label="平台筛选"></div>
+          <div class="st-rail st-time-rail" id="searchTime" role="group" aria-label="更新时间筛选"></div>
+          <div class="st-rail" id="searchSorts" role="group" aria-label="排序与更多筛选"></div>
+          <div class="st-rail st-flag-rail" id="searchFlags" role="group" aria-label="更多筛选" hidden></div>
         </div>
         <div class="st-query-meta"><div id="queryMeta" class="st-meta-left"></div><button type="button" class="st-reset-btn" id="queryReset" data-act="search-reset" hidden>重置筛选</button></div>
         <div class="st-feed" id="searchResults" aria-live="polite"></div>
+        <div class="st-more-wrap" id="searchMore"></div>
       </section>
 
       <section class="st-view" id="viewFavorites" data-view="favorites" aria-label="收藏">
@@ -165,6 +169,19 @@
   </div>
   <div class="st-layer st-layer-top" id="updateLayer" aria-hidden="true">
     <div class="st-sheet st-sheet-update" id="updateSheet" role="dialog" aria-modal="true" aria-label="发现新版本"></div>
+  </div>
+  <div class="st-layer st-layer-top" id="filterLayer" aria-hidden="true">
+    <div class="st-sheet st-filter-sheet" role="dialog" aria-modal="true" aria-label="更多筛选">
+      <div class="st-grab" aria-hidden="true"></div>
+      <div class="st-sheet-head"><strong>更多筛选</strong><button type="button" class="st-icon-btn" data-act="close-layer" data-layer="filterLayer" aria-label="关闭">✕</button></div>
+      <div class="st-filter-group"><h5>星标数</h5><div class="st-rail" id="filterStars" role="group" aria-label="星标筛选"></div></div>
+      <div class="st-filter-group"><h5>平台</h5><div class="st-rail" id="filterPlatforms" role="group" aria-label="平台筛选"></div></div>
+      <div class="st-filter-group"><h5>其他</h5><div class="st-rail" id="filterExtras" role="group" aria-label="其他筛选"></div></div>
+      <div class="st-filter-actions">
+        <button type="button" class="st-btn st-btn-grow" data-act="search-reset">重置</button>
+        <button type="button" class="st-btn st-btn-tint st-btn-grow" data-act="close-layer" data-layer="filterLayer">完成</button>
+      </div>
+    </div>
   </div>
   <div class="st-toast" id="toastBar" role="status" aria-live="polite"></div>
   <script src="data.js"></script>

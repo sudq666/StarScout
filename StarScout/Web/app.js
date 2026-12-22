@@ -1,5 +1,5 @@
 /*
- * StarScout 1.0.1 — clean-room browser layer.
+ * StarScout 1.0.2 — clean-room browser layer.
  *
  * Original implementation authored from the 2026-12-20 rewrite brief, product screenshots and
  * black-box behaviour notes. No older StarScout web code or third-party project code is reused.
@@ -22,6 +22,7 @@
     tags: 'ss-tags', ipaResults: 'ss-ipa-res', releaseCounts: 'ss-rel-count', platformResults: 'ss-platform-res', searchStats: 'ss-search-stats',
     releasesCache: 'ss-releases-cache', readmeCache: 'ss-readme-cache', onboarded: 'ss-onboarded',
     mirror: 'ss-mirror', favoriteLastCheck: 'ss-fav-lastcheck', searched: 'ss-searched',
+    searchFilters: 'ss-search-filters', feedFilters: 'ss-feed-filters',
     trCache: 'ss-tr-cache', updateCache: 'ss-update-cache', updateDismissed: 'ss-update-dismissed'
   });
 
@@ -88,7 +89,9 @@
   var RELEASE_CACHE_LIMIT = 12;
   var README_CACHE_LIMIT = 20;
   var README_NAMES = Object.freeze(['README.md', 'readme.md', 'Readme.md', 'README.MD', 'README.markdown', 'README.rst', 'README.txt']);
-  var SEARCH_HOT_WORDS = Object.freeze(['flutter', '代理', '播放器', '下载器', '笔记', 'terminal']);
+  // Plain-language prompts instead of language names: the audience is newcomers, not developers.
+  var SEARCH_HOT_WORDS = Object.freeze(['下载', '播放器', '笔记', '网盘', '代理', '字幕']);
+  var SPELL_WORDS = Object.freeze(['flutter', 'download', 'player', 'proxy', 'terminal', 'notes', 'browser', 'android', 'vscode', 'obsidian', 'music', 'video', 'backup', 'monitor']);
 
   // ─────────────────────────────────────────────────────────────────────────────────────────────
   // 1. Small utilities
@@ -202,12 +205,16 @@
     var ipaMap = opts.ipaMap || {};
     var releaseCountMap = opts.releaseCountMap || {};
     var platformFilter = String(opts.platform || 'all');
+    var windowDays = Math.max(0, Number(opts.windowDays) || 0);
+    var starMin = Math.max(0, Number(opts.starMin) || 0);
     var source = Array.isArray(pool) ? pool : [];
     var filtered = source.filter(function (app) {
       if (!app || !app.id) return false;
       if (!repositoryMatchesText(app, opts.text)) return false;
       if (selectedSet.size > 0 && !selectedSet.has(app.category)) return false;
       if (language !== 'all' && String(app.lang || '—').toLowerCase() !== language.toLowerCase()) return false;
+      if (windowDays > 0 && Number(app.updatedHours || 0) > windowDays * 24) return false;
+      if (starMin > 0 && Number(app.stars || 0) < starMin) return false;
       if (opts.requireRelease) {
         var count = releaseCountMap[app.id] != null ? Number(releaseCountMap[app.id]) : Number(app.releases || 0);
         if (!(count > 0)) return false;
@@ -249,8 +256,12 @@
     var cats = normaliseCategories(box.categories);
     return cats.length === 0 && String(box.language || 'all') === 'all' &&
       (!box.platform || box.platform === 'all') &&
+      (!box.windowDays || Number(box.windowDays) === 0) &&
+      (!box.starMin || Number(box.starMin) === 0) &&
       (!box.sortKey || box.sortKey === 'stars') && !box.requireRelease && !box.requireIpa && !box.hideSeen;
   }
+
+  var SEARCH_HISTORY_LIMIT = 10;
 
   function registerSearchQuery(stats, query, atMs) {
     var base = stats && typeof stats === 'object' ? stats : { total: 0, items: [] };
@@ -265,7 +276,21 @@
     }
     if (found) { found.count = (Number(found.count) || 0) + 1; found.ts = stamp; }
     else items.push({ q: q, count: 1, ts: stamp });
+    // Keep only the most recent entries; the history row never grows without bound.
+    if (items.length > SEARCH_HISTORY_LIMIT) {
+      items.sort(function (a, b) { return (Number(b.ts) || 0) - (Number(a.ts) || 0); });
+      items = items.slice(0, SEARCH_HISTORY_LIMIT);
+    }
     return { total: total, items: items };
+  }
+
+  function removeSearchQuery(stats, query) {
+    var base = stats && typeof stats === 'object' ? stats : { total: 0, items: [] };
+    var q = String(query || '').trim().toLowerCase();
+    var items = (Array.isArray(base.items) ? base.items : []).filter(function (item) {
+      return String(item && item.q || '').toLowerCase() !== q;
+    });
+    return { total: Number(base.total) || 0, items: items };
   }
 
   function mergeSearchPools(live, seeds) {
@@ -440,9 +465,11 @@
     var opt = options || {};
     var sort = opt.sort || 'stars';
     var order = opt.order || 'desc';
-    var perPage = Number(opt.perPage) || 30;
+    var perPage = Math.min(100, Math.max(1, Number(opt.perPage) || 30));
+    var page = Math.max(1, Number(opt.page) || 1);
     var url = 'https://api.github.com/search/repositories?q=' + encodeURIComponent(query) +
-      '&sort=' + encodeURIComponent(sort) + '&order=' + encodeURIComponent(order) + '&per_page=' + perPage;
+      '&sort=' + encodeURIComponent(sort) + '&order=' + encodeURIComponent(order) + '&per_page=' + perPage +
+      (page > 1 ? '&page=' + page : '');
     return Core.requestGitHub(url);
   };
 
@@ -559,24 +586,68 @@
     return Core.requestGitHub('https://api.github.com/users/' + encodeURIComponent(String(owner)) + '/repos?per_page=100&sort=updated');
   };
 
-  Core.discoveryRequest = function (kind, nowMs) {
+  /**
+   * Discovery query builder.
+   * options: { starMin, windowDays, perPage, page }
+   *   - starMin:   explicit minimum stars (0 = no star cut-off). Omitted keeps the legacy defaults.
+   *   - windowDays: extra "pushed:>Nd" recency guard for hot / rising.
+   */
+  Core.discoveryRequest = function (kind, nowMs, options) {
+    var opt = options && typeof options === 'object' ? options : null;
     var now = Number(nowMs) || Date.now();
     function daysAgo(days) { return new Date(now - days * 86400000).toISOString().slice(0, 10); }
-    if (kind === 'fresh') return { query: 'created:>' + daysAgo(45) + ' stars:>10', sort: 'stars', order: 'desc', perPage: 30 };
-    if (kind === 'updated') return { query: 'pushed:>' + daysAgo(3) + ' stars:>50', sort: 'updated', order: 'desc', perPage: 30 };
-    return { query: 'stars:>50', sort: 'stars', order: 'desc', perPage: 30 };
+    var windowDays = opt ? Math.max(0, Number(opt.windowDays) || 0) : 0;
+    var perPage = Math.min(100, Math.max(1, Number(opt && opt.perPage) || 30));
+    var page = Math.max(1, Number(opt && opt.page) || 1);
+    var starMin = opt && opt.starMin != null ? Math.max(0, Number(opt.starMin) || 0) : null;
+    var parts = [];
+    var sort = 'stars', order = 'desc';
+    if (kind === 'rising') {
+      // Young projects that already gathered real traction: recent + a sane star floor.
+      var riseMin = starMin == null ? 100 : starMin;
+      parts.push('created:>' + daysAgo(windowDays || 180));
+      if (riseMin > 0) parts.push('stars:>=' + riseMin);
+      if (riseMin <= 1000) parts.push('stars:<3000');
+      sort = 'stars';
+    } else if (kind === 'fresh') {
+      parts.push('created:>' + daysAgo(windowDays || 45));
+      var freshMin = starMin == null ? 10 : starMin;
+      if (freshMin > 0) parts.push('stars:>=' + freshMin);
+    } else if (kind === 'updated') {
+      parts.push('pushed:>' + daysAgo(windowDays || 3));
+      var updMin = starMin == null ? 50 : starMin;
+      if (updMin > 0) parts.push('stars:>=' + updMin);
+      sort = 'updated';
+    } else {
+      var hotMin = starMin == null ? 50 : starMin;
+      if (hotMin > 0) parts.push('stars:>=' + hotMin);
+      if (windowDays) parts.push('pushed:>' + daysAgo(windowDays));
+    }
+    return { query: parts.join(' '), sort: sort, order: order, perPage: perPage, page: page };
   };
 
-  Core.discover = function (kind, nowMs) {
-    var spec = Core.discoveryRequest(kind, nowMs);
-    return Core.apiSearch(spec.query, { sort: spec.sort, order: spec.order, perPage: spec.perPage }).then(function (payload) {
+  Core.discoverPage = function (kind, nowMs, options) {
+    var spec = Core.discoveryRequest(kind, nowMs, options);
+    return Core.apiSearch(spec.query, { sort: spec.sort, order: spec.order, perPage: spec.perPage, page: spec.page }).then(function (payload) {
       var items = payload && Array.isArray(payload.items) ? payload.items : [];
       var now = Number(nowMs) || Date.now();
-      return items.map(function (raw) { return Catalog.toApplicationRecord(raw, now); });
+      var total = payload && typeof payload.total_count === 'number' ? payload.total_count : items.length;
+      return {
+        items: items.map(function (raw) { return Catalog.toApplicationRecord(raw, now); }),
+        total: total,
+        page: spec.page,
+        perPage: spec.perPage,
+        hasMore: spec.page * spec.perPage < Math.min(total, 1000)
+      };
     });
   };
 
-  Core.searchRepositories = function (query, language) {
+  Core.discover = function (kind, nowMs, options) {
+    return Core.discoverPage(kind, nowMs, options).then(function (payload) { return payload.items; });
+  };
+
+  Core.searchRepositories = function (query, language, options) {
+    var opt = options || {};
     var text = String(query || '').trim();
     var reference = Catalog.parseRepositoryReference(text);
     if (reference) {
@@ -586,10 +657,87 @@
     }
     var expression = text;
     if (language && language !== 'all') expression += ' language:"' + String(language).replace(/"/g, '') + '"';
-    return Core.apiSearch(expression, { sort: 'stars', order: 'desc', perPage: 30 }).then(function (payload) {
+    return Core.apiSearch(expression, { sort: 'stars', order: 'desc', perPage: opt.perPage || 30, page: opt.page || 1 }).then(function (payload) {
       var items = payload && Array.isArray(payload.items) ? payload.items : [];
       return items.map(function (raw) { return Catalog.toApplicationRecord(raw, Core.net.now()); });
     });
+  };
+
+  function dedupeRecords(list) {
+    var seen = {};
+    var out = [];
+    (list || []).forEach(function (app) {
+      if (!app || !app.id || seen[app.id]) return;
+      seen[app.id] = true;
+      out.push(app);
+    });
+    return out;
+  }
+
+  /**
+   * Search that stays friendly to non-technical users:
+   * 1. a Chinese keyword is widened to its English aliases (download / player / proxy …);
+   * 2. spelling slips get a light suggestion instead of a dead end;
+   * 3. sparse results are re-queried against name/description/readme before giving up.
+   */
+  Core.searchRepositoriesSmart = function (query, language, options) {
+    var opt = options || {};
+    var rawText = String(query || '').trim();
+    if (!rawText) return Promise.resolve([]);
+    var reference = Catalog.parseRepositoryReference(rawText);
+    if (reference) return Core.searchRepositories(rawText, language, opt);
+    // Time / star filters become real GitHub qualifiers so the result count means something.
+    var qualifiers = '';
+    if (Number(opt.windowDays) > 0) {
+      var edge = new Date(Core.net.now() - Number(opt.windowDays) * 86400000).toISOString().slice(0, 10);
+      qualifiers += ' pushed:>=' + edge;
+    }
+    if (Number(opt.starMin) > 0) qualifiers += ' stars:>=' + Math.floor(Number(opt.starMin));
+    var aliasInfo = Catalog.expandSearchTerms(rawText);
+    var attempts = [rawText].concat(aliasInfo.aliases.slice(0, 2));
+    var chain = Promise.resolve([]);
+    attempts.forEach(function (term) {
+      chain = chain.then(function (acc) {
+        if (acc.length >= 12) return acc;
+        return Core.searchRepositories(term + qualifiers, language, opt).then(function (list) {
+          return dedupeRecords(acc.concat(list));
+        }, function () { return acc; });
+      });
+    });
+    return chain.then(function (records) {
+      if (records.length >= 6) return records;
+      var wide = rawText + ' in:name,description,readme' + qualifiers;
+      if (language && language !== 'all') wide += ' language:"' + String(language).replace(/"/g, '') + '"';
+      return Core.apiSearch(wide, { sort: 'stars', order: 'desc', perPage: opt.perPage || 30 }).then(function (payload) {
+        var items = payload && Array.isArray(payload.items) ? payload.items : [];
+        return dedupeRecords(records.concat(items.map(function (raw) { return Catalog.toApplicationRecord(raw, Core.net.now()); })));
+      }, function () { return records; });
+    });
+  };
+
+  // Typo tolerance: one edit away from a known hot word, only for 4+ characters.
+  Core.spellSuggestion = function (query) {
+    var text = String(query || '').trim().toLowerCase();
+    if (text.length < 4 || /\s/.test(text)) return '';
+    function distance(a, b) {
+      var prev = [];
+      for (var j = 0; j <= b.length; j += 1) prev[j] = j;
+      for (var i = 1; i <= a.length; i += 1) {
+        var cur = [i];
+        for (var k = 1; k <= b.length; k += 1) {
+          cur[k] = Math.min(prev[k] + 1, cur[k - 1] + 1, prev[k - 1] + (a[i - 1] === b[k - 1] ? 0 : 1));
+        }
+        prev = cur;
+      }
+      return prev[b.length];
+    }
+    var candidates = SPELL_WORDS;
+    for (var c = 0; c < candidates.length; c += 1) {
+      var word = String(candidates[c]).toLowerCase();
+      if (!word || word === text) continue;
+      if (distance(text, word) === 1) return word;
+    }
+    return '';
   };
 
   Core.fetchReadmeDocument = function (app, options) {
@@ -1449,6 +1597,8 @@
   Core.nextSortKey = nextSortKey;
   Core.searchFiltersAreDefault = searchFiltersAreDefault;
   Core.registerSearchQuery = registerSearchQuery;
+  Core.removeSearchQuery = removeSearchQuery;
+  Core.SEARCH_HISTORY_LIMIT = SEARCH_HISTORY_LIMIT;
   Core.mergeSearchPools = mergeSearchPools;
   Core.languagesAcross = languagesAcross;
   Core.normaliseCategories = normaliseCategories;
@@ -1468,9 +1618,13 @@
     view: 'discover', source: 'boot', onboarded: false,
     theme: 'dark', accent: 'blue', font: 'normal', layout: 'list',
     autoReadme: true, autoCheckFavorites: false,
-    feedKind: 'hot', discoverCategory: 'all', feedLoading: {}, feedTickets: {}, feedSource: {}, discovery: { hot: null, fresh: null, updated: null }, categoryFallback: {},
+    feedKind: 'hot', discoverCategory: 'all', feedLoading: {}, feedTickets: {}, feedSource: {},
+    discovery: { hot: null, fresh: null, updated: null, rising: null },
+    discoveryMeta: {}, feedMoreLoading: {}, filterTarget: 'search',
+    feedFilter: { windowDays: 0, starMin: 0 },
+    categoryFallback: {},
     known: new Map(),
-    search: { query: '', categories: new Set(), language: 'all', sortKey: 'stars', platform: 'all', requireRelease: false, requireIpa: false, hideSeen: false, pool: null, onlineQuery: '', onlineLanguage: 'all', loading: false, ticket: 0 },
+    search: { query: '', categories: new Set(), language: 'all', sortKey: 'stars', platform: 'all', requireRelease: false, requireIpa: false, hideSeen: false, pool: null, onlineQuery: '', onlineLanguage: 'all', loading: false, ticket: 0, timeWindowDays: 0, starMin: 0, page: 0, total: 0, hasMore: false, moreLoading: false, spell: '' },
     favorites: new Set(), favoriteUpdates: new Set(), favChecking: false, hydrated: new Set(),
     recent: [], seen: {}, tags: { seen: {}, latest: {} }, ipaResults: {}, releaseCounts: {}, platformResults: {},
     releasesCache: {}, readmeCache: {}, searchStats: { total: 0, items: [] }, searched: [],
@@ -1536,9 +1690,25 @@
     Core.setMirrorOverride(memory.mirror || '');
     runtime.update.dismissedDay = readRaw(STORAGE_KEYS.updateDismissed) || '';
 
+    var feedPrefs = readJson(STORAGE_KEYS.feedFilters, null);
+    if (feedPrefs && typeof feedPrefs === 'object') {
+      runtime.feedFilter.windowDays = Math.max(0, Number(feedPrefs.windowDays) || 0);
+    }
+    var searchPrefs = readJson(STORAGE_KEYS.searchFilters, null);
+    if (searchPrefs && typeof searchPrefs === 'object') {
+      runtime.search.timeWindowDays = Math.max(0, Number(searchPrefs.windowDays) || 0);
+    }
+
     (Catalog.SEED_CATALOG || []).forEach(function (app) { runtime.known.set(app.id, app); });
     runtime.recent.forEach(function (app) { runtime.known.set(app.id, app); });
     updateFavoriteBadgesFromTags();
+  }
+
+  function persistFilters() {
+    // Only the time window survives a relaunch; the star floor stays a per-session choice
+    // so a forgotten filter can never hide everything from the user.
+    writeJson(STORAGE_KEYS.feedFilters, { windowDays: Number(runtime.feedFilter.windowDays) || 0 });
+    writeJson(STORAGE_KEYS.searchFilters, { windowDays: Number(runtime.search.timeWindowDays) || 0 });
   }
 
   function updateFavoriteBadgesFromTags() {
@@ -1737,9 +1907,13 @@
       var ticket = (runtime.feedTickets[kind] || 0) + 1;
       runtime.feedTickets[kind] = ticket;
       if (runtime.view === 'discover' && runtime.feedKind === kind) paintDiscover();
-      return Core.discover(kind).then(function (apps) {
-        if (runtime.feedTickets[kind] !== ticket) return apps;
+      return Core.discoverPage(kind, Date.now(), {
+        starMin: Number(runtime.feedFilter.starMin) > 0 ? Number(runtime.feedFilter.starMin) : null, windowDays: runtime.feedFilter.windowDays, perPage: 30, page: 1
+      }).then(function (payload) {
+        if (runtime.feedTickets[kind] !== ticket) return runtime.discovery[kind] || [];
+        var apps = payload.items || [];
         runtime.discovery[kind] = apps.length ? apps : offlineFallback(kind);
+        runtime.discoveryMeta[kind] = { total: apps.length ? payload.total : apps.length, page: 1, hasMore: !!payload.hasMore };
         runtime.feedSource[kind] = apps.length ? 'live' : 'offline';
         runtime.source = runtime.feedSource[kind];
         apps.forEach(function (app) { runtime.known.set(app.id, app); });
@@ -1749,6 +1923,7 @@
       }, function () {
         if (runtime.feedTickets[kind] !== ticket) return offlineFallback(kind);
         runtime.discovery[kind] = offlineFallback(kind);
+        runtime.discoveryMeta[kind] = { total: runtime.discovery[kind].length, page: 1, hasMore: false };
         runtime.feedSource[kind] = 'offline';
         runtime.source = 'offline';
         runtime.feedLoading[kind] = false;
@@ -1759,19 +1934,72 @@
     return Promise.resolve(runtime.discovery[kind]);
   }
 
-  function combinedDiscoverPool() {
-    var live = []
-      .concat(runtime.discovery.hot || [], runtime.discovery.fresh || [], runtime.discovery.updated || [], runtime.recent || []);
-    Object.keys(runtime.categoryFallback || {}).forEach(function (key) {
-      live = live.concat(runtime.categoryFallback[key] || []);
+  function loadMoreFeed() {
+    var kind = runtime.feedKind;
+    var meta = runtime.discoveryMeta[kind];
+    if (runtime.feedMoreLoading[kind] || !meta || !meta.hasMore) return;
+    runtime.feedMoreLoading[kind] = true;
+    paintDiscover();
+    Core.discoverPage(kind, Date.now(), {
+      starMin: Number(runtime.feedFilter.starMin) > 0 ? Number(runtime.feedFilter.starMin) : null, windowDays: runtime.feedFilter.windowDays, perPage: 30, page: (Number(meta.page) || 1) + 1
+    }).then(function (payload) {
+      var existing = runtime.discovery[kind] || [];
+      var seen = {};
+      existing.forEach(function (app) { seen[app.id] = true; });
+      var merged = existing.slice();
+      (payload.items || []).forEach(function (app) {
+        if (seen[app.id]) return;
+        seen[app.id] = true;
+        merged.push(app);
+        runtime.known.set(app.id, app);
+      });
+      runtime.discovery[kind] = merged;
+      runtime.discoveryMeta[kind] = { total: payload.total, page: (Number(meta.page) || 1) + 1, hasMore: !!payload.hasMore };
+      runtime.feedMoreLoading[kind] = false;
+      if (runtime.view === 'discover') paintDiscover();
+    }, function () {
+      runtime.feedMoreLoading[kind] = false;
+      showToast('加载更多失败，稍后再试');
+      if (runtime.view === 'discover') paintDiscover();
     });
-    return mergeSearchPools(live, Catalog.SEED_CATALOG);
+  }
+
+  // Re-query the active feed after a time / star filter change.
+  function refreshFeed() {
+    runtime.discovery[runtime.feedKind] = null;
+    runtime.discoveryMeta[runtime.feedKind] = null;
+    loadDiscovery(runtime.feedKind, true);
+    paintDiscover();
+  }
+
+  function discoverPoolFor(kind) {
+    var ordered = kind === 'fresh' ? ['fresh', 'hot'] : (kind === 'updated' ? ['updated', 'hot'] : [kind, 'hot']);
+    for (var i = 0; i < ordered.length; i += 1) {
+      var pool = runtime.discovery[ordered[i]];
+      if (pool && pool.length) return pool.slice();
+    }
+    return offlineFallback(kind);
   }
 
   function discoverListForDisplay() {
-    var apps = combinedDiscoverPool();
-    if (runtime.discoverCategory !== 'all') apps = apps.filter(function (app) { return app.category === runtime.discoverCategory; });
+    var kind = runtime.feedKind;
+    var apps = discoverPoolFor(kind);
+    if (runtime.discoverCategory !== 'all') {
+      apps = apps.filter(function (app) { return app.category === runtime.discoverCategory; });
+      (runtime.categoryFallback[runtime.discoverCategory] || []).forEach(function (app) {
+        apps.push(app);
+      });
+      apps = dedupeRecords(apps);
+    }
+    var windowDays = Number(runtime.feedFilter.windowDays) || 0;
+    var starMin = Number(runtime.feedFilter.starMin) || 0;
+    if (windowDays > 0) apps = apps.filter(function (app) { return Number(app.updatedHours || 0) <= windowDays * 24; });
+    if (starMin > 0) apps = apps.filter(function (app) { return Number(app.stars || 0) >= starMin; });
     return apps.slice().sort(function (a, b) {
+      if (kind === 'fresh' || kind === 'updated') {
+        var recency = (Number(a.updatedHours) || 0) - (Number(b.updatedHours) || 0);
+        if (recency !== 0) return recency;
+      }
       var delta = (Number(b.stars) || 0) - (Number(a.stars) || 0);
       if (delta !== 0) return delta;
       return String(a.name || '').localeCompare(String(b.name || ''), 'en', { sensitivity: 'base' });
@@ -1805,6 +2033,13 @@
       '<button type="button" class="st-welcome-btn" data-act="dismiss-onboard">知道了</button></div>';
   }
 
+  function timeChipsHtml(activeDays, act) {
+    return Catalog.TIME_WINDOWS.map(function (win) {
+      var on = Number(activeDays) === Number(win.days);
+      return '<button type="button" class="st-chip' + (on ? ' is-on' : '') + '" data-act="' + act + '" data-days="' + win.days + '" aria-pressed="' + on + '">' + escapeHtml(win.label) + '</button>';
+    }).join('');
+  }
+
   function paintDiscover() {
     var section = byId('viewDiscover');
     if (!section) return;
@@ -1832,17 +2067,37 @@
         return '<button type="button" class="st-chip' + (on ? ' is-on' : '') + '" data-act="discover-category" data-key="' + cat.key + '" aria-pressed="' + on + '">' + escapeHtml(cat.label) + '</button>';
       }).join('');
     }
+    var timeRail = byId('discoverFilters');
+    if (timeRail) {
+      timeRail.innerHTML = '<span class="st-rail-label">更新</span>' + timeChipsHtml(runtime.feedFilter.windowDays, 'feed-time') +
+        '<button type="button" class="st-chip' + (Number(runtime.feedFilter.starMin) > 0 ? ' is-on' : '') + '" data-act="open-layer" data-layer="filterLayer" data-target="feed">星标' +
+        (Number(runtime.feedFilter.starMin) > 0 ? ' ' + Catalog.compactNumber(runtime.feedFilter.starMin) + '+' : '更多') + '</button>';
+    }
     var feed = byId('feedSlot');
     if (!feed) return;
     feed.classList.toggle('is-grid', runtime.layout === 'grid');
     if (runtime.feedLoading[runtime.feedKind]) { feed.innerHTML = skeletonCardsHtml(3); return; }
     var apps = discoverListForDisplay();
+    var moreHost = byId('feedMore');
     if (!apps.length) {
       ensureCategoryFallback();
-      feed.innerHTML = emptyStateHtml('🛰️', '这个分类暂时没有内容', '正在为你联网查找，或稍后刷新。');
+      feed.innerHTML = emptyStateHtml('🛰️', '这个筛选下暂时没有内容', '换一个时间档或分类试试。');
+      if (moreHost) moreHost.innerHTML = '';
       return;
     }
     feed.innerHTML = apps.map(function (app) { return appCardHtml(app); }).join('');
+    if (moreHost) {
+      var meta = runtime.discoveryMeta[runtime.feedKind];
+      if (runtime.feedMoreLoading[runtime.feedKind]) {
+        moreHost.innerHTML = '<button type="button" class="st-more-btn" disabled>正在加载…</button>';
+      } else if (meta && meta.hasMore) {
+        moreHost.innerHTML = '<button type="button" class="st-more-btn" data-act="feed-more">加载更多 · 已显示 ' + apps.length + ' / 共 ' + escapeHtml(Catalog.compactNumber(meta.total)) + '</button>';
+      } else if (meta && meta.total > apps.length) {
+        moreHost.innerHTML = '<p class="st-more-done">已显示 ' + apps.length + ' 个 · 这就是全部了</p>';
+      } else {
+        moreHost.innerHTML = '';
+      }
+    }
   }
 
   // ─────────────────────────────────────────────────────────────────────────────────────────────
@@ -1855,23 +2110,94 @@
   }
 
   function currentSearchResults() {
-    var pool = runtime.search.pool !== null ? runtime.search.pool : localSearchUniverse();
+    var s = runtime.search;
+    var pool = s.pool !== null ? s.pool : localSearchUniverse();
     return filterSearchPool(pool, {
-      text: runtime.search.query, categories: runtime.search.categories, language: runtime.search.language,
-      sortKey: runtime.search.sortKey, requireRelease: runtime.search.requireRelease, requireIpa: runtime.search.requireIpa,
-      hideSeen: runtime.search.hideSeen, platform: runtime.search.platform, seenMap: runtime.seen, ipaMap: runtime.ipaResults, releaseCountMap: runtime.releaseCounts, platformMap: runtime.platformResults
+      text: s.query, categories: s.categories, language: s.language,
+      sortKey: s.sortKey, requireRelease: s.requireRelease, requireIpa: s.requireIpa,
+      hideSeen: s.hideSeen, platform: s.platform, windowDays: s.timeWindowDays, starMin: s.starMin,
+      seenMap: runtime.seen, ipaMap: runtime.ipaResults, releaseCountMap: runtime.releaseCounts, platformMap: runtime.platformResults
     });
   }
 
+  function historyItems() {
+    return (runtime.searchStats.items || []).slice()
+      .sort(function (a, b) { return (Number(b.ts) || 0) - (Number(a.ts) || 0); })
+      .slice(0, Core.SEARCH_HISTORY_LIMIT);
+  }
+
+  // Hints derived from the topics of favourited apps: still useful, never a hard-coded list.
+  function favouriteTopicHints() {
+    var counts = {};
+    runtime.favorites.forEach(function (id) {
+      var app = runtime.known.get(id);
+      if (!app) return;
+      (app.topics || []).slice(0, 3).forEach(function (topic) {
+        var t = String(topic || '').trim();
+        if (t.length > 2 && t.length < 18) counts[t] = (counts[t] || 0) + 1;
+      });
+    });
+    return Object.keys(counts).sort(function (a, b) { return counts[b] - counts[a]; }).slice(0, 3);
+  }
+
   function suggestionHtml() {
-    if (runtime.search.query.trim() !== '') return '';
-    var items = runtime.searchStats.items.slice().sort(function (a, b) { return (Number(b.ts) || 0) - (Number(a.ts) || 0); }).slice(0, 6);
-    var history = items.length ? '<div class="st-suggest-row"><span class="st-suggest-label">最近搜索：</span>' +
-      items.map(function (item) { return '<button type="button" class="st-suggest-word" data-act="use-suggestion" data-q="' + escapeAttr(item.q) + '">' + escapeHtml(item.q) + '</button>'; }).join('') + '</div>' : '';
-    var hot = '<div class="st-suggest-row"><span class="st-suggest-label">试试：</span>' +
-      SEARCH_HOT_WORDS.map(function (word) { return '<button type="button" class="st-suggest-word" data-act="use-suggestion" data-q="' + escapeAttr(word) + '">' + escapeHtml(word) + '</button>'; }).join('') + '</div>';
-    var statLine = runtime.searchStats.total > 0 ? '<div class="st-suggest-stats">已累计搜索 ' + runtime.searchStats.total + ' 次</div>' : '';
-    return '<div class="st-suggest">' + history + hot + statLine + '</div>';
+    var s = runtime.search;
+    var q = s.query.trim();
+    if (q) {
+      // Typing: local prefix matches only, so no network request is spent on suggestions.
+      var lower = q.toLowerCase();
+      var hits = localSearchUniverse().filter(function (app) {
+        return String(app.name || '').toLowerCase().indexOf(lower) === 0 ||
+          String(app.repo || '').toLowerCase().indexOf(lower) === 0 ||
+          String(app.id || '').toLowerCase().indexOf(lower) !== -1;
+      }).slice(0, 5);
+      if (!hits.length) return '';
+      return '<div class="st-suggest">' + hits.map(function (app) {
+        return '<button type="button" class="st-suggest-word st-suggest-hit" data-act="use-suggestion" data-q="' + escapeAttr(app.name || app.id) + '">' +
+          escapeHtml(app.name || app.id) + '<small>' + escapeHtml(app.owner) + '/' + escapeHtml(app.repo) + '</small></button>';
+      }).join('') + '</div>';
+    }
+    var items = historyItems();
+    var history = items.length ? '<div class="st-suggest-row st-suggest-history"><span class="st-suggest-label">最近搜索</span>' +
+      '<button type="button" class="st-suggest-clear" data-act="clear-suggestions">清空</button></div><div class="st-suggest-chips">' +
+      items.map(function (item) {
+        return '<span class="st-suggest-chip"><button type="button" class="st-suggest-word" data-act="use-suggestion" data-q="' + escapeAttr(item.q) + '">' + escapeHtml(item.q) + '</button>' +
+          '<button type="button" class="st-suggest-drop" data-act="drop-suggestion" data-q="' + escapeAttr(item.q) + '" aria-label="删除这条记录">✕</button></span>';
+      }).join('') + '</div>' : '';
+    var hints = favouriteTopicHints();
+    var guesses = hints.length ? hints : SEARCH_HOT_WORDS.slice(0, 4);
+    var guessRow = '<div class="st-suggest-row"><span class="st-suggest-label">' + (hints.length ? '猜你想搜' : '热门试试') + '</span></div><div class="st-suggest-chips">' +
+      guesses.map(function (word) { return '<button type="button" class="st-suggest-word" data-act="use-suggestion" data-q="' + escapeAttr(word) + '">' + escapeHtml(word) + '</button>'; }).join('') + '</div>';
+    return '<div class="st-suggest">' + history + guessRow + '</div>';
+  }
+
+  // The "更多筛选" sheet is shared: discover uses it for its star floor, search for all filters.
+  function renderFilterSheet() {
+    var target = runtime.filterTarget === 'feed' ? 'feed' : 'search';
+    var s = runtime.search;
+    var starMin = target === 'feed' ? Number(runtime.feedFilter.starMin) || 0 : Number(s.starMin) || 0;
+    var starsMount = byId('filterStars');
+    if (starsMount) {
+      starsMount.innerHTML = Catalog.STAR_TIERS.map(function (tier) {
+        var on = Number(starMin) === Number(tier.min);
+        return '<button type="button" class="st-chip' + (on ? ' is-on' : '') + '" data-act="search-stars" data-min="' + tier.min + '" aria-pressed="' + on + '">' +
+          (tier.min === 0 ? '不限' : tier.label) + '</button>';
+      }).join('');
+    }
+    var platMount = byId('filterPlatforms');
+    if (platMount) {
+      var platformTabs = [['all', '全部'], ['windows', 'Windows'], ['macos', 'macOS'], ['android', 'Android'], ['ios', 'iOS'], ['linux', 'Linux'], ['source', '源码']];
+      platMount.innerHTML = platformTabs.map(function (tab) {
+        var on = s.platform === tab[0];
+        return '<button type="button" class="st-chip' + (on ? ' is-on' : '') + '" data-act="search-platform" data-platform="' + tab[0] + '" aria-pressed="' + on + '">' + tab[1] + '</button>';
+      }).join('');
+      if (platMount.parentElement) platMount.parentElement.hidden = target === 'feed';
+    }
+    var extraMount = byId('filterExtras');
+    if (extraMount) {
+      extraMount.innerHTML = '<button type="button" class="st-chip' + (s.hideSeen ? ' is-on' : '') + '" data-act="search-flag" data-flag="seen" aria-pressed="' + s.hideSeen + '">隐藏已看</button>';
+      if (extraMount.parentElement) extraMount.parentElement.hidden = target === 'feed';
+    }
   }
 
   function renderSearch() {
@@ -1886,60 +2212,61 @@
       }).join('');
       catMount.innerHTML = html;
     }
-    var langMount = byId('searchLanguages');
-    if (langMount) {
-      var langs = languagesAcross([Catalog.SEED_CATALOG, runtime.discovery.hot || [], runtime.discovery.fresh || [], runtime.discovery.updated || [], s.pool || []]);
-      langMount.innerHTML = '<button type="button" class="st-chip' + (s.language === 'all' ? ' is-on' : '') + '" data-act="search-language" data-lang="all">所有语言</button>' +
-        langs.map(function (lang) {
-          var on = s.language === lang;
-          return '<button type="button" class="st-chip' + (on ? ' is-on' : '') + '" data-act="search-language" data-lang="' + escapeAttr(lang) + '">' + escapeHtml(lang) + '</button>';
-        }).join('');
-    }
+    var timeMount = byId('searchTime');
+    if (timeMount) timeMount.innerHTML = '<span class="st-rail-label">更新</span>' + timeChipsHtml(s.timeWindowDays, 'search-time');
     var sortMount = byId('searchSorts');
+    var flagMount = byId('searchFlags');
+    if (flagMount) flagMount.innerHTML = '';
     if (sortMount) {
       var sorts = [['stars', '星标最多'], ['updated', '最近更新'], ['name', '按名称']];
-      sortMount.innerHTML = sorts.map(function (pair) {
+      var sortChips = sorts.map(function (pair) {
         var on = s.sortKey === pair[0];
         return '<button type="button" class="st-chip' + (on ? ' is-on' : '') + '" data-act="search-sort" data-sort="' + pair[0] + '" aria-pressed="' + on + '">' + pair[1] + '</button>';
       }).join('');
+      var activeFilters = 0;
+      if (s.platform !== 'all') activeFilters += 1;
+      if (Number(s.starMin) > 0) activeFilters += 1;
+      if (s.hideSeen) activeFilters += 1;
+      sortMount.innerHTML = sortChips + '<button type="button" class="st-chip st-chip-more' + (activeFilters ? ' is-on' : '') + '" data-act="open-layer" data-layer="filterLayer" data-target="search">更多筛选' +
+        (activeFilters ? ' · ' + activeFilters : '') + '</button>';
     }
-    var flagMount = byId('searchFlags');
-    if (flagMount) {
-      var platformTabs = [
-        ['windows', 'Windows'], ['macos', 'macOS'], ['android', 'Android'],
-        ['ios', 'iOS'], ['linux', 'Linux'], ['source', '源码']
-      ];
-      var chips = platformTabs.map(function (tab) {
-        var on = s.platform === tab[0];
-        return '<button type="button" class="st-chip' + (on ? ' is-on' : '') + '" data-act="search-platform" data-platform="' + tab[0] + '" aria-pressed="' + on + '">' + tab[1] + '</button>';
-      }).join('');
-      chips += '<button type="button" class="st-chip' + (s.hideSeen ? ' is-on' : '') + '" data-act="search-flag" data-flag="seen" aria-pressed="' + s.hideSeen + '">隐藏已看</button>';
-      flagMount.innerHTML = chips;
-    }
+    renderFilterSheet();
     var suggestMount = byId('suggestMount');
     if (suggestMount) suggestMount.innerHTML = suggestionHtml();
     var resetBtn = byId('queryReset');
     if (resetBtn) resetBtn.hidden = searchFiltersAreDefault(s);
 
-    var meta = byId('queryMeta');
     var results = currentSearchResults();
+    var hasQuery = s.query.trim() !== '';
+    var hasFilter = !searchFiltersAreDefault(s);
+    var meta = byId('queryMeta');
     if (meta) {
       var text;
       if (s.loading) text = '<span class="st-mini-spin"></span>正在搜索 GitHub…';
+      else if (!hasQuery && !hasFilter) text = '输入关键词开始搜索';
       else {
-        var origin = s.pool !== null ? 'GitHub 实时' : (runtime.source === 'offline' ? '内置精选' : '本地匹配');
-        text = origin + ' · 共 ' + results.length + ' 个结果';
+        var origin = s.pool !== null ? 'GitHub 实时' : '本地匹配';
+        text = origin + ' · ' + (s.pool !== null ? '已加载 ' + results.length + ' 个' : '共 ' + results.length + ' 个') + (hasFilter ? '（已筛选）' : '');
       }
       meta.innerHTML = '<span class="st-meta-text">' + text + '</span>';
     }
     var mount = byId('searchResults');
     if (!mount) return;
+    var moreHost = byId('searchMore');
+    if (moreHost) moreHost.innerHTML = '';
     if (s.loading) { mount.innerHTML = skeletonCardsHtml(2); return; }
+    if (!hasQuery && !hasFilter) { mount.innerHTML = ''; return; }
     if (!results.length) {
-      mount.innerHTML = s.query.trim() ? emptyStateHtml('🔍', '没有找到匹配的应用', '换个关键词，或点击「重置筛选」放宽条件。') : emptyStateHtml('⌨️', '输入关键词搜索所有应用', '也可以输入 owner/repo 直接查找仓库。');
+      var spell = hasQuery ? Core.spellSuggestion(s.query) : '';
+      var spellHtml = spell ? '<button type="button" class="st-empty-suggest" data-act="use-suggestion" data-q="' + escapeAttr(spell) + '">你是不是要找 “' + escapeHtml(spell) + '”</button>' : '';
+      mount.innerHTML = emptyStateHtml('🔍', hasQuery ? '没有找到匹配的应用' : '这个筛选下没有内容', hasQuery ? '换个关键词，或放宽筛选条件。' : '试试「重置筛选」。') + spellHtml;
       return;
     }
     mount.innerHTML = results.map(function (app) { return appCardHtml(app); }).join('');
+    if (moreHost && s.pool !== null && hasQuery) {
+      if (s.moreLoading) moreHost.innerHTML = '<button type="button" class="st-more-btn" disabled>正在加载…</button>';
+      else if (s.hasMore) moreHost.innerHTML = '<button type="button" class="st-more-btn" data-act="search-more">加载更多</button>';
+    }
   }
 
   function recordSearch(query) {
@@ -1951,6 +2278,26 @@
     writeJson(STORAGE_KEYS.searched, runtime.searched);
   }
 
+  function dropSearchQuery(query) {
+    var q = String(query || '').trim();
+    if (!q) return;
+    runtime.searchStats = removeSearchQuery(runtime.searchStats, q);
+    writeJson(STORAGE_KEYS.searchStats, runtime.searchStats);
+    runtime.searched = runtime.searched.filter(function (x) { return String(x).toLowerCase() !== q.toLowerCase(); });
+    writeJson(STORAGE_KEYS.searched, runtime.searched);
+    renderSearch();
+    showToast('已删除这条搜索记录');
+  }
+
+  function clearSearchSuggestions() {
+    runtime.searchStats = { total: runtime.searchStats.total || 0, items: [] };
+    writeJson(STORAGE_KEYS.searchStats, runtime.searchStats);
+    runtime.searched = [];
+    writeJson(STORAGE_KEYS.searched, runtime.searched);
+    renderSearch();
+    showToast('已清空最近搜索');
+  }
+
   async function executeOnlineSearch(query, language, shouldRecord) {
     var q = String(query || '').trim();
     var s = runtime.search;
@@ -1958,6 +2305,7 @@
     s.ticket = ticket;
     s.onlineQuery = q;
     s.onlineLanguage = language || 'all';
+    s.page = 0; s.total = 0; s.hasMore = false; s.moreLoading = false;
     if (shouldRecord) recordSearch(q);
     var reference = Catalog.parseRepositoryReference(q);
     if (q.length < 2 && !reference) {
@@ -1969,10 +2317,13 @@
     s.pool = null;
     if (runtime.view === 'search') renderSearch();
     try {
-      var records = await Core.searchRepositories(q, language);
+      var records = await Core.searchRepositoriesSmart(q, language, { perPage: 30, windowDays: Number(s.timeWindowDays) || 0, starMin: Number(s.starMin) || 0 });
       if (s.ticket !== ticket) return;
       s.pool = records;
       s.loading = false;
+      s.page = 1;
+      s.total = records.length;
+      s.hasMore = records.length >= 30;
       runtime.source = 'live';
       records.forEach(function (app) { runtime.known.set(app.id, app); });
       if (runtime.view === 'search') { paintSourceBadge(); renderSearch(); }
@@ -1980,9 +2331,39 @@
       if (s.ticket !== ticket) return;
       s.loading = false;
       s.pool = null;
+      s.hasMore = false;
       showToast('GitHub 搜索失败，已显示本地匹配结果');
       if (runtime.view === 'search') renderSearch();
     }
+  }
+
+  function loadMoreSearch() {
+    var s = runtime.search;
+    if (s.moreLoading || !s.hasMore || !s.onlineQuery) return;
+    s.moreLoading = true;
+    renderSearch();
+    var nextPage = (Number(s.page) || 1) + 1;
+    var nextQuery = s.onlineQuery;
+    if (Number(s.timeWindowDays) > 0) {
+      nextQuery += ' pushed:>=' + new Date(Date.now() - Number(s.timeWindowDays) * 86400000).toISOString().slice(0, 10);
+    }
+    if (Number(s.starMin) > 0) nextQuery += ' stars:>=' + Math.floor(Number(s.starMin));
+    Core.searchRepositories(nextQuery, s.onlineLanguage, { perPage: 30, page: nextPage }).then(function (records) {
+      var existing = s.pool || [];
+      var merged = dedupeRecords(existing.concat(records));
+      s.pool = merged;
+      s.page = nextPage;
+      s.total = merged.length;
+      s.hasMore = records.length >= 30;
+      s.moreLoading = false;
+      records.forEach(function (app) { runtime.known.set(app.id, app); });
+      if (runtime.view === 'search') renderSearch();
+    }, function () {
+      s.moreLoading = false;
+      s.hasMore = false;
+      showToast('加载更多失败，稍后再试');
+      if (runtime.view === 'search') renderSearch();
+    });
   }
 
   function onSearchInput(value) {
@@ -1992,6 +2373,7 @@
     s.pool = null;
     s.onlineQuery = '';
     s.loading = false;
+    s.page = 0; s.total = 0; s.hasMore = false; s.moreLoading = false;
     var side = byId('sideSearchInput');
     if (side && side.value !== value) side.value = value;
     if (runtime.view === 'search') renderSearch();
@@ -3103,7 +3485,7 @@
     if (name === 'discover') {
       paintSourceBadge();
       paintDiscover();
-      if (!runtime.discovery[runtime.feedKind]) loadDiscovery(runtime.feedKind, false);
+      if (!runtime.discovery[runtime.feedKind] && !runtime.feedLoading[runtime.feedKind]) loadDiscovery(runtime.feedKind, false);
     } else if (name === 'search') {
       syncSearchInput();
       renderSearch();
@@ -3230,6 +3612,46 @@
         runtime.discoverCategory = hit.getAttribute('data-key') || 'all';
         paintDiscover();
         break;
+      case 'feed-time':
+        var feedDays = Number(hit.getAttribute('data-days')) || 0;
+        if (Number(runtime.feedFilter.windowDays) === feedDays) break;
+        runtime.feedFilter.windowDays = feedDays;
+        persistFilters();
+        refreshFeed();
+        break;
+      case 'feed-more': loadMoreFeed(); break;
+      case 'open-layer':
+        runtime.filterTarget = hit.getAttribute('data-target') === 'feed' ? 'feed' : 'search';
+        renderFilterSheet();
+        openLayer(hit.getAttribute('data-layer') || 'filterLayer');
+        break;
+      case 'search-time': {
+        var sDays = Number(hit.getAttribute('data-days')) || 0;
+        if (Number(s.timeWindowDays) === sDays) break;
+        s.timeWindowDays = sDays;
+        persistFilters();
+        if (s.pool !== null && s.onlineQuery) executeOnlineSearch(s.onlineQuery, s.language, false);
+        else renderSearch();
+        break;
+      }
+      case 'search-stars': {
+        var minStars = Number(hit.getAttribute('data-min')) || 0;
+        if (runtime.filterTarget === 'feed') {
+          runtime.feedFilter.starMin = Number(runtime.feedFilter.starMin) === minStars ? 0 : minStars;
+          persistFilters();
+          renderFilterSheet();
+          refreshFeed();
+        } else {
+          s.starMin = Number(s.starMin) === minStars ? 0 : minStars;
+          persistFilters();
+          if (s.pool !== null && s.onlineQuery) executeOnlineSearch(s.onlineQuery, s.language, false);
+          else renderSearch();
+        }
+        break;
+      }
+      case 'search-more': loadMoreSearch(); break;
+      case 'drop-suggestion': dropSearchQuery(hit.getAttribute('data-q') || ''); break;
+      case 'clear-suggestions': clearSearchSuggestions(); break;
       case 'open-detail': openDetail(id); break;
       case 'toggle-fav': toggleFavorite(id); break;
       case 'open-url': launchOutsideBrowser(hit.getAttribute('data-url')); break;
@@ -3265,9 +3687,19 @@
         renderSearch();
         break;
       case 'search-reset':
+        if (runtime.filterTarget === 'feed') {
+          runtime.feedFilter.windowDays = 0;
+          runtime.feedFilter.starMin = 0;
+          persistFilters();
+          renderFilterSheet();
+          refreshFeed();
+          break;
+        }
         var previousLanguage = s.language;
         s.categories.clear(); s.language = 'all'; s.sortKey = 'stars'; s.platform = 'all';
         s.requireRelease = false; s.requireIpa = false; s.hideSeen = false;
+        s.timeWindowDays = 0; s.starMin = 0;
+        persistFilters();
         if (s.pool !== null && s.onlineQuery && previousLanguage !== 'all') executeOnlineSearch(s.onlineQuery, 'all', false);
         else renderSearch();
         break;
