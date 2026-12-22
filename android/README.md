@@ -1,17 +1,17 @@
 # StarScout Android
 
-StarScout 的 Android 移植版，与 iOS 版 **1.1.7** 共用同一套 Web 资产。
+StarScout 的 Android 手机 / 平板壳，与主端共用同一套 Web 资产。
 
 - 包名：`com.starscout.app`
-- 版本：`1.1.7`（versionCode 9）
+- 版本：`1.0.1`（versionCode 1）
 - minSdk 26 / targetSdk 35
 - ABI：`armeabi-v7a` + `arm64-v8a`
 - 适配：手机 / 平板，竖屏 / 横屏
 - 安装包：universal，双 ABI 合一（体积以实际产物为准）
 
-## 与 iOS 版的关系
+## 与主端 Web 资产的关系
 
-Web 层（`app.js`、`data.js`、`index.html`、`styles.css`、`manifest.json`、`icons/`）**不复制进本目录**，构建前由 `syncIosAssets` 任务从仓库根目录的 `StarScout/Web` 逐字节同步，因此永远不会与 iOS 版漂移。
+Web 层（`app.js`、`data.js`、`index.html`、`styles.css`、`manifest.json`、`icons/`）**不复制进本目录**，构建前由 `syncIosAssets` 任务从仓库根目录的 `StarScout/Web` 逐字节同步，因此永远不会与主端 Web 资产漂移。
 
 平台差异全部在原生侧消化：
 
