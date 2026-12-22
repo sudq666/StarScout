@@ -1,5 +1,5 @@
 /*
- * StarScout 1.1.5 — clean-room browser layer.
+ * StarScout 1.0.1 — clean-room browser layer.
  *
  * Original implementation authored from the 2026-12-20 rewrite brief, product screenshots and
  * black-box behaviour notes. No older StarScout web code or third-party project code is reused.
@@ -2900,7 +2900,7 @@
       '</div>' +
       '<h4 class="st-group-label">关于</h4>' +
       '<div class="st-about-card"><img src="icons/icon-152.png" alt="StarScout 星空猫图标" width="66" height="66">' +
-        '<div class="st-about-copy"><strong>StarScout · iOS 版</strong><em>' + escapeHtml(Catalog.RELEASE.label) + '</em>' +
+        '<div class="st-about-copy"><strong>StarScout</strong><em>' + escapeHtml(Catalog.RELEASE.label) + '</em>' +
         '<p>一款只读的开源应用浏览工具，帮你发现 GitHub 上的优质开源项目。</p><small>Clean-Room 全新实现 · MIT License</small></div>' +
       '</div>';
   }

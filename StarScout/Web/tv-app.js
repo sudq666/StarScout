@@ -60,6 +60,38 @@
     font: readStore('ss_tv_font', 'normal')
   };
 
+  /* ── 九宫格分页：每屏 9 条（3×3），按列表 slot 独立记页 ────────────────── */
+  var PAGE_SIZE = 9;
+  var pageMap = {};   // slotId -> 当前页码
+  var pgMap = {};     // slotId -> { pages, list }
+  var SLOT_RENDER = { feedSlot: 'discover', searchResults: 'search', favList: 'favs', recentList: 'recent' };
+
+  function resetPage(slotId) { pageMap[slotId] = 0; }
+  function renderPageIndicator(el, pages, page) {
+    var ind = el.parentElement && el.parentElement.querySelector('.st-page-indicator');
+    if (!ind) return;
+    if (pages <= 1) { ind.innerHTML = ''; return; }
+    var dots = '';
+    for (var i = 0; i < pages; i++) dots += '<span class="st-page-dot' + (i === page ? ' is-on' : '') + '"></span>';
+    ind.innerHTML = dots;
+  }
+  function renderFeed(slotId, list, emptyMsg) {
+    var el = byId(slotId);
+    if (!el) return;
+    var pages = Math.max(1, Math.ceil(list.length / PAGE_SIZE));
+    var page = pageMap[slotId] || 0;
+    if (page > pages - 1) page = pages - 1;
+    if (page < 0) page = 0;
+    pageMap[slotId] = page;
+    pgMap[slotId] = { pages: pages, page: page, list: list };
+    var items = list.slice(page * PAGE_SIZE, page * PAGE_SIZE + PAGE_SIZE);
+    el.innerHTML = items.length ? items.map(cardHtml).join('') :
+      '<div class="st-empty">' + emptyMsg + '</div>';
+    var ind = el.parentElement && el.parentElement.querySelector('.st-page-indicator');
+    if (!ind) { ind = document.createElement('div'); ind.className = 'st-page-indicator'; el.parentElement.insertBefore(ind, el.nextSibling); }
+    renderPageIndicator(el, pages, page);
+  }
+
   /* ── 展示辅助 ──────────────────────────────────────────────────────────── */
   var TONES = ['#5b8def', '#8b6cf6', '#22a8a0', '#e58b4b', '#d9648d', '#4aa3df', '#7a6fd1'];
   function fmtStars(n) { return D.compactNumber ? D.compactNumber(n) : String(n); }
@@ -67,6 +99,13 @@
   function toneOf(i) { return TONES[i % TONES.length]; }
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
   function githubUrl(a) { return 'https://github.com/' + a.owner + '/' + a.repo; }
+  function composeDoubaoMessage(a) {
+    return '请帮我看看这个 GitHub 开源项目：\n' +
+      '项目：' + a.name + '（' + a.owner + '/' + a.repo + '）\n' +
+      '简介：' + (a.about || a.desc || '') + '\n' +
+      '链接：' + githubUrl(a) + '\n' +
+      '请用中文介绍它的主要功能、适用场景和安装方式。';
+  }
 
   var PLATFORM_CONF = {
     tv:      { label: 'Android TV', icon: '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M3 5h18a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1Zm1.5 2v7h15V7h-15ZM9 19.5h6v1.5H9z"/></svg>' },
@@ -148,31 +187,24 @@
   }
 
   function renderDiscover() {
-    var el = byId('feedSlot');
-    var list = discoverList();
-    el.innerHTML = list.map(cardHtml).join('');
+    renderFeed('feedSlot', discoverList(), '这个分类下暂时没有应用。');
   }
 
   function renderSearch() {
-    var el = byId('searchResults');
     var list = searchList();
-    el.innerHTML = list.map(cardHtml).join('');
+    renderFeed('searchResults', list, '没有匹配的应用，换个关键词试试。');
     var meta = byId('queryMeta');
     if (meta) meta.querySelector('.st-meta-text').textContent = '本地匹配 · 共 ' + list.length + ' 个结果';
   }
 
   function renderFavs() {
-    var el = byId('favList');
     var list = state.favs.map(function (id) { return byIdMap[id]; }).filter(Boolean);
-    el.innerHTML = list.length ? list.map(cardHtml).join('') :
-      '<div class="st-empty">还没有收藏的应用，在发现页选中卡片即可收藏。</div>';
+    renderFeed('favList', list, '还没有收藏的应用，在发现页选中卡片即可收藏。');
   }
 
   function renderRecent() {
-    var el = byId('recentList');
     var list = state.recent.map(function (id) { return byIdMap[id]; }).filter(Boolean);
-    el.innerHTML = list.length ? list.map(cardHtml).join('') :
-      '<div class="st-empty">暂无最近查看记录。</div>';
+    renderFeed('recentList', list, '暂无最近查看记录。');
   }
 
   function applyLayout() {
@@ -201,6 +233,8 @@
       b.classList.toggle('is-on', b.dataset.nav === name);
       b.setAttribute('aria-current', b.dataset.nav === name ? 'page' : 'false');
     });
+    var slotByView = { discover: 'feedSlot', search: 'searchResults', favorites: 'favList', recent: 'recentList' };
+    if (slotByView[name]) resetPage(slotByView[name]);
     if (name === 'favorites') renderFavs();
     if (name === 'recent') renderRecent();
     var navBtn = document.querySelector('.st-side-nav-btn[data-nav="' + name + '"]');
@@ -340,6 +374,7 @@
       this.querySelectorAll('[data-kind]').forEach(function (b) {
         var on = b === btn; b.classList.toggle('is-on', on); b.setAttribute('aria-pressed', String(on));
       });
+      resetPage('feedSlot');
       renderDiscover();
     });
 
@@ -358,8 +393,8 @@
         rail.querySelectorAll('.st-chip[data-group="' + group + '"]').forEach(function (b) {
           b.classList.toggle('is-on', b === btn);
         });
-        if (group === 'category') { state.category = key; renderDiscover(); }
-        else if (group === 'lang') { state.lang = key; renderSearch(); }
+        if (group === 'category') { state.category = key; resetPage('feedSlot'); renderDiscover(); }
+        else if (group === 'lang') { state.lang = key; resetPage('searchResults'); renderSearch(); }
       });
     });
 
@@ -368,18 +403,20 @@
       var btn = e.target.closest('[data-sort]'); if (!btn) return;
       state.sort = btn.dataset.sort;
       this.querySelectorAll('[data-sort]').forEach(function (b) { b.classList.toggle('is-on', b === btn); });
+      resetPage('searchResults');
       renderSearch();
     });
 
     // 搜索
     function doSearch() {
       state.query = byId('qInput').value;
+      resetPage('searchResults');
       renderSearch();
     }
     byId('qSubmit').addEventListener('click', doSearch);
-    byId('qClear').addEventListener('click', function () { byId('qInput').value = ''; state.query = ''; renderSearch(); });
+    byId('qClear').addEventListener('click', function () { byId('qInput').value = ''; state.query = ''; resetPage('searchResults'); renderSearch(); });
     byId('searchForm').addEventListener('submit', function (e) { e.preventDefault(); doSearch(); });
-    byId('qInput').addEventListener('input', function () { state.query = this.value; renderSearch(); });
+    byId('qInput').addEventListener('input', function () { state.query = this.value; resetPage('searchResults'); renderSearch(); });
     byId('sideSearchInput').addEventListener('keydown', function (e) {
       if (e.key === 'Enter') { byId('qInput').value = this.value; state.query = this.value; showView('search'); renderSearch(); }
     });
@@ -397,8 +434,25 @@
       if (outline) { window.open(outline.dataset.url, '_blank'); return; }
       var tool = e.target.closest ? e.target.closest('.st-tool') : null;
       if (tool) {
+        if (tool.dataset.tool === 'doubao' && a_current) {
+          var doubaoMsg = composeDoubaoMessage(a_current);
+          var openDoubaoWeb = function () { window.open('https://www.doubao.com/chat/', '_blank'); };
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(doubaoMsg).then(function () { toast('已复制，正在打开豆包'); openDoubaoWeb(); }).catch(function () { toast('复制失败，仍打开豆包'); openDoubaoWeb(); });
+          } else {
+            openDoubaoWeb();
+          }
+        }
         if (tool.dataset.tool === 'copy' && a_current) {
-          try { navigator.clipboard && navigator.clipboard.writeText(githubUrl(a_current)); } catch (err) {}
+          window.open(githubUrl(a_current), '_blank');
+        }
+        if (tool.dataset.tool === 'share' && a_current) {
+          var shareUrl = githubUrl(a_current);
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(shareUrl).then(function () { toast('已复制 GitHub 链接'); }).catch(function () { toast('复制失败'); });
+          } else {
+            toast('当前环境不支持复制');
+          }
         }
         return;
       }
@@ -543,6 +597,7 @@
     var current = null;
     var stack = [];
     var wasOpen = false;
+    var onBoundary = null;
 
     function visible(el) {
       if (!el || el.disabled) return false;
@@ -609,6 +664,24 @@
       var live = document.activeElement;
       if (live && live !== current && items.indexOf(live) !== -1) current = live;
       if (!current || items.indexOf(current) === -1) { apply(items[0]); return; }
+
+      // 网格边界：卡片位于当前页首/尾行或首/尾列，继续推方向键则翻页
+      if (current.classList.contains('tv-card') && onBoundary) {
+        var feed = current.closest('.st-feed');
+        if (feed) {
+          var cards = Array.prototype.slice.call(feed.querySelectorAll('.tv-card'));
+          var idx = cards.indexOf(current);
+          var cols = 3, row = Math.floor(idx / cols), col = idx % cols;
+          var info = pgMap[feed.id];
+          var lastRow = Math.floor((cards.length - 1) / cols);
+          var hit = false;
+          if (dir === 'down' && row === lastRow && info && info.page + 1 < info.pages) hit = true;
+          else if (dir === 'right' && col === cols - 1 && info && info.page + 1 < info.pages) hit = true;
+          else if (dir === 'up' && row === 0 && info && info.page > 0) hit = true;
+          else if (dir === 'left' && col === 0 && info && info.page > 0) hit = true;
+          if (hit) { onBoundary(dir); return; }
+        }
+      }
 
       var c = center(current), best = null, bestScore = Infinity;
       items.forEach(function (el) {
@@ -694,10 +767,35 @@
       boot: boot,
       refresh: refresh,
       apply: apply,
+      setBoundaryHook: function (fn) { onBoundary = fn; },
       pushBeforeOpen: function () { if (current) stack.push(current); },
       resetToFirst: function () { clearFocus(); var items = collect(); if (items.length) apply(items[0]); }
     };
   })();
+
+  /* ── 边界翻页：在当前页边缘继续推方向键时换页 ──────────────────────────── */
+  function pageNav(dir) {
+    var viewEl = document.querySelector('.st-view.is-on');
+    if (!viewEl) return;
+    var slot = viewEl.querySelector('.st-feed');
+    if (!slot) return;
+    var info = pgMap[slot.id];
+    if (!info || info.pages <= 1) return;
+    var page = pageMap[slot.id] || 0;
+    var next = page;
+    if ((dir === 'right' || dir === 'down') && page + 1 < info.pages) next = page + 1;
+    else if ((dir === 'left' || dir === 'up') && page > 0) next = page - 1;
+    else return;
+    pageMap[slot.id] = next;
+    var renderKey = SLOT_RENDER[slot.id];
+    if (renderKey === 'discover') renderDiscover();
+    else if (renderKey === 'search') renderSearch();
+    else if (renderKey === 'favs') renderFavs();
+    else if (renderKey === 'recent') renderRecent();
+    focus.refresh();
+    var cards = slot.querySelectorAll('.tv-card');
+    if (cards.length) focus.apply(dir === 'left' || dir === 'up' ? cards[cards.length - 1] : cards[0]);
+  }
 
   /* ── ESC 逐层返回 ──────────────────────────────────────────────────────── */
   function onEscape() {
@@ -730,6 +828,7 @@
     renderRecent();
     applyLayout();
     fit();
+    focus.setBoundaryHook(pageNav);
     focus.boot();
   }
 
