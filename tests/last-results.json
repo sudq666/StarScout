@@ -1,13 +1,13 @@
 {
-  "generatedAt": "2026-12-23T22:55:11.567Z",
+  "generatedAt": "2026-12-23T23:23:08.668Z",
   "suite": "StarScout 1.0.1 clean-room Node vm regression",
-  "total": 109,
-  "passed": 109,
+  "total": 110,
+  "passed": 110,
   "failed": 0,
   "results": [
     {
       "group": "catalog",
-      "name": "release constant is 1.0.5 build 3",
+      "name": "release constant is 1.0.6 build 4",
       "ok": true
     },
     {
@@ -508,6 +508,11 @@
     {
       "group": "persistence",
       "name": "restoreMemory defaults and corrupt values are safe",
+      "ok": true
+    },
+    {
+      "group": "discover feed",
+      "name": "launch greeting holds three seconds and the feed page is 30",
       "ok": true
     },
     {

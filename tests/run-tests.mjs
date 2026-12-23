@@ -64,9 +64,9 @@ const POOL = [
 
 // ── Catalog layer ────────────────────────────────────────────────────────────────────────────────
 group('catalog');
-await test('release constant is 1.0.5 build 3', () => {
-  assert.equal(Data.RELEASE.version, '1.0.5'); assert.equal(Data.RELEASE.build, 3);
-  assert.match(Data.RELEASE.label, /1\.0\.5/);
+await test('release constant is 1.0.6 build 4', () => {
+  assert.equal(Data.RELEASE.version, '1.0.6'); assert.equal(Data.RELEASE.build, 4);
+  assert.match(Data.RELEASE.label, /1\.0\.6/);
 });
 await test('14 taxonomy chips: 全部 + 13 categories', () => {
   assert.equal(Data.TAXONOMY.length, 14);
@@ -1062,6 +1062,10 @@ await test('restoreMemory defaults and corrupt values are safe', () => {
 
 // ── Discover feed paging ─────────────────────────────────────────────────────────────────────────
 group('discover feed');
+await test('launch greeting holds three seconds and the feed page is 30', () => {
+  assert.equal(Core.WELCOME_HOLD_MS, 3000);
+  assert.equal(Core.FEED_PAGE_SIZE, 30);
+});
 const gameRow = (id, stars, pushedHours, createdHours) => ({ id, name: id.split('/')[1], category: 'games', stars, updatedHours: pushedHours, createdHours });
 // The 1.0.5 report: the chip counted 16 games but paging could only ever reach 7 of them.
 const GAME_POOL = [];

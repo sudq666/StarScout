@@ -47,9 +47,9 @@ android {
         applicationId 'com.starscout.tv'
         minSdk 26
         targetSdk 35
-        // 三端版本号统一（Info.plist: 1.0.5 / 3）
-        versionCode 3
-        versionName '1.0.5'
+        // 三端版本号统一（Info.plist: 1.0.6 / 4）
+        versionCode 4
+        versionName '1.0.6'
         ndk { abiFilters 'armeabi-v7a', 'arm64-v8a' }
         resourceConfigurations += ['zh', 'en']
     }

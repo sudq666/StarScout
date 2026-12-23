@@ -764,6 +764,11 @@
   // can never disagree about how big a page is.
   var FEED_PAGE_SIZE = 30;
 
+  // How long the launch greeting stays before it collapses on its own. The greeting is the only
+  // place the app tagline lives now, so it must still be readable, then get out of the way.
+  var WELCOME_HOLD_MS = 3000;
+  Core.WELCOME_HOLD_MS = WELCOME_HOLD_MS;
+
   /**
    * One feed, filtered and ordered. Both the index pager and the discover list go through here,
    * so the number printed in "共 N 个" always describes the cards paging can actually deliver.
@@ -2230,7 +2235,8 @@
     releasePending: new Map(),
     update: { checking: false, result: null, dismissedDay: '' },
     detail: { token: 0, app: null, releases: null, releasesLoaded: false, releasesError: null, readme: '', readmeState: 'idle', translated: false, translating: false, readmeZh: null, repoZh: null, zhFromRepo: false, repoZhPromise: null, renderTimer: 0, descZh: null, installReport: null, readmeExpanded: false, readmePromise: null, packPrompt: false },
-    toastTimer: null
+    toastTimer: null,
+    welcome: 'pending', welcomeTimer: 0
   };
 
   var ICONS = {
@@ -2837,10 +2843,56 @@
     });
   }
 
-  function messageFontHtml() {
-    return '<div class="st-welcome-banner" role="note"><button type="button" class="st-welcome-x" data-act="dismiss-onboard" aria-label="关闭">✕</button>' +
-      '<h3>欢迎使用 StarScout</h3><p>发现 GitHub 开源项目，点开可看详情、版本与项目介绍；收藏支持导出备份。</p>' +
-      '<button type="button" class="st-welcome-btn" data-act="dismiss-onboard">知道了</button></div>';
+  // The launch greeting carries the tagline that used to sit under a big "发现" heading. It is
+  // shown once per cold start, then collapses by itself so the feed starts at the top of the screen.
+  function welcomeHtml() {
+    // First launch after install keeps the old "what is this" hint; later launches only greet.
+    var tip = runtime.onboarded ? '' : '<p class="st-lw-tip">点开卡片可看详情、版本与项目介绍；收藏支持导出备份。</p>';
+    return '<div class="st-launch-welcome" id="launchWelcome" role="note">' +
+      '<button type="button" class="st-welcome-x" data-act="dismiss-welcome" aria-label="关闭">✕</button>' +
+      '<h3>欢迎来到 StarScout</h3>' +
+      '<p>发现 <em>GitHub</em> 上的优质开源应用</p>' + tip + '</div>';
+  }
+
+  function mountWelcome() {
+    var slot = byId('onboardSlot');
+    if (!slot) return;
+    if (runtime.welcome === 'pending') {
+      runtime.welcome = 'shown';
+      slot.innerHTML = welcomeHtml();
+      var box = byId('launchWelcome');
+      if (box) {
+        // Force a frame so the height transition starts from the collapsed state.
+        void box.offsetHeight;
+      }
+      slot.classList.add('is-in');
+      if (runtime.welcomeTimer) window.clearTimeout(runtime.welcomeTimer);
+      runtime.welcomeTimer = window.setTimeout(dismissWelcome, WELCOME_HOLD_MS);
+      return;
+    }
+    if (runtime.welcome === 'shown' && !byId('launchWelcome') && slot.innerHTML === '') {
+      // Repainting must not drop a greeting that is still counting down.
+      slot.innerHTML = welcomeHtml();
+      slot.classList.add('is-in');
+    }
+  }
+
+  function dismissWelcome() {
+    if (runtime.welcomeTimer) { window.clearTimeout(runtime.welcomeTimer); runtime.welcomeTimer = 0; }
+    if (runtime.welcome === 'done') return;
+    runtime.welcome = 'done';
+    runtime.onboarded = true;
+    writeRaw(STORAGE_KEYS.onboarded, '1');
+    var slot = byId('onboardSlot');
+    var box = byId('launchWelcome');
+    if (slot) slot.classList.remove('is-in');
+    if (box) box.classList.add('is-out');
+    window.setTimeout(function () {
+      if (slot) {
+        slot.innerHTML = '';
+        slot.classList.remove('is-in');
+      }
+    }, 380);
   }
 
   function timeChipsHtml(activeDays, act) {
@@ -2872,8 +2924,7 @@
   function paintDiscover() {
     var section = byId('viewDiscover');
     if (!section) return;
-    var onboardSlot = byId('onboardSlot');
-    if (onboardSlot) onboardSlot.innerHTML = runtime.onboarded ? '' : messageFontHtml();
+    mountWelcome();
 
     var segment = byId('feedSegment');
     if (segment) {
@@ -4788,9 +4839,8 @@
         break;
       case 'scroll-top': scrollStageToTop(true); break;
       case 'dismiss-onboard':
-        runtime.onboarded = true;
-        writeRaw(STORAGE_KEYS.onboarded, '1');
-        paintDiscover();
+      case 'dismiss-welcome':
+        dismissWelcome();
         break;
       case 'feed-kind':
         var kind = hit.getAttribute('data-kind');

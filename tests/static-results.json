@@ -1,7 +1,7 @@
 {
-  "generatedAt": "2026-12-23T22:55:14.889Z",
-  "total": 21,
-  "passed": 21,
+  "generatedAt": "2026-12-23T23:23:12.059Z",
+  "total": 25,
+  "passed": 25,
   "failed": 0,
   "checks": [
     {
@@ -57,7 +57,7 @@
     {
       "name": "only local scripts are loaded",
       "ok": true,
-      "detail": "data.js?v=140, app.js?v=140"
+      "detail": "data.js?v=141, app.js?v=141"
     },
     {
       "name": "only local stylesheet is loaded",
@@ -75,7 +75,7 @@
       "detail": ""
     },
     {
-      "name": "release label is 版本 1.0.5",
+      "name": "release label is 版本 1.0.6",
       "ok": true,
       "detail": ""
     },
@@ -106,6 +106,26 @@
     },
     {
       "name": "platform verification only accepts installer files",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "discover page drops the permanent hero heading",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "launch greeting carries the 1.0.1 tagline",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "launch greeting folds away on its own after 3s",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "launch greeting shows on every cold start",
       "ok": true,
       "detail": ""
     }

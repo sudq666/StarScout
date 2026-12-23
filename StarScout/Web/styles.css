@@ -192,8 +192,27 @@ svg { display: inline-block; }
 .st-welcome-btn { border: 0; border-radius: 10px; padding: 7px 14px; background: var(--accent); color: var(--on-accent); font-size: .8rem; font-weight: 750; cursor: pointer; font-family: inherit; }
 .st-welcome-x { position: absolute; top: 10px; right: 10px; width: 28px; height: 28px; border: 0; border-radius: 50%; background: transparent; color: var(--faint); font-size: .82rem; cursor: pointer; }
 
+/* ── Launch greeting (carries the tagline, then folds away) ─────────────── */
+.st-welcome-strip {
+  max-height: 0; opacity: 0; overflow: hidden; margin: 0;
+  transition: max-height .36s cubic-bezier(.22, .61, .36, 1), opacity .22s ease, margin .36s ease;
+}
+.st-welcome-strip.is-in { max-height: 180px; opacity: 1; margin: 12px 0 2px; }
+.st-launch-welcome {
+  position: relative; padding: 13px 42px 13px 15px; border-radius: 18px;
+  border: 1px solid var(--accent);
+  background: linear-gradient(150deg, var(--accent-soft), transparent 70%), var(--card);
+  box-shadow: var(--card-shadow);
+  transition: opacity .3s ease, transform .3s ease;
+}
+.st-launch-welcome.is-out { opacity: 0; transform: translateY(-6px); }
+.st-launch-welcome h3 { margin: 0; font-size: 1rem; font-weight: 850; letter-spacing: -.01em; color: var(--accent-deep); }
+.st-launch-welcome p { margin: 4px 0 0; font-size: .83rem; line-height: 1.5; color: var(--muted); }
+.st-launch-welcome em { font-style: normal; font-weight: 750; color: var(--accent-deep); }
+.st-lw-tip { color: var(--faint) !important; font-size: .78rem !important; }
+
 /* ── Discover controls ──────────────────────────────────────────────────── */
-.st-discover-bar { display: flex; gap: 10px; align-items: stretch; margin-bottom: 13px; }
+.st-discover-bar { display: flex; gap: 10px; align-items: stretch; margin: 12px 0 13px; }
 .st-segment {
   flex: 1; display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 2px; padding: 4px;
   background: var(--card); border: 1px solid var(--line); border-radius: 18px; box-shadow: var(--card-shadow);

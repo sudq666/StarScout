@@ -59,7 +59,7 @@ for (const relative of ['index.html', 'styles.css', 'data.js', 'app.js', 'manife
 check('all manifest icons exist on disk', manifest.icons.every(icon => fs.existsSync(path.join(web, icon.src))));
 
 // 5. Version + feature hooks required by the brief.
-check('release label is 版本 1.0.5', data.includes("label: '版本 1.0.5'"));
+check('release label is 版本 1.0.6', data.includes("label: '版本 1.0.6'"));
 check('no old 1.1.7 version string remains in web code', !['index.html', 'styles.css', 'data.js', 'app.js', 'manifest.json'].some(file => fs.readFileSync(path.join(web, file), 'utf8').includes('1.1.7')));
 const featureHooks = ['ipaCheck', 'translate-detail', 'open-releases', 'mirror-url', 'toggle-fav', 'fav-export', 'fav-import-open', 'recentList', 'settingsMount', 'readme-load', 'toggle-readme', 'raw.githubusercontent.com', 'gh-proxy.com', 'gh.llkk.cc', 'x-safari-https://', 'doubao://', '__STAR_NATIVE__', '__STAR_BRIDGE__', 'starTranslate', 'tr-prepare', 'tr-pack-download', 'tr-pack-dismiss', 'descPackPrompt', '__STAR_NATIVE_TRANSLATION__', 'ss-tr-cache', 'clear-browse-cache', 'clear-recent', 'clear-search-history', 'check-update', 'update-open', 'update-mirror', 'update-dismiss', 'updateSheet'];
 const missingHooks = featureHooks.filter(token => !(js.includes(token) || index.includes(token)));
@@ -74,6 +74,14 @@ check('platform chips narrow the pool instead of owning a board',
   js.includes('上一级 '));
 check('platform verification only accepts installer files', /function installerPlatformOfAsset/.test(js) &&
   js.includes('installerPlatformOfAsset(asset &&'));
+
+// The discover page now opens with a short greeting instead of a permanent hero block, so the
+// category rail sits at the very top of the screen from the second the greeting folds away.
+const discoverSection = (index.match(/<section class="st-view is-on" id="viewDiscover"[\s\S]*?<\/section>/) || [''])[0];
+check('discover page drops the permanent hero heading', discoverSection.length > 0 && !/st-hero/.test(discoverSection) && !/真能装/.test(index));
+check('launch greeting carries the 1.0.1 tagline', js.includes('st-launch-welcome') && js.includes('发现 <em>GitHub</em> 上的优质开源应用'));
+check('launch greeting folds away on its own after 3s', js.includes('WELCOME_HOLD_MS = 3000') && js.includes('setTimeout(dismissWelcome, WELCOME_HOLD_MS)'));
+check('launch greeting shows on every cold start', js.includes("welcome: 'pending'") && js.includes('mountWelcome();') && !/onboardSlot\.innerHTML = runtime\.onboarded/.test(js));
 
 const failed = checks.filter(c => !c.ok).length;
 const report = { generatedAt: new Date().toISOString(), total: checks.length, passed: checks.length - failed, failed, checks };
