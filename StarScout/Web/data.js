@@ -6,7 +6,7 @@
 (function (globalScope) {
   'use strict';
 
-  var RELEASE = Object.freeze({ version: '1.0.3', build: 1, label: '版本 1.0.3' });
+  var RELEASE = Object.freeze({ version: '1.0.4', build: 2, label: '版本 1.0.4' });
 
   // Time granularity filters shared by discover and search (based on the repo's last push).
   var TIME_WINDOWS = Object.freeze([
@@ -327,21 +327,41 @@
     return Array.isArray(words) ? words.slice() : [];
   }
 
+  // Strong game signals: a playable title, a game engine, or a dedicated console emulator.
+  var GAME_STRONG_TOKENS = [
+    'game-engine', 'gamedev', 'game-development', 'godot', 'unity3d', 'unity', 'unreal',
+    'minecraft', 'retrogaming', 'retro-gaming', 'gameboy', 'nintendo', 'playstation',
+    'playstation4', 'playstation5', 'ps4', 'ps5', 'psx', 'n64', 'snes', 'gba', 'nds',
+    'dreamcast', 'atari', 'roguelike', 'rts', 'rpg', 'strategy-game', '4x-strategy-game',
+    'games', 'emulator-frontend', 'console-emulator'
+  ];
+  // Tooling words that turn a strong-looking game hit into a developer/system tool.
+  var GAME_TOOLING_TOKENS = [
+    'porting', 'port-tool', 'compression', 'compressing', 'terminal', 'runner', 'sdk',
+    'toolkit', 'tools', 'tool', 'capture', 'streaming', 'launcher', 'frontend-for'
+  ];
+
+  function vocabularyHit(haystack, token) {
+    // Always word-bounded: a substring match would collide (e.g. "unity" inside "community").
+    var bordered = new RegExp('(^|[^a-z0-9])' + token.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '([^a-z0-9]|$)');
+    return bordered.test(haystack);
+  }
+
   function classifyRepository(raw) {
     if (!raw) return 'tools';
     var topics = Array.isArray(raw.topics) ? raw.topics : [];
     var haystack = (topics.join(' ') + ' ' + String(raw.description || '') + ' ' + String(raw.name || '') + ' ' + String(raw.language || '')).toLowerCase();
+    var strongGame = GAME_STRONG_TOKENS.some(function (t) { return vocabularyHit(haystack, t); });
+    var gameTooling = GAME_TOOLING_TOKENS.some(function (t) { return vocabularyHit(haystack, t); });
+    // A dedicated console emulator / playable title wins over broad OS tags; a generic
+    // emulator, porting kit or compression utility does not count as a game.
+    if (strongGame && !gameTooling) return 'games';
     for (var i = 0; i < TOPIC_LEXICON.length; i += 1) {
       var pair = TOPIC_LEXICON[i];
+      if (pair[0] === 'games') continue; // games are gated above
       var vocabulary = pair[1];
       for (var j = 0; j < vocabulary.length; j += 1) {
-        var token = vocabulary[j];
-        if (token.length <= 3) {
-          var bordered = new RegExp('(^|[^a-z0-9])' + token.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '([^a-z0-9]|$)');
-          if (bordered.test(haystack)) return pair[0];
-        } else if (haystack.indexOf(token) !== -1) {
-          return pair[0];
-        }
+        if (vocabularyHit(haystack, vocabulary[j])) return pair[0];
       }
     }
     if (raw.language === 'Shell') return 'system';
@@ -362,7 +382,7 @@
       {"id":377496562,"full":"AppFlowy-IO/AppFlowy","name":"AppFlowy","owner":"AppFlowy-IO","desc":"Bring projects, wikis, and teams together with AI. AppFlowy is the AI collaborative workspace where you achieve more without losing control of your data. The leading open source Notion alternative.","stars":80817,"forks":6528,"lang":"Dart","pushed":"2026-12-23T00:41:54Z","created":"2021-06-16T12:56:48Z","topics":["blog","confluence-alternative","content-management","content-services","documentation","flutter"],"license":"AGPL-3.0","platforms":["android","macos","windows","linux"]},
       {"id":44804216,"full":"termux/termux-app","name":"termux-app","owner":"termux","desc":"Termux - a terminal emulator application for Android OS extendible by variety of packages.","stars":67683,"forks":8822,"lang":"Java","pushed":"2026-12-19T23:24:42Z","created":"2015-10-23T09:42:46Z","topics":["android","hacktoberfest","linux","terminal","termux"],"license":"NOASSERTION","platforms":["android"]},
       {"id":92443980,"full":"jgraph/drawio-desktop","name":"drawio-desktop","owner":"jgraph","desc":"Official electron build of draw.io","stars":64577,"forks":5821,"lang":"JavaScript","pushed":"2026-12-20T20:02:07Z","created":"2017-05-25T20:58:42Z","topics":["diagram-editor","electron-app","graphics","javascript-applications"],"license":"GPL-3.0","platforms":["macos","windows","linux"]},
-      {"id":17803236,"full":"rclone/rclone","name":"rclone","owner":"rclone","desc":"\"rsync for cloud storage\" - Google Drive, S3, Dropbox, Backblaze B2, One Drive, Swift, Hubic, Wasabi, Google Cloud Storage, Azure Blob, Azure Files, Yandex Files","stars":61890,"forks":5930,"lang":"Go","pushed":"2026-12-21T17:57:56Z","created":"2014-03-16T16:19:57Z","topics":["azure-blob","azure-blob-storage","azure-files","backblaze-b2","cloud-storage","dropbox"],"license":"MIT","platforms":["linux"]},
+      {"id":17803236,"full":"rclone/rclone","name":"rclone","owner":"rclone","desc":""rsync for cloud storage" - Google Drive, S3, Dropbox, Backblaze B2, One Drive, Swift, Hubic, Wasabi, Google Cloud Storage, Azure Blob, Azure Files, Yandex Files","stars":61890,"forks":5930,"lang":"Go","pushed":"2026-12-21T17:57:56Z","created":"2014-03-16T16:19:57Z","topics":["azure-blob","azure-blob-storage","azure-files","backblaze-b2","cloud-storage","dropbox"],"license":"MIT","platforms":["linux"]},
       {"id":79162682,"full":"laurent22/joplin","name":"joplin","owner":"laurent22","desc":"Joplin - the privacy-focused note taking app with sync capabilities for Windows, macOS, Linux, Android and iOS.","stars":57786,"forks":6586,"lang":"TypeScript","pushed":"2026-12-23T00:43:10Z","created":"2017-01-16T21:49:41Z","topics":["android","dropbox","electron","enex-files","evernote","javascript"],"license":"NOASSERTION","platforms":["macos","windows","linux"]},
       {"id":72343657,"full":"mifi/lossless-cut","name":"lossless-cut","owner":"mifi","desc":"The swiss army knife of lossless video/audio editing","stars":47450,"forks":2467,"lang":"TypeScript","pushed":"2026-12-16T11:17:47Z","created":"2016-10-30T10:49:56Z","topics":["codec","cut","editor","ffmpeg","lossless","losslesscut"],"license":"GPL-2.0","platforms":["macos","windows","linux"]},
       {"id":266231149,"full":"logseq/logseq","name":"logseq","owner":"logseq","desc":"A privacy-first, open-source platform for knowledge management and collaboration. Download link:  http://github.com/logseq/logseq/releases. roadmap: https://logseq.io/p/NX4mc_ggEV","stars":46033,"forks":2929,"lang":"Clojure","pushed":"2026-12-23T07:52:21Z","created":"2020-05-23T00:06:06Z","topics":["clojure","git","graph","knowledge-base","knowledge-graph","local-first"],"license":"AGPL-3.0","platforms":["android","macos","windows","linux"]},
@@ -381,7 +401,7 @@
       {"id":53538899,"full":"bitwarden/clients","name":"clients","owner":"bitwarden","desc":"Bitwarden client apps (web, browser extension, desktop, and cli).","stars":14507,"forks":2341,"lang":"TypeScript","pushed":"2026-12-23T07:41:40Z","created":"2016-03-09T23:14:01Z","topics":["angular","bitwarden","browser-extension","chrome","cli","desktop"],"license":"NOASSERTION","platforms":["macos","windows","linux"]},
       {"id":65757761,"full":"beemdevelopment/Aegis","name":"Aegis","owner":"beemdevelopment","desc":"A free, secure and open source app for Android to manage your 2-step verification tokens.","stars":13900,"forks":654,"lang":"Java","pushed":"2026-11-27T12:25:54Z","created":"2016-08-15T19:10:31Z","topics":["2fa","android","authenticator","encryption","fingerprint","hotp"],"license":"GPL-3.0","platforms":["android"]},
       {"id":107244490,"full":"Kunzisoft/KeePassDX","name":"KeePassDX","owner":"Kunzisoft","desc":"Lightweight vault and password manager for Android, KeePassDX allows editing encrypted data in a single file in KeePass format and fill in the forms in a secure way.","stars":7968,"forks":470,"lang":"Kotlin","pushed":"2026-12-20T23:26:48Z","created":"2017-10-17T09:08:57Z","topics":["android","android-application","autofill","credential-manager","fingerprint","keepass"],"license":"GPL-3.0","platforms":["android"]},
-      {"id":12416862,"full":"Provenance-Emu/Provenance","name":"Provenance","owner":"Provenance-Emu","desc":"iOS & tvOS multi-emulator frontend, supporting various Atari, Bandai, NEC, Nintendo, Sega, SNK and Sony console systems… Get Started:  https://wiki.provenance-emu.com  | ","stars":6445,"forks":712,"lang":"C++","pushed":"2026-12-23T07:31:46Z","created":"2013-08-27T20:34:36Z","topics":["atari","catalyst","emulation","emulator","game","gameboy"],"license":"NOASSERTION","platforms":["ios"]},
+      {"id":12416862,"full":"Provenance-Emu/Provenance","name":"Provenance","owner":"Provenance-Emu","desc":"iOS & tvOS multi-emulator frontend, supporting various Atari, Bandai, NEC, Nintendo, Sega, SNK and Sony console systems… Get Started:  https://wiki.provenance-emu.com  | ","stars":6445,"forks":712,"lang":"C++","pushed":"2026-12-23T07:31:46Z","created":"2013-08-27T20:34:36Z","topics":["atari","catalyst","emulation","emulator","game","gameboy"],"license":"NOASSERTION","platforms":["ios"]}
     ])
   });
 
