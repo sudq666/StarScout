@@ -760,6 +760,82 @@
     return out;
   }
 
+  // Cards per discover screenful. One constant so the counter, the first paint and "load more"
+  // can never disagree about how big a page is.
+  var FEED_PAGE_SIZE = 30;
+
+  /**
+   * One feed, filtered and ordered. Both the index pager and the discover list go through here,
+   * so the number printed in "共 N 个" always describes the cards paging can actually deliver.
+   * options: { starMin, starFloor, windowDays, category }
+   */
+  Core.feedSelect = function (records, kind, options) {
+    var opt = options && typeof options === 'object' ? options : {};
+    var windowDays = Number(opt.windowDays) || 0;
+    var starMin = Number(opt.starMin) || 0;
+    var starFloor = Number(opt.starFloor) || 0;
+    var list = (records || []).filter(Boolean);
+    if (starFloor > 0) {
+      list = list.filter(function (app) { return Number(app.stars || 0) >= starFloor; });
+    }
+    if (windowDays > 0) {
+      list = list.filter(function (app) { return Number(app.updatedHours || 0) <= windowDays * 24; });
+    }
+    if (starMin > 0) {
+      list = list.filter(function (app) { return Number(app.stars || 0) >= starMin; });
+    }
+    // The category chip narrows the very list the counter is taken from.
+    if (opt.category && opt.category !== 'all') {
+      list = list.filter(function (app) { return app.category === opt.category; });
+    }
+    // Newest first for 最新 / 最近更新, and an undated row sinks to the bottom instead of
+    // jumping to the top (a missing date must never win a recency sort).
+    function recency(field) {
+      return function (a, b) {
+        var ah = Number(a[field]); ah = isFinite(ah) ? ah : 1e9;
+        var bh = Number(b[field]); bh = isFinite(bh) ? bh : 1e9;
+        if (ah !== bh) return ah - bh;
+        return (Number(b.stars) || 0) - (Number(a.stars) || 0);
+      };
+    }
+    if (kind === 'fresh') {
+      list.sort(recency('createdHours'));
+    } else if (kind === 'updated') {
+      list.sort(recency('updatedHours'));
+    } else if (kind === 'rising') {
+      list.sort(function (a, b) {
+        var va = Number(a.stars || 0) / Math.max(1, Number(a.createdHours || 1) / 24);
+        var vb = Number(b.stars || 0) / Math.max(1, Number(b.createdHours || 1) / 24);
+        return vb - va;
+      });
+    } else {
+      list.sort(function (a, b) {
+        var delta = (Number(b.stars) || 0) - (Number(a.stars) || 0);
+        if (delta !== 0) return delta;
+        return String(a.name || '').localeCompare(String(b.name || ''), 'en', { sensitivity: 'base' });
+      });
+    }
+    return list;
+  };
+
+  // Slice a whole feed into one screenful. total / shown / hasMore all come out of the same
+  // array, so the counter can never promise cards that paging cannot reach, and the button
+  // only appears while there really is more to show.
+  Core.feedWindow = function (records, shown) {
+    var all = dedupeRecords(records || []);
+    var total = all.length;
+    var wanted = Number(shown) > 0 ? Number(shown) : FEED_PAGE_SIZE;
+    var count = Math.min(total, Math.max(FEED_PAGE_SIZE, wanted));
+    return {
+      apps: all.slice(0, count),
+      total: total,
+      shown: count,
+      hasMore: count < total,
+      perPage: FEED_PAGE_SIZE
+    };
+  };
+  Core.FEED_PAGE_SIZE = FEED_PAGE_SIZE;
+
   /**
    * Score real GitHub results by how well they answer what the user typed.
    * A Chinese scope word ("影音") is scored against its English concept words,
@@ -2143,7 +2219,7 @@
     autoReadme: true, autoCheckFavorites: false,
     feedKind: 'hot', discoverCategory: 'all', feedLoading: {}, feedTickets: {}, feedSource: {},
     discovery: { hot: null, fresh: null, updated: null, rising: null },
-    discoveryMeta: {}, feedMoreLoading: {}, filterTarget: 'search',
+    discoveryMeta: {}, feedMoreLoading: {}, filterTarget: 'search', feedShown: {},
     feedFilter: { windowDays: 0, starMin: 0 },
     categoryFallback: {},
     known: new Map(),
@@ -2531,33 +2607,16 @@
     function feed(kind, options) {
       if (!state.ready) return null;
       var opt = options || {};
-      var windowDays = Number(opt.windowDays) || 0;
-      var starMin = Number(opt.starMin) || 0;
-      var list = apps().slice();
-      // Catalog-only entries carry platform facts but no popularity data; the
-      // discover feed only wants projects people actually star.
-      list = list.filter(function (app) { return Number(app.stars || 0) >= 50; });
-      if (windowDays > 0) {
-        list = list.filter(function (app) { return Number(app.updatedHours || 0) <= windowDays * 24; });
-      }
-      if (starMin > 0) {
-        list = list.filter(function (app) { return Number(app.stars || 0) >= starMin; });
-      }
-      if (kind === 'fresh') {
-        list.sort(function (a, b) { return Number(a.createdHours || 1e9) - Number(b.createdHours || 1e9); });
-      } else if (kind === 'updated') {
-        list.sort(function (a, b) { return Number(a.updatedHours || 1e9) - Number(b.updatedHours || 1e9); });
-      } else if (kind === 'rising') {
-        list.sort(function (a, b) {
-          var va = Number(a.stars || 0) / Math.max(1, Number(a.createdHours || 1) / 24);
-          var vb = Number(b.stars || 0) / Math.max(1, Number(b.createdHours || 1) / 24);
-          return vb - va;
-        });
-      } else {
-        list.sort(function (a, b) { return Number(b.stars || 0) - Number(a.stars || 0); });
-      }
+      // Catalog-only entries carry platform facts but no popularity data; the discover feed
+      // only wants projects people actually star. Same selector the counter uses.
+      var list = Core.feedSelect(apps(), kind, {
+        starFloor: 50,
+        starMin: opt.starMin,
+        windowDays: opt.windowDays,
+        category: opt.category
+      });
       var page = Math.max(1, Number(opt.page) || 1);
-      var perPage = Math.max(1, Number(opt.perPage) || 30);
+      var perPage = Math.max(1, Number(opt.perPage) || FEED_PAGE_SIZE);
       var start = (page - 1) * perPage;
       return {
         items: list.slice(start, start + perPage),
@@ -2578,9 +2637,13 @@
       builtAt: function () { return state.at; },
       platformsOf: platformsOf,
       apps: apps,
-      feed: feed
+      feed: feed,
+      // Test/integration hook: install a fetched payload without a network round-trip.
+      apply: apply
     };
   })();
+
+  Core.IndexStore = IndexStore;
 
   // 11. Discover view
   // ─────────────────────────────────────────────────────────────────────────────────────────────
@@ -2649,30 +2712,19 @@
 
   function loadMoreFeed() {
     var kind = runtime.feedKind;
-    var meta = runtime.discoveryMeta[kind];
-    if (runtime.feedMoreLoading[kind] || !meta || !meta.hasMore) return;
-    runtime.feedMoreLoading[kind] = true;
-    if (runtime.feedSource[kind] === 'index') {
-      var nextLocal = IndexStore.feed(kind, Object.assign({ perPage: 30, page: (Number(meta.page) || 1) + 1 }, discoveryFilterOptions()));
-      if (nextLocal && nextLocal.items.length) {
-        var seenLocal = {};
-        var mergedLocal = (runtime.discovery[kind] || []).slice();
-        mergedLocal.forEach(function (app) { seenLocal[app.id] = true; });
-        nextLocal.items.forEach(function (app) {
-          if (seenLocal[app.id]) return;
-          seenLocal[app.id] = true;
-          mergedLocal.push(app);
-          runtime.known.set(app.id, app);
-        });
-        runtime.discovery[kind] = mergedLocal;
-        runtime.discoveryMeta[kind] = { total: nextLocal.total, page: nextLocal.page, hasMore: nextLocal.hasMore };
-      } else if (meta) {
-        meta.hasMore = false;
-      }
-      runtime.feedMoreLoading[kind] = false;
+    if (runtime.feedMoreLoading[kind]) return;
+    if (discoverIndexBacked()) {
+      // The whole filtered feed is already in memory, so paging is just a bigger window.
+      // Guard on the same hasMore the button was painted from: never a click that does nothing.
+      var view = discoverListForDisplay();
+      if (!view.hasMore) return;
+      runtime.feedShown[kind] = Math.min(view.total, view.shown + FEED_PAGE_SIZE);
       if (runtime.view === 'discover') paintDiscover();
       return;
     }
+    var meta = runtime.discoveryMeta[kind];
+    if (!meta || !meta.hasMore) return;
+    runtime.feedMoreLoading[kind] = true;
     paintDiscover();
     Core.discoverPage(kind, Date.now(), {
       starMin: Number(runtime.feedFilter.starMin) > 0 ? Number(runtime.feedFilter.starMin) : null, windowDays: runtime.feedFilter.windowDays, perPage: 30, page: (Number(meta.page) || 1) + 1
@@ -2702,6 +2754,7 @@
   function refreshFeed() {
     runtime.discovery[runtime.feedKind] = null;
     runtime.discoveryMeta[runtime.feedKind] = null;
+    runtime.feedShown[runtime.feedKind] = FEED_PAGE_SIZE;
     loadDiscovery(runtime.feedKind, true);
     paintDiscover();
   }
@@ -2732,31 +2785,35 @@
       if (starMin > 0 && Number(app.stars || 0) < starMin) return false;
       return true;
     }
-    var apps = discoverPoolFor(kind).filter(passes);
-    if (category !== 'all') {
-      (runtime.categoryFallback[category] || []).forEach(function (app) {
-        if (passes(app)) apps.push(app);
-      });
-    }
-    apps = dedupeRecords(apps);
-    // The index holds the whole catalogue, so a filtered count is exact there. Online /
-    // offline sources only know what they loaded, so the total falls back to loaded length.
     var indexBacked = discoverIndexBacked();
-    var total = indexBacked ? IndexStore.apps().filter(passes).length : apps.length;
-    total = Math.max(total, apps.length);
-    apps = apps.slice().sort(function (a, b) {
-      if (kind === 'fresh' || kind === 'updated') {
-        var ah = Number(a.updatedHours); ah = isFinite(ah) ? ah : 1e9;
-        var bh = Number(b.updatedHours); bh = isFinite(bh) ? bh : 1e9;
-        var recency = ah - bh;
-        if (recency !== 0) return recency;
+
+    if (!indexBacked) {
+      // Online / offline sources only know the pages they already fetched, so the total is
+      // whatever came back and "load more" keeps asking the network.
+      var pool = discoverPoolFor(kind).filter(passes);
+      if (category !== 'all') {
+        (runtime.categoryFallback[category] || []).forEach(function (app) {
+          if (passes(app)) pool.push(app);
+        });
       }
-      var delta = (Number(b.stars) || 0) - (Number(a.stars) || 0);
-      if (delta !== 0) return delta;
-      return String(a.name || '').localeCompare(String(b.name || ''), 'en', { sensitivity: 'base' });
+      pool = Core.feedSelect(dedupeRecords(pool), kind);
+      var more = !!(runtime.discoveryMeta[kind] && runtime.discoveryMeta[kind].hasMore);
+      return { apps: pool, total: pool.length, shown: pool.length, hasMore: more, perPage: FEED_PAGE_SIZE };
+    }
+
+    // Index mode: one call returns the whole filtered, already ordered feed, so the counter and
+    // the cards come from the same universe and paging stays local (no dead "load more").
+    var whole = IndexStore.feed(kind, {
+      perPage: FEED_PAGE_SIZE * 200,
+      page: 1,
+      starMin: starMin,
+      windowDays: windowDays,
+      category: category
     });
-    return { apps: apps, total: total };
+    var all = dedupeRecords((whole && whole.items) ? whole.items.slice() : []);
+    return Core.feedWindow(all, runtime.feedShown[kind]);
   }
+
 
   // When the local pool has no item for a chosen category, relax to an online query
   // built from the category keywords instead of showing an empty screen.
@@ -2858,12 +2915,16 @@
       if (moreHost) moreHost.innerHTML = '';
       return;
     }
+    // Index rows arrive fully formed, so a card painted from the index can open straight into
+    // a complete detail view without a placeholder round-trip.
+    apps.forEach(function (app) { if (app && app.id) runtime.known.set(app.id, app); });
     feed.innerHTML = apps.map(function (app) { return appCardHtml(app); }).join('');
     if (moreHost) {
-      var meta = runtime.discoveryMeta[runtime.feedKind];
-      var shown = apps.length;
+      // Read straight off the list that produced the cards: the button can only appear when
+      // paging really has more to give, so a tap is never a no-op.
+      var shown = list.shown;
       var filteredTotal = list.total;
-      var hasMore = !!((meta && meta.hasMore) || filteredTotal > shown);
+      var hasMore = !!list.hasMore;
       if (runtime.feedMoreLoading[runtime.feedKind]) {
         moreHost.innerHTML = '<button type="button" class="st-more-btn" disabled>正在加载…</button>';
       } else if (hasMore) {
@@ -4735,6 +4796,7 @@
         var kind = hit.getAttribute('data-kind');
         if (kind === runtime.feedKind) break;
         runtime.feedKind = kind;
+        runtime.feedShown[kind] = FEED_PAGE_SIZE;
         if (runtime.feedSource && runtime.feedSource[kind]) runtime.source = runtime.feedSource[kind];
         paintSourceBadge();
         paintDiscover();
@@ -4747,6 +4809,9 @@
         break;
       case 'discover-category':
         runtime.discoverCategory = hit.getAttribute('data-key') || 'all';
+        // A new chip is a new screenful: start it at page one instead of inheriting the
+        // previous category's expanded window.
+        runtime.feedShown[runtime.feedKind] = FEED_PAGE_SIZE;
         paintDiscover();
         break;
       case 'feed-more': loadMoreFeed(); break;

@@ -1,13 +1,13 @@
 {
-  "generatedAt": "2026-12-23T22:12:06.788Z",
+  "generatedAt": "2026-12-23T22:55:11.567Z",
   "suite": "StarScout 1.0.1 clean-room Node vm regression",
-  "total": 101,
-  "passed": 101,
+  "total": 109,
+  "passed": 109,
   "failed": 0,
   "results": [
     {
       "group": "catalog",
-      "name": "release constant is 1.0.4 build 2",
+      "name": "release constant is 1.0.5 build 3",
       "ok": true
     },
     {
@@ -508,6 +508,46 @@
     {
       "group": "persistence",
       "name": "restoreMemory defaults and corrupt values are safe",
+      "ok": true
+    },
+    {
+      "group": "discover feed",
+      "name": "counter and cards come from the same pool: 16 rows in, 7 reachable, no phantom \"共 16\"",
+      "ok": true
+    },
+    {
+      "group": "discover feed",
+      "name": "category chip narrows the counted universe, not just the painted cards",
+      "ok": true
+    },
+    {
+      "group": "discover feed",
+      "name": "every counted card is reachable: paging ends exactly at total with hasMore=false",
+      "ok": true
+    },
+    {
+      "group": "discover feed",
+      "name": "a second tap after the end changes nothing (no button ⇒ no dead click)",
+      "ok": true
+    },
+    {
+      "group": "discover feed",
+      "name": "duplicate ids differing only in case are counted once",
+      "ok": true
+    },
+    {
+      "group": "discover feed",
+      "name": "fresh sorts by creation date with undated rows sunk to the bottom",
+      "ok": true
+    },
+    {
+      "group": "discover feed",
+      "name": "updated sorts by push time and differs from fresh",
+      "ok": true
+    },
+    {
+      "group": "discover feed",
+      "name": "starMin and windowDays narrow the same list the counter reads",
       "ok": true
     }
   ]

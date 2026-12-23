@@ -64,9 +64,9 @@ const POOL = [
 
 // ── Catalog layer ────────────────────────────────────────────────────────────────────────────────
 group('catalog');
-await test('release constant is 1.0.4 build 2', () => {
-  assert.equal(Data.RELEASE.version, '1.0.4'); assert.equal(Data.RELEASE.build, 2);
-  assert.match(Data.RELEASE.label, /1\.0\.4/);
+await test('release constant is 1.0.5 build 3', () => {
+  assert.equal(Data.RELEASE.version, '1.0.5'); assert.equal(Data.RELEASE.build, 3);
+  assert.match(Data.RELEASE.label, /1\.0\.5/);
 });
 await test('14 taxonomy chips: 全部 + 13 categories', () => {
   assert.equal(Data.TAXONOMY.length, 14);
@@ -1058,6 +1058,96 @@ await test('restoreMemory defaults and corrupt values are safe', () => {
   assert.deepEqual(mem.favorites, []); assert.deepEqual(mem.recent, []); assert.deepEqual(mem.tags, { seen: {}, latest: {} });
   assert.deepEqual(mem.releasesCache, {}); assert.equal(mem.searchStats.total, 0); assert.deepEqual(mem.searchStats.items, []);
   assert.equal(mem.mirror, '');
+});
+
+// ── Discover feed paging ─────────────────────────────────────────────────────────────────────────
+group('discover feed');
+const gameRow = (id, stars, pushedHours, createdHours) => ({ id, name: id.split('/')[1], category: 'games', stars, updatedHours: pushedHours, createdHours });
+// The 1.0.5 report: the chip counted 16 games but paging could only ever reach 7 of them.
+const GAME_POOL = [];
+for (let i = 0; i < 7; i += 1) GAME_POOL.push(gameRow('game/playable-' + i, 1000 - i, 10 + i, 100 + i));
+for (let i = 0; i < 9; i += 1) GAME_POOL.push(gameRow('game/tool-' + i, 49 - i, 20 + i, 200 + i));
+
+await test('counter and cards come from the same pool: 16 rows in, 7 reachable, no phantom "共 16"', () => {
+  assert.equal(GAME_POOL.length, 16);
+  const reachable = Core.feedSelect(GAME_POOL, 'hot', { starFloor: 50, category: 'games' });
+  assert.equal(reachable.length, 7, 'rows under 50 stars are not part of the feed');
+  const view = Core.feedWindow(reachable, Core.FEED_PAGE_SIZE);
+  assert.equal(view.total, 7);
+  assert.equal(view.apps.length, 7);
+  assert.equal(view.shown, 7);
+  assert.equal(view.hasMore, false, 'a 7-card category is one screenful, not a dead "load more"');
+});
+await test('category chip narrows the counted universe, not just the painted cards', () => {
+  const mixed = GAME_POOL.concat([
+    { id: 'tool/rsync', name: 'rsync', category: 'tools', stars: 5000, updatedHours: 3, createdHours: 50 },
+    { id: 'tool/ripgrep', name: 'ripgrep', category: 'tools', stars: 4000, updatedHours: 4, createdHours: 60 }
+  ]);
+  const gamesOnly = Core.feedWindow(Core.feedSelect(mixed, 'hot', { starFloor: 50, category: 'games' }), 30);
+  const allCats = Core.feedWindow(Core.feedSelect(mixed, 'hot', { starFloor: 50, category: 'all' }), 30);
+  assert.equal(gamesOnly.total, 7);
+  assert.equal(allCats.total, 9);
+  assert.ok(gamesOnly.total < allCats.total);
+});
+await test('every counted card is reachable: paging ends exactly at total with hasMore=false', () => {
+  const big = [];
+  for (let i = 0; i < 337; i += 1) big.push(gameRow('repo/app-' + i, 5000 - i, i, i + 1));
+  let view = Core.feedWindow(big, 0);
+  assert.equal(view.total, 337);
+  assert.equal(view.shown, Core.FEED_PAGE_SIZE);
+  assert.equal(view.hasMore, true);
+  let guard = 0;
+  const seen = new Set(view.apps.map(a => a.id));
+  while (view.hasMore && guard < 500) {
+    view = Core.feedWindow(big, view.shown + Core.FEED_PAGE_SIZE);
+    view.apps.forEach(a => seen.add(a.id));
+    guard += 1;
+  }
+  assert.equal(view.shown, 337);
+  assert.equal(view.hasMore, false, 'the button disappears the moment the last card is out');
+  assert.equal(seen.size, 337, 'no card is skipped or repeated on the way down');
+  assert.ok(guard > 1 && guard < 20, 'paging takes a sane number of taps, got ' + guard);
+});
+await test('a second tap after the end changes nothing (no button ⇒ no dead click)', () => {
+  const view = Core.feedWindow(GAME_POOL.slice(0, 7), Core.FEED_PAGE_SIZE);
+  assert.equal(view.hasMore, false);
+  const again = Core.feedWindow(GAME_POOL.slice(0, 7), view.shown + Core.FEED_PAGE_SIZE);
+  assert.equal(again.shown, view.shown);
+  assert.equal(again.hasMore, false);
+});
+await test('duplicate ids differing only in case are counted once', () => {
+  const dupes = [
+    { id: 'Acme/App', name: 'app', category: 'games', stars: 900, updatedHours: 1, createdHours: 1 },
+    { id: 'acme/app', name: 'app', category: 'games', stars: 900, updatedHours: 1, createdHours: 1 }
+  ];
+  assert.equal(Core.feedWindow(dupes, 30).total, 1);
+});
+await test('fresh sorts by creation date with undated rows sunk to the bottom', () => {
+  const rows = [
+    { id: 'a/old', name: 'old', stars: 9000, createdHours: 900, updatedHours: 1 },
+    { id: 'a/new', name: 'new', stars: 60, createdHours: 2, updatedHours: 800 },
+    { id: 'a/nodate', name: 'nodate', stars: 5000, updatedHours: 2 }
+  ];
+  const order = Core.feedSelect(rows, 'fresh').map(a => a.id);
+  assert.deepEqual(order, ['a/new', 'a/old', 'a/nodate']);
+});
+await test('updated sorts by push time and differs from fresh', () => {
+  const rows = [
+    { id: 'a/old', name: 'old', stars: 9000, createdHours: 900, updatedHours: 1 },
+    { id: 'a/new', name: 'new', stars: 60, createdHours: 2, updatedHours: 800 }
+  ];
+  assert.deepEqual(Core.feedSelect(rows, 'updated').map(a => a.id), ['a/old', 'a/new']);
+  assert.deepEqual(Core.feedSelect(rows, 'fresh').map(a => a.id), ['a/new', 'a/old']);
+});
+await test('starMin and windowDays narrow the same list the counter reads', () => {
+  const rows = [
+    { id: 'a/fresh-hi', name: 'a', stars: 900, updatedHours: 5, createdHours: 5 },
+    { id: 'a/fresh-lo', name: 'b', stars: 80, updatedHours: 6, createdHours: 6 },
+    { id: 'a/stale-hi', name: 'c', stars: 900, updatedHours: 2400, createdHours: 2400 }
+  ];
+  assert.equal(Core.feedWindow(Core.feedSelect(rows, 'hot', { starMin: 500 }), 30).total, 2);
+  assert.equal(Core.feedWindow(Core.feedSelect(rows, 'hot', { windowDays: 30 }), 30).total, 2);
+  assert.equal(Core.feedWindow(Core.feedSelect(rows, 'hot', { starMin: 500, windowDays: 30 }), 30).total, 1);
 });
 
 // ── Summary ──────────────────────────────────────────────────────────────────────────────────────
