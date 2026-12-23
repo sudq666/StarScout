@@ -41,15 +41,13 @@ jobs:
       - name: Stage removals
         run: |
           set -x
-          git status --porcelain | head -20
-          ls ci
-          git rm -v ci/p105.b64.0 ci/p105.b64.1 ci/p105.b64.2 ci/p105.b64.3 ci/finish-105.trigger ci/push-probe.trigger .github/workflows/finish-105.yml .github/workflows/push-probe.yml
+          git rm -f ci/p105.b64.0 ci/p105.b64.1 ci/p105.b64.2 ci/p105.b64.3 ci/finish-105.trigger ci/push-probe.trigger .github/workflows/finish-105.yml .github/workflows/push-probe.yml
       - name: Commit source fix
         id: commit
         run: |
           set -x
           git add -A
-          git status --porcelain | head -30
+          git status --porcelain
           export GIT_AUTHOR_NAME=starscout-ci GIT_AUTHOR_EMAIL=starscout-ci@users.noreply.github.com
           export GIT_COMMITTER_NAME=starscout-ci GIT_COMMITTER_EMAIL=starscout-ci@users.noreply.github.com
           git commit -m "发现页分页口径修复：计数与卡片同源、首屏整页、到底不再留死按钮（1.0.5）"
