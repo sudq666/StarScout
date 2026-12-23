@@ -210,10 +210,22 @@ svg { display: inline-block; }
   box-shadow: var(--card-shadow);
 }
 .st-square-btn:hover { color: var(--accent-deep); }
-.st-cat-rail { margin-bottom: 0; min-width: 0; flex: 1 1 auto; }
+.st-cat-rail {
+  margin-bottom: 0; min-width: 0; flex: 1 1 0%;
+  overflow-x: auto; overflow-y: hidden; -webkit-overflow-scrolling: touch;
+  padding-right: 6px; scroll-padding-right: 6px;
+}
+.st-cat-rail.is-fade-right {
+  -webkit-mask-image: linear-gradient(to right, #000 0, #000 calc(100% - 24px), transparent 100%);
+  mask-image: linear-gradient(to right, #000 0, #000 calc(100% - 24px), transparent 100%);
+}
 .st-cat-rail .st-chip { height: 34px; padding: 0 14px; font-size: .84rem; }
-.st-discover-tools { display: flex; align-items: center; gap: 8px; margin-bottom: 14px; }
+.st-discover-tools { display: flex; align-items: center; gap: 10px; margin-bottom: 14px; min-width: 0; }
 .st-discover-tools .st-tool-btn { flex: none; }
+.st-filter-entry {
+  position: relative; z-index: 2; background: var(--card);
+  box-shadow: -10px 0 14px -12px rgba(0, 0, 0, .55);
+}
 .st-tool-btn {
   flex: none; height: 34px; padding: 0 14px; border-radius: var(--radius-pill);
   border: 1px solid var(--line); background: var(--card); color: var(--text-2);

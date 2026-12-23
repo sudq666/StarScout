@@ -84,7 +84,7 @@
         </div>
         <div class="st-discover-tools">
           <div class="st-rail st-cat-rail" id="discoverCategories" role="group" aria-label="应用分类"></div>
-          <button type="button" class="st-tool-btn" id="feedFilterBtn" data-act="open-layer" data-layer="filterLayer" data-target="feed" aria-label="筛选发现结果">筛选</button>
+          <button type="button" class="st-tool-btn st-filter-entry" id="feedFilterBtn" data-act="open-search" aria-label="打开筛选">筛选</button>
         </div>
         <div class="st-feed" id="feedSlot" aria-live="polite"></div>
         <div class="st-more-wrap" id="feedMore"></div>
@@ -168,7 +168,7 @@
           <div class="st-filter-group"><h5>类型<span class="st-filter-hint" id="typeHint">最多 3 个</span></h5><div class="st-rail" id="searchTypes" role="group" aria-label="类型筛选"></div></div>
           <div class="st-filter-group"><h5>时间</h5><div class="st-rail" id="searchTime" role="group" aria-label="时间筛选"></div></div>
           <div class="st-filter-group"><h5>星标</h5><div class="st-rail" id="filterStars" role="group" aria-label="星标筛选"></div></div>
-          <div class="st-filter-group"><h5>平台<button type="button" class="st-mode-btn" id="platformModeBtn" data-act="platform-mode" aria-label="切换平台判定方式">预判</button></h5><div class="st-rail" id="searchPlatforms" role="group" aria-label="平台筛选"></div><p class="st-filter-note" id="platformHint">按仓库描述与 topics 预判</p></div>
+          <div class="st-filter-group"><h5>平台<span class="st-filter-hint" id="platformHint">先核对安装包</span></h5><div class="st-rail" id="searchPlatforms" role="group" aria-label="平台筛选"></div><p class="st-filter-note">只保留真有该平台安装包的仓库</p></div>
         </div>
         <div class="st-search-tools">
           <div id="queryMeta" class="st-meta-left"></div>
@@ -179,18 +179,6 @@
         </div>
         <div class="st-feed" id="searchResults" aria-live="polite"></div>
         <div class="st-more-wrap" id="searchMore"></div>
-      </div>
-    </div>
-  </div>
-  <div class="st-layer st-layer-top" id="filterLayer" aria-hidden="true">
-    <div class="st-sheet st-filter-sheet" id="filterSheet" role="dialog" aria-modal="true" aria-label="筛选">
-      <div class="st-grab" aria-hidden="true"></div>
-      <div class="st-sheet-head"><strong id="filterTitle">发现筛选</strong><button type="button" class="st-icon-btn" data-act="close-layer" data-layer="filterLayer" aria-label="关闭">✕</button></div>
-      <div class="st-filter-group" id="filterTimeGroup"><h5>更新时间</h5><div class="st-rail" id="feedTime" role="group" aria-label="更新时间筛选"></div></div>
-      <div class="st-filter-group"><h5>星标数</h5><div class="st-rail" id="feedStars" role="group" aria-label="星标筛选"></div></div>
-      <div class="st-filter-actions">
-        <button type="button" class="st-btn st-btn-grow st-btn-ghost" data-act="feed-reset">重置</button>
-        <button type="button" class="st-btn st-btn-tint st-btn-grow" data-act="close-layer" data-layer="filterLayer">完成</button>
       </div>
     </div>
   </div>

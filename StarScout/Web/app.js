@@ -248,15 +248,14 @@
       }
       if (opts.hideSeen && Object.prototype.hasOwnProperty.call(seenMap, app.id)) return false;
       if (platformList.length) {
-        // Multi-select is an OR: an app stays if it ships for any chosen platform.
-        var plats = appPlatformsResolved(app, opts);
-        var knownPlat = (opts.platformMap && opts.platformMap[app.id]) || (Array.isArray(app.verifiedPlatforms) ? app.verifiedPlatforms : null);
-        // In exact mode an unchecked row is not a "no": while a batch is being checked the
-        // row stays visible, and only a finished check may reject it.
-        if (opts.platformMode === 'verified' && !knownPlat && !opts.platformChecking) return false;
+        // Platform now means "this repo really ships a package for it". Only a verified
+        // release-asset read counts; a keyword guess is never trusted, and a repo with no
+        // matching package is dropped instead of shown as a maybe.
+        var knownRaw = (opts.platformMap && opts.platformMap[app.id]) || (Array.isArray(app.verifiedPlatforms) ? app.verifiedPlatforms : null);
+        var knownPlat = !knownRaw ? [] : (Array.isArray(knownRaw) ? knownRaw : Object.keys(knownRaw).filter(function (k) { return !!knownRaw[k]; }));
         var platformHit = false;
         for (var p = 0; p < platformList.length; p += 1) {
-          if (plats.indexOf(platformList[p]) > -1) { platformHit = true; break; }
+          if (knownPlat.indexOf(platformList[p]) > -1) { platformHit = true; break; }
         }
         if (!platformHit) return false;
       }
@@ -1777,7 +1776,7 @@
     feedFilter: { windowDays: 0, starMin: 0 },
     categoryFallback: {},
     known: new Map(),
-    search: { query: '', categories: new Set(), types: new Set(), platforms: new Set(), platformMode: 'guess', platformChecking: false, language: 'all', sortKey: 'relevance', platform: 'all', requireRelease: false, requireIpa: false, hideSeen: false, pool: null, onlineQuery: '', onlineLanguage: 'all', loading: false, ticket: 0, timeWindowDays: 0, windowMode: 'pushed', starMin: 0, page: 0, total: 0, hasMore: false, moreLoading: false, spell: '', pageQueries: null, searchTerms: null, partial: false },
+    search: { query: '', categories: new Set(), types: new Set(), platforms: new Set(), platformMode: 'verified', platformChecking: false, language: 'all', sortKey: 'relevance', platform: 'all', requireRelease: false, requireIpa: false, hideSeen: false, pool: null, onlineQuery: '', onlineLanguage: 'all', loading: false, ticket: 0, timeWindowDays: 0, windowMode: 'pushed', starMin: 0, page: 0, total: 0, hasMore: false, moreLoading: false, spell: '', pageQueries: null, searchTerms: null, partial: false },
     favorites: new Set(), favoriteUpdates: new Set(), favChecking: false, hydrated: new Set(),
     recent: [], seen: {}, tags: { seen: {}, latest: {} }, ipaResults: {}, releaseCounts: {}, platformResults: {},
     releasesCache: {}, readmeCache: {}, searchStats: { total: 0, items: [] }, searched: [],
@@ -2189,6 +2188,25 @@
     }).join('');
   }
 
+  // A horizontally scrolling rail only fades its edge while there is more content hidden,
+  // so chips never look like they are sliced by the 筛选 button sitting next to them.
+  function syncRailFade(el) {
+    if (!el) return;
+    var left = Math.round(el.scrollLeft || 0);
+    var hidden = el.scrollWidth - el.clientWidth - left;
+    el.classList.toggle('is-fade-right', hidden > 4);
+    el.classList.toggle('is-fade-left', left > 4);
+  }
+  function bindRailFade(el) {
+    if (!el) return;
+    if (el.getAttribute('data-fade-bound') !== '1') {
+      el.setAttribute('data-fade-bound', '1');
+      el.addEventListener('scroll', function () { syncRailFade(el); }, { passive: true });
+    }
+    syncRailFade(el);
+    window.setTimeout(function () { syncRailFade(el); }, 80);
+  }
+
   function paintDiscover() {
     var section = byId('viewDiscover');
     if (!section) return;
@@ -2215,12 +2233,12 @@
         var on = cat.key === runtime.discoverCategory;
         return '<button type="button" class="st-chip' + (on ? ' is-on' : '') + '" data-act="discover-category" data-key="' + cat.key + '" aria-pressed="' + on + '">' + escapeHtml(cat.label) + '</button>';
       }).join('');
+      bindRailFade(rail);
     }
     var feedBtn = byId('feedFilterBtn');
     if (feedBtn) {
-      var feedActive = (Number(runtime.feedFilter.windowDays) > 0 ? 1 : 0) + (Number(runtime.feedFilter.starMin) > 0 ? 1 : 0);
-      feedBtn.textContent = feedActive ? '筛选 · ' + feedActive : '筛选';
-      feedBtn.classList.toggle('is-on', feedActive > 0);
+      feedBtn.textContent = '筛选';
+      feedBtn.classList.remove('is-on');
     }
     var feed = byId('feedSlot');
     if (!feed) return;
@@ -2351,22 +2369,7 @@
     return '<div class="st-suggest">' + history + guessRow + '</div>';
   }
 
-  // The bottom sheet now serves the discover feed only; search filters live in the drawer.
-  function renderFilterSheet() {
-    var f = runtime.feedFilter;
-    var title = byId('filterTitle');
-    if (title) title.textContent = '发现筛选';
-    var timeMount = byId('feedTime');
-    if (timeMount) timeMount.innerHTML = timeChipsHtml(f.windowDays, 'feed-time');
-    var starsMount = byId('feedStars');
-    if (starsMount) {
-      starsMount.innerHTML = Catalog.STAR_TIERS.map(function (tier) {
-        var on = Number(f.starMin) === Number(tier.min);
-        return '<button type="button" class="st-chip' + (on ? ' is-on' : '') + '" data-act="feed-stars" data-min="' + tier.min + '" aria-pressed="' + on + '">' +
-          (tier.min === 0 ? '不限' : tier.label) + '</button>';
-      }).join('');
-    }
-  }
+  // Search filters all live in the drawer; the discover feed no longer has its own sheet.
 
   // Keyword + qualifiers, used for both the first page and "load more".
   function searchQueryWithQualifiers(text) {
@@ -2420,19 +2423,11 @@
           escapeHtml(PLATFORM_LABELS[p]) + '</button>';
       }).join('');
     }
-    var modeBtn = byId('platformModeBtn');
-    if (modeBtn) {
-      var verified = s.platformMode === 'verified';
-      modeBtn.textContent = verified ? '精确核对' : '快速预判';
-      modeBtn.classList.toggle('is-on', verified);
-      modeBtn.disabled = s.platforms.size === 0;
-    }
     var platHint = byId('platformHint');
     if (platHint) {
-      if (!s.platforms.size) platHint.textContent = '选平台后可切换「快速预判」与「精确核对」';
-      else if (s.platformMode === 'verified') platHint.textContent = '按 release 安装包判定，只核对已加载的结果';
-      else platHint.textContent = '按描述与 topics 预判，可能误判，可切精确核对';
-      platHint.hidden = false;
+      if (!s.platforms.size) platHint.textContent = '需有安装包';
+      else if (s.platformChecking) platHint.textContent = '正在核对…';
+      else platHint.textContent = '只留真有安装包的';
     }
     var sortBtn = byId('sortBtn');
     if (sortBtn) {
@@ -2469,6 +2464,20 @@
     if (moreHost) moreHost.innerHTML = '';
     if (s.loading) { mount.innerHTML = skeletonCardsHtml(2); return; }
     if (!hasQuery && !hasFilter) { mount.innerHTML = ''; return; }
+    if (!results.length && s.platforms.size && Array.isArray(s.pool) && s.pool.length) {
+      // Platform filtering is asset-verified only, so a fresh result set starts out empty
+      // while the release checks run. Say that instead of "nothing found".
+      var rawPending = s.pool.filter(function (app) { return !(app.verifiedPlatforms && app.verifiedPlatforms.length); }).length;
+      if (rawPending) {
+        mount.innerHTML = emptyStateHtml('🧩', '正在核对安装包', '逐个读取 release 资产，只留下真有该平台安装包的仓库。');
+        if (moreHost) {
+          moreHost.innerHTML = s.platformChecking
+            ? '<button type="button" class="st-more-btn" disabled>正在核对…</button>'
+            : '<button type="button" class="st-more-btn" data-act="verify-platforms">核对安装包 · ' + rawPending + ' 个待查</button>';
+        }
+        return;
+      }
+    }
     if (!results.length) {
       var spell = hasQuery ? Core.spellSuggestion(s.query) : '';
       var spellHtml = spell ? '<button type="button" class="st-empty-suggest" data-act="use-suggestion" data-q="' + escapeAttr(spell) + '">你是不是要找 “' + escapeHtml(spell) + '”</button>' : '';
@@ -2483,7 +2492,7 @@
           ? '<button type="button" class="st-more-btn" disabled>正在加载…</button>'
           : '<button type="button" class="st-more-btn" data-act="search-more">加载更多</button>';
       }
-      if (s.platformMode === 'verified' && s.platforms.size) {
+      if (s.platforms.size) {
         // Pending is counted on the raw pool, because the visible list already hides the
         // rows that still need a release check.
         var poolRows = Array.isArray(s.pool) ? s.pool : [];
@@ -2738,12 +2747,15 @@
     // dropped every row it has not judged yet, which is exactly what needs checking.
     var results = Array.isArray(s.pool) && s.pool.length ? s.pool : currentSearchResults();
     var pending = results.filter(function (app) {
+      var cached = runtime.platformResults || {};
+      if (cached[app.id]) { app.verifiedPlatforms = Object.keys(cached[app.id]); return false; }
       return !(app.verifiedPlatforms && app.verifiedPlatforms.length);
     }).slice(0, Math.max(1, Number(limit) || 10));
     if (!pending.length) { showToast('已加载的结果都核对过了'); return; }
     s.platformChecking = true;
     refreshSearch();
     var done = 0;
+    var failed = 0;
     var chain = Promise.resolve();
     pending.forEach(function (app) {
       chain = chain.then(function () {
@@ -2760,23 +2772,25 @@
           runtime.platformResults[app.id] = counts;
           done += 1;
           refreshSearch();
-        }, function () { done += 1; refreshSearch(); });
+        }, function () { failed += 1; refreshSearch(); });
       });
     });
     chain.then(function () {
       s.platformChecking = false;
       try { writeJson(STORAGE_KEYS.platformResults, runtime.platformResults || {}); } catch (err) { /* storage full */ }
-      showToast(done ? '已核对 ' + done + ' 个仓库的安装包' : '核对失败，请稍后再试');
+      if (!done && failed) showToast('核对被 GitHub 限流了，稍后再试');
+      else showToast(done ? '已核对 ' + done + ' 个仓库的安装包' : '核对失败，请稍后再试');
       refreshSearch();
     });
   }
 
-  // In exact mode the guess is never trusted: check the first batch without being asked.
+  // Platform filtering is asset-verified only, so a fresh result set is checked without
+  // being asked; anything still unchecked is simply not shown.
   function maybeAutoVerifyPlatforms(records) {
     var s = runtime.search;
-    if (s.platformMode !== 'verified' || !s.platforms.size) return;
+    if (!s.platforms.size) return;
     if (!records || !records.length) return;
-    verifyPlatforms(10);
+    verifyPlatforms(12);
   }
 
   // ─────────────────────────────────────────────────────────────────────────────────────────────
@@ -4001,25 +4015,8 @@
         runtime.discoverCategory = hit.getAttribute('data-key') || 'all';
         paintDiscover();
         break;
-      case 'feed-time':
-        var feedDays = Number(hit.getAttribute('data-days')) || 0;
-        if (Number(runtime.feedFilter.windowDays) === feedDays) break;
-        runtime.feedFilter.windowDays = feedDays;
-        persistFilters();
-        refreshFeed();
-        break;
-      case 'feed-stars':
-        var feedMin = Number(hit.getAttribute('data-min')) || 0;
-        runtime.feedFilter.starMin = Number(runtime.feedFilter.starMin) === feedMin ? 0 : feedMin;
-        persistFilters();
-        renderFilterSheet();
-        refreshFeed();
-        break;
       case 'feed-more': loadMoreFeed(); break;
-      case 'open-layer':
-        renderFilterSheet();
-        openLayer(hit.getAttribute('data-layer') || 'filterLayer');
-        break;
+      case 'open-search': openSearchDrawer(); break;
       case 'search-type': {
         var typeKey = hit.getAttribute('data-key');
         if (!typeKey) break;
@@ -4037,15 +4034,9 @@
         if (s.platforms.has(platKey)) s.platforms.delete(platKey);
         else s.platforms.add(platKey);
         renderSearch();
-        if (s.platformMode === 'verified' && s.platforms.size) verifyPlatforms(10);
+        if (s.platforms.size) verifyPlatforms(12);
         break;
-      case 'platform-mode':
-        s.platformMode = s.platformMode === 'verified' ? 'guess' : 'verified';
-        renderSearch();
-        if (s.platformMode === 'verified' && s.platforms.size) verifyPlatforms(10);
-        showToast(s.platformMode === 'verified' ? '精确核对：按 release 安装包判定' : '快速预判：按描述与 topics 判定');
-        break;
-      case 'verify-platforms': verifyPlatforms(10); break;
+      case 'verify-platforms': verifyPlatforms(12); break;
       case 'search-time': {
         var sDays = Number(hit.getAttribute('data-days')) || 0;
         if (Number(s.timeWindowDays) === sDays) break;
@@ -4101,16 +4092,9 @@
         if (flag === 'seen') s.hideSeen = !s.hideSeen;
         renderSearch();
         break;
-      case 'feed-reset':
-        runtime.feedFilter.windowDays = 0;
-        runtime.feedFilter.starMin = 0;
-        persistFilters();
-        renderFilterSheet();
-        refreshFeed();
-        break;
       case 'search-reset':
         var previousLanguage = s.language;
-        s.categories.clear(); s.types.clear(); s.platforms.clear(); s.platformMode = 'guess';
+        s.categories.clear(); s.types.clear(); s.platforms.clear(); s.platformMode = 'verified';
         s.language = 'all'; s.sortKey = 'relevance'; s.platform = 'all';
         s.requireRelease = false; s.requireIpa = false; s.hideSeen = false;
         s.timeWindowDays = 0; s.windowMode = 'pushed'; s.starMin = 0;
@@ -4278,7 +4262,6 @@
     attachSwipeClose(byId('releaseSheet'), function () { closeLayer('releaseLayer'); });
     attachSwipeClose(byId('devSheet'), function () { closeLayer('devLayer'); });
     attachSwipeClose(byId('importSheet'), function () { closeLayer('importLayer'); });
-    attachSwipeClose(byId('filterSheet'), function () { closeLayer('filterLayer'); });
     attachSwipeClose(byId('searchSheet'), function () { closeLayer('searchLayer'); });
     paintDiscover();
     renderSettings();
