@@ -64,9 +64,9 @@ const POOL = [
 
 // ── Catalog layer ────────────────────────────────────────────────────────────────────────────────
 group('catalog');
-await test('release constant is 1.0.3 build 3', () => {
-  assert.equal(Data.RELEASE.version, '1.0.3'); assert.equal(Data.RELEASE.build, 3);
-  assert.match(Data.RELEASE.label, /1\.0\.3/);
+await test('release constant is 1.0.4 build 4', () => {
+  assert.equal(Data.RELEASE.version, '1.0.4'); assert.equal(Data.RELEASE.build, 4);
+  assert.match(Data.RELEASE.label, /1\.0\.4/);
 });
 await test('14 taxonomy chips: 全部 + 13 categories', () => {
   assert.equal(Data.TAXONOMY.length, 14);
@@ -146,13 +146,39 @@ await test('platform filter: persisted report wins over metadata heuristics', ()
   assert.deepEqual(Core.filterSearchPool(pool, { platform: 'ios', platformMap }).map(x => x.id), ['a/one']);
   assert.deepEqual(Core.filterSearchPool(pool, { platform: 'linux', platformMap }).map(x => x.id), ['b/two']);
 });
-await test('platform filter: keyword heuristics fall back when no report, source-only catches leftovers', () => {
+await test('platform filter: keyword heuristics fall back when no report, multi-select is OR', () => {
   const pool = [
     { id: 'c/three', name: 'three', desc: 'A Windows desktop client', category: 'tools' },
-    { id: 'd/four', name: 'four', desc: 'Cross-platform toolkit', category: 'tools' }
+    { id: 'd/four', name: 'four', desc: 'Cross-platform toolkit', category: 'tools' },
+    { id: 'e/five', name: 'five', desc: 'An iOS reader', category: 'reading' }
   ];
   assert.deepEqual(Core.filterSearchPool(pool, { platform: 'windows' }).map(x => x.id), ['c/three']);
-  assert.deepEqual(Core.filterSearchPool(pool, { platform: 'source' }).map(x => x.id), ['d/four']);
+  // Picking two platforms keeps anything that ships for either of them.
+  assert.deepEqual(Core.filterSearchPool(pool, { platforms: ['windows', 'ios'] }).map(x => x.id).sort(), ['c/three', 'e/five']);
+  // Exact mode never trusts the keyword guess: unchecked rows drop out instead of guessing.
+  assert.deepEqual(Core.filterSearchPool(pool, { platforms: ['windows'], platformMode: 'verified' }).map(x => x.id), []);
+  assert.deepEqual(Core.filterSearchPool(pool, { platforms: ['windows'], platformMode: 'verified', platformMap: { 'd/four': { windows: 1 } } }).map(x => x.id), ['d/four']);
+});
+await test('star velocity is stars per day since the repo was created', () => {
+  const created = new Date(Date.now() - 100 * 86400000).toISOString();
+  const fast = Data.toApplicationRecord({ full_name: 'a/fast', name: 'fast', stargazers_count: 1000, created_at: created, pushed_at: new Date().toISOString() }, Date.now());
+  const slow = Data.toApplicationRecord({ full_name: 'b/slow', name: 'slow', stargazers_count: 100, created_at: created, pushed_at: new Date().toISOString() }, Date.now());
+  assert.ok(fast.starVelocity > slow.starVelocity);
+  assert.ok(Math.abs(fast.starVelocity - 10) < 0.2);
+  assert.equal(Core.filterSearchPool([slow, fast], { sortKey: 'velocity' })[0].id, 'a/fast');
+});
+await test('a week window asks GitHub for repos born inside the window', () => {
+  const built = Core.buildSearchRequests('玩家', { windowDays: 7, windowMode: 'created', starMin: 0 });
+  built.requests.forEach(expression => assert.match(expression, /created:>=\d{4}-\d{2}-\d{2}/));
+  const day = Core.buildSearchRequests('玩家', { windowDays: 1, windowMode: 'pushed' });
+  assert.match(day.requests[0], /pushed:>=\d{4}-\d{2}-\d{2}/);
+});
+await test('selected types spend their own concept queries within the request budget', () => {
+  const built = Core.buildSearchRequests('', { typeWords: Data.categoryTerms('media') });
+  assert.ok(built.requests.length >= 1 && built.requests.length <= 5);
+  assert.match(built.requests[0], /video|audio|music|player|streaming|ffmpeg/);
+  const mixed = Core.buildSearchRequests('影音', { typeWords: Data.categoryTerms('ai') });
+  assert.ok(mixed.requests.length <= 5);
 });
 await test('reset visibility condition only for non-default filters', () => {
   assert.equal(Core.searchFiltersAreDefault({ categories: new Set(), language: 'all', sortKey: 'stars', requireRelease: false, requireIpa: false, hideSeen: false }), true);
