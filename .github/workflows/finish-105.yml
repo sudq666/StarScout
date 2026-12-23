@@ -2,7 +2,7 @@ name: Finish 1.0.5
 
 # 一次性收尾流水线：把 1.0.5 的分页口径修复（app.js / tests / 版本号）落到 main，
 # 然后构建 iOS 免签名 IPA 与 Android APK，并发布 v1.0.5 Release。
-# 触发方式：push 一个 ci/finish-105.trigger 变更；跑完会把本文件与临时分片一并删除。
+# 触发方式：push 一个 ci/finish-105.trigger 变更。
 
 on:
   push:
@@ -41,7 +41,8 @@ jobs:
       - name: Stage removals
         run: |
           set -x
-          git rm -f ci/p105.b64.0 ci/p105.b64.1 ci/p105.b64.2 ci/p105.b64.3 ci/finish-105.trigger ci/push-probe.trigger .github/workflows/finish-105.yml .github/workflows/push-probe.yml
+          git rm -f ci/p105.b64.0 ci/p105.b64.1 ci/p105.b64.2 ci/p105.b64.3 ci/finish-105.trigger ci/push-probe.trigger
+          git checkout HEAD -- .github/workflows/android.yml
       - name: Commit source fix
         id: commit
         run: |
@@ -56,13 +57,17 @@ jobs:
       - name: Push source fix
         run: |
           set -x
-          git push origin HEAD:main
+          set +e
+          git push origin HEAD:main > /tmp/push.log 2>&1
+          st=$?
+          cat /tmp/push.log
+          exit $st
       - name: Dump failure log
         if: failure()
         run: |
           set +e
           mkdir -p /tmp/logs
-          { git status --porcelain; git log --oneline -3; git diff --stat; } > /tmp/logs/source.txt 2>&1
+          { git status --porcelain; git log --oneline -3; git diff --stat; echo "--- push log ---"; cat /tmp/push.log 2>/dev/null; } > /tmp/logs/source.txt 2>&1
           rm -rf /tmp/logrepo && mkdir -p /tmp/logrepo && cd /tmp/logrepo
           git init -q .
           git remote add origin "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git"
