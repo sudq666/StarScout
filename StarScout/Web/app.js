@@ -2067,11 +2067,11 @@
         return '<button type="button" class="st-chip' + (on ? ' is-on' : '') + '" data-act="discover-category" data-key="' + cat.key + '" aria-pressed="' + on + '">' + escapeHtml(cat.label) + '</button>';
       }).join('');
     }
-    var timeRail = byId('discoverFilters');
-    if (timeRail) {
-      timeRail.innerHTML = '<span class="st-rail-label">更新</span>' + timeChipsHtml(runtime.feedFilter.windowDays, 'feed-time') +
-        '<button type="button" class="st-chip' + (Number(runtime.feedFilter.starMin) > 0 ? ' is-on' : '') + '" data-act="open-layer" data-layer="filterLayer" data-target="feed">星标' +
-        (Number(runtime.feedFilter.starMin) > 0 ? ' ' + Catalog.compactNumber(runtime.feedFilter.starMin) + '+' : '更多') + '</button>';
+    var feedBtn = byId('feedFilterBtn');
+    if (feedBtn) {
+      var feedActive = (Number(runtime.feedFilter.windowDays) > 0 ? 1 : 0) + (Number(runtime.feedFilter.starMin) > 0 ? 1 : 0);
+      feedBtn.textContent = feedActive ? '筛选 · ' + feedActive : '筛选';
+      feedBtn.classList.toggle('is-on', feedActive > 0);
     }
     var feed = byId('feedSlot');
     if (!feed) return;
@@ -2171,11 +2171,17 @@
     return '<div class="st-suggest">' + history + guessRow + '</div>';
   }
 
-  // The "更多筛选" sheet is shared: discover uses it for its star floor, search for all filters.
+  // The filter sheet is shared: discover uses it for its time/star floor, search for every condition.
   function renderFilterSheet() {
     var target = runtime.filterTarget === 'feed' ? 'feed' : 'search';
     var s = runtime.search;
     var starMin = target === 'feed' ? Number(runtime.feedFilter.starMin) || 0 : Number(s.starMin) || 0;
+    var title = byId('filterTitle');
+    if (title) title.textContent = target === 'feed' ? '发现筛选' : '筛选';
+    var timeMount = byId('searchTime');
+    if (timeMount) timeMount.innerHTML = timeChipsHtml(target === 'feed' ? runtime.feedFilter.windowDays : s.timeWindowDays, 'search-time');
+    var catGroup = byId('filterCatGroup');
+    if (catGroup) catGroup.hidden = target === 'feed';
     var starsMount = byId('filterStars');
     if (starsMount) {
       starsMount.innerHTML = Catalog.STAR_TIERS.map(function (tier) {
@@ -2191,12 +2197,20 @@
         var on = s.platform === tab[0];
         return '<button type="button" class="st-chip' + (on ? ' is-on' : '') + '" data-act="search-platform" data-platform="' + tab[0] + '" aria-pressed="' + on + '">' + tab[1] + '</button>';
       }).join('');
-      if (platMount.parentElement) platMount.parentElement.hidden = target === 'feed';
     }
     var extraMount = byId('filterExtras');
     if (extraMount) {
       extraMount.innerHTML = '<button type="button" class="st-chip' + (s.hideSeen ? ' is-on' : '') + '" data-act="search-flag" data-flag="seen" aria-pressed="' + s.hideSeen + '">隐藏已看</button>';
-      if (extraMount.parentElement) extraMount.parentElement.hidden = target === 'feed';
+    }
+    var adv = byId('filterAdvanced');
+    if (adv) {
+      adv.hidden = target === 'feed';
+      if (target !== 'feed') {
+        var advCount = (s.platform !== 'all' ? 1 : 0) + (s.hideSeen ? 1 : 0);
+        var hint = byId('filterAdvHint');
+        if (hint) hint.textContent = advCount ? '已选 ' + advCount : '';
+        if (advCount) adv.open = true;
+      }
     }
   }
 
@@ -2212,38 +2226,37 @@
       }).join('');
       catMount.innerHTML = html;
     }
-    var timeMount = byId('searchTime');
-    if (timeMount) timeMount.innerHTML = '<span class="st-rail-label">更新</span>' + timeChipsHtml(s.timeWindowDays, 'search-time');
-    var sortMount = byId('searchSorts');
-    var flagMount = byId('searchFlags');
-    if (flagMount) flagMount.innerHTML = '';
-    if (sortMount) {
-      var sorts = [['stars', '星标最多'], ['updated', '最近更新'], ['name', '按名称']];
-      var sortChips = sorts.map(function (pair) {
-        var on = s.sortKey === pair[0];
-        return '<button type="button" class="st-chip' + (on ? ' is-on' : '') + '" data-act="search-sort" data-sort="' + pair[0] + '" aria-pressed="' + on + '">' + pair[1] + '</button>';
-      }).join('');
+    var sortBtn = byId('sortBtn');
+    if (sortBtn) {
+      var sortLabel = s.sortKey === 'updated' ? '最近更新' : (s.sortKey === 'name' ? '按名称' : '星标最多');
+      sortBtn.textContent = '排序 · ' + sortLabel;
+      sortBtn.classList.toggle('is-on', s.sortKey !== 'stars');
+    }
+    var filterBtn = byId('searchFilterBtn');
+    if (filterBtn) {
       var activeFilters = 0;
       if (s.platform !== 'all') activeFilters += 1;
       if (Number(s.starMin) > 0) activeFilters += 1;
       if (s.hideSeen) activeFilters += 1;
-      sortMount.innerHTML = sortChips + '<button type="button" class="st-chip st-chip-more' + (activeFilters ? ' is-on' : '') + '" data-act="open-layer" data-layer="filterLayer" data-target="search">更多筛选' +
-        (activeFilters ? ' · ' + activeFilters : '') + '</button>';
+      if (s.timeWindowDays > 0) activeFilters += 1;
+      if (s.categories.size) activeFilters += 1;
+      filterBtn.textContent = activeFilters ? '筛选 · ' + activeFilters : '筛选';
+      filterBtn.classList.toggle('is-on', activeFilters > 0);
     }
     renderFilterSheet();
     var suggestMount = byId('suggestMount');
     if (suggestMount) suggestMount.innerHTML = suggestionHtml();
-    var resetBtn = byId('queryReset');
-    if (resetBtn) resetBtn.hidden = searchFiltersAreDefault(s);
 
     var results = currentSearchResults();
     var hasQuery = s.query.trim() !== '';
     var hasFilter = !searchFiltersAreDefault(s);
+    var toolsRow = document.querySelector('.st-search-tools');
+    if (toolsRow) toolsRow.hidden = !hasQuery && !hasFilter;
     var meta = byId('queryMeta');
     if (meta) {
       var text;
       if (s.loading) text = '<span class="st-mini-spin"></span>正在搜索 GitHub…';
-      else if (!hasQuery && !hasFilter) text = '输入关键词开始搜索';
+      else if (!hasQuery && !hasFilter) text = '';
       else {
         var origin = s.pool !== null ? 'GitHub 实时' : '本地匹配';
         text = origin + ' · ' + (s.pool !== null ? '已加载 ' + results.length + ' 个' : '共 ' + results.length + ' 个') + (hasFilter ? '（已筛选）' : '');
@@ -3627,9 +3640,19 @@
         break;
       case 'search-time': {
         var sDays = Number(hit.getAttribute('data-days')) || 0;
+        if (runtime.filterTarget === 'feed') {
+          if (Number(runtime.feedFilter.windowDays) === sDays) break;
+          runtime.feedFilter.windowDays = sDays;
+          persistFilters();
+          renderFilterSheet();
+          paintDiscover();
+          refreshFeed();
+          break;
+        }
         if (Number(s.timeWindowDays) === sDays) break;
         s.timeWindowDays = sDays;
         persistFilters();
+        renderFilterSheet();
         if (s.pool !== null && s.onlineQuery) executeOnlineSearch(s.onlineQuery, s.language, false);
         else renderSearch();
         break;
@@ -3672,6 +3695,14 @@
           else renderSearch();
         }
         break;
+      case 'cycle-sort': {
+        var order = ['stars', 'updated', 'name'];
+        var at = order.indexOf(s.sortKey);
+        s.sortKey = order[(at + 1) % order.length];
+        renderSearch();
+        showToast('排序：' + (s.sortKey === 'stars' ? '星标最多' : (s.sortKey === 'updated' ? '最近更新' : '按名称')));
+        break;
+      }
       case 'search-sort':
         s.sortKey = nextSortKey(s.sortKey, hit.getAttribute('data-sort'));
         renderSearch();

@@ -1,12 +1,12 @@
 /*
- * StarScout 1.0.2 — clean-room catalogue layer.
+ * StarScout 1.0.3 — clean-room catalogue layer.
  * This file is an original implementation written from the product brief only.
  * It contains no code or data copied from the older web layer or any upstream project.
  */
 (function (globalScope) {
   'use strict';
 
-  var RELEASE = Object.freeze({ version: '1.0.2', build: 2, label: '版本 1.0.2' });
+  var RELEASE = Object.freeze({ version: '1.0.3', build: 3, label: '版本 1.0.3' });
 
   // Time granularity filters shared by discover and search (based on the repo's last push).
   var TIME_WINDOWS = Object.freeze([
