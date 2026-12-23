@@ -158,6 +158,15 @@
         return (Number(b.stars) || 0) - (Number(a.stars) || 0);
       };
     }
+    if (sortKey === 'velocity') {
+      // "Stars gained per day since creation": the honest proxy for growth that the
+      // public API allows, since GitHub never publishes a per-window star delta.
+      return function (a, b) {
+        var delta = (Number(b.starVelocity) || 0) - (Number(a.starVelocity) || 0);
+        if (delta !== 0) return delta;
+        return (Number(b.stars) || 0) - (Number(a.stars) || 0);
+      };
+    }
     if (sortKey === 'name') {
       return function (a, b) {
         var delta = String(a.name || '').localeCompare(String(b.name || ''), 'en', { sensitivity: 'base' });
@@ -195,16 +204,30 @@
     return sig;
   }
 
+  // Platforms of an app: a verified install report wins over keyword guesswork.
+  function appPlatformsResolved(app, opts) {
+    var map = (opts && opts.platformMap) || {};
+    var known = map[app.id];
+    if (known && typeof known === 'object') {
+      return PLATFORM_ORDER.filter(function (p) { return Number(known[p]) > 0; });
+    }
+    if (Array.isArray(app.verifiedPlatforms)) return app.verifiedPlatforms.slice();
+    var sig = appPlatformSignals(app, {});
+    return PLATFORM_ORDER.filter(function (p) { return sig[p] > 0; });
+  }
+
   function filterSearchPool(pool, criteria) {
     var opts = criteria || {};
     var selected = normaliseCategories(opts.categories);
     var selectedSet = new Set(selected);
     var language = String(opts.language || 'all');
-    var sortKey = opts.sortKey === 'updated' || opts.sortKey === 'name' ? opts.sortKey : (opts.sortKey === 'relevance' ? 'relevance' : 'stars');
+    var sortKey = opts.sortKey === 'updated' || opts.sortKey === 'name' ? opts.sortKey
+      : (opts.sortKey === 'relevance' ? 'relevance' : (opts.sortKey === 'velocity' ? 'velocity' : 'stars'));
     var seenMap = opts.seenMap || {};
     var ipaMap = opts.ipaMap || {};
     var releaseCountMap = opts.releaseCountMap || {};
-    var platformFilter = String(opts.platform || 'all');
+    var platformList = Array.isArray(opts.platforms) ? opts.platforms.filter(Boolean)
+      : (opts.platform && opts.platform !== 'all' ? [String(opts.platform)] : []);
     var windowDays = Math.max(0, Number(opts.windowDays) || 0);
     var starMin = Math.max(0, Number(opts.starMin) || 0);
     var source = Array.isArray(pool) ? pool : [];
@@ -224,12 +247,18 @@
         if (!hasIpa) return false;
       }
       if (opts.hideSeen && Object.prototype.hasOwnProperty.call(seenMap, app.id)) return false;
-      if (platformFilter !== 'all') {
-        var sig = appPlatformSignals(app, opts);
-        if (platformFilter === 'source') {
-          var anyPlatform = PLATFORM_ORDER.some(function (p) { return sig[p] > 0; });
-          if (anyPlatform) return false;
-        } else if (!(sig[platformFilter] > 0)) return false;
+      if (platformList.length) {
+        // Multi-select is an OR: an app stays if it ships for any chosen platform.
+        var plats = appPlatformsResolved(app, opts);
+        var knownPlat = (opts.platformMap && opts.platformMap[app.id]) || (Array.isArray(app.verifiedPlatforms) ? app.verifiedPlatforms : null);
+        // In exact mode an unchecked row is not a "no": while a batch is being checked the
+        // row stays visible, and only a finished check may reject it.
+        if (opts.platformMode === 'verified' && !knownPlat && !opts.platformChecking) return false;
+        var platformHit = false;
+        for (var p = 0; p < platformList.length; p += 1) {
+          if (plats.indexOf(platformList[p]) > -1) { platformHit = true; break; }
+        }
+        if (!platformHit) return false;
       }
       return true;
     });
@@ -258,7 +287,9 @@
     // The search runtime names the time filter `timeWindowDays`, the sheet uses `windowDays`.
     var windowDays = Number(box.windowDays != null ? box.windowDays : box.timeWindowDays) || 0;
     var starMin = Number(box.starMin) || 0;
-    return cats.length === 0 && String(box.language || 'all') === 'all' &&
+    var types = box.types && typeof box.types.size === 'number' ? box.types.size : 0;
+    var platforms = box.platforms && typeof box.platforms.size === 'number' ? box.platforms.size : 0;
+    return cats.length === 0 && types === 0 && platforms === 0 && String(box.language || 'all') === 'all' &&
       (!box.platform || box.platform === 'all') &&
       windowDays === 0 && starMin === 0 &&
       (!box.sortKey || box.sortKey === 'stars' || box.sortKey === 'relevance') && !box.requireRelease && !box.requireIpa && !box.hideSeen;
@@ -721,39 +752,63 @@
     return scored.map(function (item) { return item.app; });
   };
 
-  // Turn the typed text into the concrete GitHub queries one search spends.
-  // GitHub has no OR, so a Chinese scope word becomes a few parallel queries.
+  // Qualifier string shared by every request of one search:
+  // pushed:* means "recently active", created:* means "born inside the window".
+  Core.searchQualifiers = function (options) {
+    var opt = options || {};
+    var parts = [];
+    if (Number(opt.windowDays) > 0) {
+      var edge = new Date(Core.net.now() - Number(opt.windowDays) * 86400000).toISOString().slice(0, 10);
+      parts.push((opt.windowMode === 'created' ? 'created:>=' : 'pushed:>=') + edge);
+    }
+    if (Number(opt.starMin) > 0) parts.push('stars:>=' + Math.floor(Number(opt.starMin)));
+    return parts.length ? ' ' + parts.join(' ') : '';
+  };
+
+  // Turn the typed text + chosen types into the concrete GitHub queries one search spends.
+  // GitHub has no OR, so a Chinese scope word becomes a few serial queries, and every
+  // selected type spends one more query on its concept word.
   Core.buildSearchRequests = function (text, options) {
     var opt = options || {};
     var rawText = String(text || '').trim();
-    var qualifiers = '';
-    if (Number(opt.windowDays) > 0) {
-      var edge = new Date(Core.net.now() - Number(opt.windowDays) * 86400000).toISOString().slice(0, 10);
-      qualifiers += ' pushed:>=' + edge;
-    }
-    if (Number(opt.starMin) > 0) qualifiers += ' stars:>=' + Math.floor(Number(opt.starMin));
+    var qualifiers = Core.searchQualifiers(opt);
     var plan = Catalog.searchPlan(rawText);
-    var requests = [rawText + qualifiers];
-    if (plan.matched) {
-      plan.queries.slice(0, 2).forEach(function (term) {
-        // A concept word matches a huge number of tiny repos; keep the ones that matter.
-        requests.push(term + ' in:name,description,topics' + qualifiers + (Number(opt.starMin) > 0 ? '' : ' stars:>=100'));
-      });
+    var requests = [];
+    var terms = [];
+    if (rawText) {
+      requests.push(rawText + qualifiers);
+      if (plan.matched) {
+        plan.queries.slice(0, 2).forEach(function (term) {
+          // A concept word matches a huge number of tiny repos; keep the ones that matter.
+          requests.push(term + ' in:name,description,topics' + qualifiers + (Number(opt.starMin) > 0 ? '' : ' stars:>=100'));
+        });
+      }
+      terms = plan.matched ? plan.terms.slice() : [];
+      terms.push(rawText);
     }
-    var terms = plan.matched ? plan.terms.slice() : [];
-    terms.push(rawText);
-    return { requests: requests.slice(0, 3), terms: terms, qualified: qualifiers };
+    var typeWords = Array.isArray(opt.typeWords) ? opt.typeWords.filter(Boolean) : [];
+    var typeBudget = Math.max(0, 5 - requests.length);
+    // Browsing by type alone has no keyword to lean on, so it may spend the whole budget
+    // fanning the category's English synonyms; a typed query keeps at most two type words.
+    var typeCap = rawText ? 2 : 5;
+    typeWords.slice(0, Math.min(typeCap, typeBudget)).forEach(function (word) {
+      requests.push(word + ' in:name,description,topics' + qualifiers + (Number(opt.starMin) > 0 || rawText ? '' : ' stars:>=100'));
+      terms.push(word);
+    });
+    if (!requests.length && qualifiers.trim()) requests.push(qualifiers.trim());
+    return { requests: requests.slice(0, 5), terms: terms, qualified: qualifiers };
   };
 
   // Run every request of one page one after another. GitHub's secondary limits punish
   // bursts, so a 403 / 429 gets a short backoff and up to two retries before we move on.
-  Core.searchMany = function (requests, language, page, perPage, terms, rawText) {
+  Core.searchMany = function (requests, language, page, perPage, terms, rawText, sort) {
     var list = Array.isArray(requests) && requests.length ? requests : [String(rawText || '')];
+    var order = sort && sort !== 'best' ? sort : 'best';
     var acc = [];
     var failures = 0;
     var chain = Promise.resolve();
     function fetchPage(expression, attempt) {
-      return Core.searchRepositories(expression, language, { perPage: perPage, page: page || 1 }).then(function (records) {
+      return Core.searchRepositories(expression, language, { perPage: perPage, page: page || 1, sort: order, order: 'desc' }).then(function (records) {
         return records;
       }, function (err) {
         if (attempt < 2 && err && err.kind === 'ratelimit') {
@@ -774,7 +829,14 @@
     });
     return chain.then(function () {
       Core.lastSearchPartial = failures > 0;
-      return Core.rankSearchRecords(dedupeRecords(acc), terms, rawText);
+      var merged = dedupeRecords(acc);
+      // An explicit order (stars / velocity / updated) must survive the merge, otherwise
+      // the user picks "星标最多" and still sees relevance order.
+      if (order !== 'best') {
+        var key = order === 'velocity' ? 'velocity' : order;
+        return merged.slice().sort(compareApplications({ sortKey: key }));
+      }
+      return Core.rankSearchRecords(merged, terms, rawText);
     });
   };
 
@@ -1715,7 +1777,7 @@
     feedFilter: { windowDays: 0, starMin: 0 },
     categoryFallback: {},
     known: new Map(),
-    search: { query: '', categories: new Set(), language: 'all', sortKey: 'relevance', platform: 'all', requireRelease: false, requireIpa: false, hideSeen: false, pool: null, onlineQuery: '', onlineLanguage: 'all', loading: false, ticket: 0, timeWindowDays: 0, starMin: 0, page: 0, total: 0, hasMore: false, moreLoading: false, spell: '', pageQueries: null, searchTerms: null, partial: false },
+    search: { query: '', categories: new Set(), types: new Set(), platforms: new Set(), platformMode: 'guess', platformChecking: false, language: 'all', sortKey: 'relevance', platform: 'all', requireRelease: false, requireIpa: false, hideSeen: false, pool: null, onlineQuery: '', onlineLanguage: 'all', loading: false, ticket: 0, timeWindowDays: 0, windowMode: 'pushed', starMin: 0, page: 0, total: 0, hasMore: false, moreLoading: false, spell: '', pageQueries: null, searchTerms: null, partial: false },
     favorites: new Set(), favoriteUpdates: new Set(), favChecking: false, hydrated: new Set(),
     recent: [], seen: {}, tags: { seen: {}, latest: {} }, ipaResults: {}, releaseCounts: {}, platformResults: {},
     releasesCache: {}, readmeCache: {}, searchStats: { total: 0, items: [] }, searched: [],
@@ -1781,14 +1843,12 @@
     Core.setMirrorOverride(memory.mirror || '');
     runtime.update.dismissedDay = readRaw(STORAGE_KEYS.updateDismissed) || '';
 
-    var feedPrefs = readJson(STORAGE_KEYS.feedFilters, null);
-    if (feedPrefs && typeof feedPrefs === 'object') {
-      runtime.feedFilter.windowDays = Math.max(0, Number(feedPrefs.windowDays) || 0);
-    }
-    var searchPrefs = readJson(STORAGE_KEYS.searchFilters, null);
-    if (searchPrefs && typeof searchPrefs === 'object') {
-      runtime.search.timeWindowDays = Math.max(0, Number(searchPrefs.windowDays) || 0);
-    }
+    // Filters are a per-session choice, never a launch default: a window restored from a
+    // previous run silently hides results and makes an empty screen look like a broken search.
+    try {
+      localStorage.removeItem(STORAGE_KEYS.feedFilters);
+      localStorage.removeItem(STORAGE_KEYS.searchFilters);
+    } catch (err) { /* storage may be unavailable */ }
 
     (Catalog.SEED_CATALOG || []).forEach(function (app) { runtime.known.set(app.id, app); });
     runtime.recent.forEach(function (app) { runtime.known.set(app.id, app); });
@@ -1796,10 +1856,8 @@
   }
 
   function persistFilters() {
-    // Only the time window survives a relaunch; the star floor stays a per-session choice
-    // so a forgotten filter can never hide everything from the user.
-    writeJson(STORAGE_KEYS.feedFilters, { windowDays: Number(runtime.feedFilter.windowDays) || 0 });
-    writeJson(STORAGE_KEYS.searchFilters, { windowDays: Number(runtime.search.timeWindowDays) || 0 });
+    // Deliberately nothing is stored. Time windows and star floors stay inside the session so
+    // a filter picked yesterday can never come back and hide every result today.
   }
 
   function updateFavoriteBadgesFromTags() {
@@ -2200,16 +2258,56 @@
     return mergeSearchPools(live, Catalog.SEED_CATALOG);
   }
 
+  function searchTypeWords() {
+    var s = runtime.search;
+    var groups = [];
+    s.types.forEach(function (key) {
+      var list = Catalog.categoryTerms(key).filter(function (word) { return word && word.trim(); });
+      if (list.length) groups.push(list);
+    });
+    // Interleave the groups so a limited request budget still touches every selected type
+    // instead of spending all of it on the first one.
+    var words = [];
+    var seen = {};
+    var depth = 0;
+    var maxDepth = groups.reduce(function (n, list) { return Math.max(n, list.length); }, 0);
+    for (depth = 0; depth < maxDepth; depth += 1) {
+      groups.forEach(function (list) {
+        var word = list[depth];
+        if (!word || seen[word]) return;
+        seen[word] = true;
+        words.push(word);
+      });
+    }
+    return words;
+  }
+
+  function platformList() {
+    var out = [];
+    runtime.search.platforms.forEach(function (key) { out.push(key); });
+    return out;
+  }
+
+  // Time window semantics: a single day means "still active today", while week /
+  // month / year mean "born inside the window", which is what a growth board needs.
+  function windowModeFor(days) {
+    return Number(days) >= 7 ? 'created' : 'pushed';
+  }
+
   function currentSearchResults() {
     var s = runtime.search;
     var isLive = s.pool !== null;
-    var pool = isLive ? s.pool : localSearchUniverse();
+    var pool = isLive ? s.pool : [];
     return filterSearchPool(pool, {
       // A live pool is already GitHub's answer to the query: re-matching the typed
       // Chinese word against English repo names would throw the concept results away.
-      text: isLive ? '' : s.query, categories: s.categories, language: s.language,
+      text: '', categories: s.categories, language: s.language,
       sortKey: s.sortKey, requireRelease: s.requireRelease, requireIpa: s.requireIpa,
-      hideSeen: s.hideSeen, platform: s.platform, windowDays: s.timeWindowDays, starMin: s.starMin,
+      hideSeen: s.hideSeen, platforms: platformList(), platformMode: s.platformMode,
+      platformChecking: s.platformChecking === true,
+      // The window is enforced by the query itself; re-checking it locally would drop
+      // fresh "born this week" repos whose last push is older than the window.
+      windowDays: 0, starMin: 0,
       seenMap: runtime.seen, ipaMap: runtime.ipaResults, releaseCountMap: runtime.releaseCounts, platformMap: runtime.platformResults
     });
   }
@@ -2236,21 +2334,9 @@
 
   function suggestionHtml() {
     var s = runtime.search;
-    var q = s.query.trim();
-    if (q) {
-      // Typing: local prefix matches only, so no network request is spent on suggestions.
-      var lower = q.toLowerCase();
-      var hits = localSearchUniverse().filter(function (app) {
-        return String(app.name || '').toLowerCase().indexOf(lower) === 0 ||
-          String(app.repo || '').toLowerCase().indexOf(lower) === 0 ||
-          String(app.id || '').toLowerCase().indexOf(lower) !== -1;
-      }).slice(0, 5);
-      if (!hits.length) return '';
-      return '<div class="st-suggest">' + hits.map(function (app) {
-        return '<button type="button" class="st-suggest-word st-suggest-hit" data-act="use-suggestion" data-q="' + escapeAttr(app.name || app.id) + '">' +
-          escapeHtml(app.name || app.id) + '<small>' + escapeHtml(app.owner) + '/' + escapeHtml(app.repo) + '</small></button>';
-      }).join('') + '</div>';
-    }
+    // While typing we stay silent: suggestions must never look like local matches,
+    // and every real answer has to come from GitHub.
+    if (s.query.trim()) return '';
     var items = historyItems();
     var history = items.length ? '<div class="st-suggest-row st-suggest-history"><span class="st-suggest-label">最近搜索</span>' +
       '<button type="button" class="st-suggest-clear" data-act="clear-suggestions">清空</button></div><div class="st-suggest-chips">' +
@@ -2265,67 +2351,94 @@
     return '<div class="st-suggest">' + history + guessRow + '</div>';
   }
 
-  // The filter sheet is shared: discover uses it for its time/star floor, search for every condition.
+  // The bottom sheet now serves the discover feed only; search filters live in the drawer.
   function renderFilterSheet() {
-    var target = runtime.filterTarget === 'feed' ? 'feed' : 'search';
-    var s = runtime.search;
-    var starMin = target === 'feed' ? Number(runtime.feedFilter.starMin) || 0 : Number(s.starMin) || 0;
+    var f = runtime.feedFilter;
     var title = byId('filterTitle');
-    if (title) title.textContent = target === 'feed' ? '发现筛选' : '筛选';
-    var timeMount = byId('searchTime');
-    if (timeMount) timeMount.innerHTML = timeChipsHtml(target === 'feed' ? runtime.feedFilter.windowDays : s.timeWindowDays, 'search-time');
-    var starsMount = byId('filterStars');
+    if (title) title.textContent = '发现筛选';
+    var timeMount = byId('feedTime');
+    if (timeMount) timeMount.innerHTML = timeChipsHtml(f.windowDays, 'feed-time');
+    var starsMount = byId('feedStars');
     if (starsMount) {
       starsMount.innerHTML = Catalog.STAR_TIERS.map(function (tier) {
-        var on = Number(starMin) === Number(tier.min);
-        return '<button type="button" class="st-chip' + (on ? ' is-on' : '') + '" data-act="search-stars" data-min="' + tier.min + '" aria-pressed="' + on + '">' +
+        var on = Number(f.starMin) === Number(tier.min);
+        return '<button type="button" class="st-chip' + (on ? ' is-on' : '') + '" data-act="feed-stars" data-min="' + tier.min + '" aria-pressed="' + on + '">' +
           (tier.min === 0 ? '不限' : tier.label) + '</button>';
       }).join('');
     }
-    var extraGroup = byId('filterExtrasGroup');
-    if (extraGroup) extraGroup.hidden = target === 'feed';
-    var extraMount = byId('filterExtras');
-    if (extraMount) {
-      extraMount.innerHTML = '<button type="button" class="st-chip' + (s.hideSeen ? ' is-on' : '') + '" data-act="search-flag" data-flag="seen" aria-pressed="' + s.hideSeen + '">隐藏已看</button>';
-    }
-  }
-
-  // Build the GitHub qualifier string for the current time/star filters (no free text).
-  function filterQualifierQuery() {
-    var s = runtime.search;
-    var parts = [];
-    if (Number(s.timeWindowDays) > 0) {
-      parts.push('pushed:>=' + new Date(Date.now() - Number(s.timeWindowDays) * 86400000).toISOString().slice(0, 10));
-    }
-    if (Number(s.starMin) > 0) parts.push('stars:>=' + Math.floor(Number(s.starMin)));
-    return parts.join(' ');
   }
 
   // Keyword + qualifiers, used for both the first page and "load more".
   function searchQueryWithQualifiers(text) {
     var base = String(text || '').trim();
-    var qual = filterQualifierQuery();
-    return (base + ' ' + qual).trim();
+    var qual = Core.searchQualifiers({
+      windowDays: runtime.search.timeWindowDays,
+      windowMode: runtime.search.windowMode,
+      starMin: runtime.search.starMin
+    }).trim();
+    return (base + (qual ? ' ' + qual : '')).trim();
   }
+
+  function sortLabelOf(key) {
+    if (key === 'velocity') return '星速最高';
+    if (key === 'stars') return '星标最多';
+    if (key === 'updated') return '最近更新';
+    if (key === 'name') return '按名称';
+    return '相关度';
+  }
+
+  // Search results are installed apps, so the useful star floors sit higher than on the feed.
+  var SEARCH_STAR_TIERS = Catalog.STAR_TIERS.concat([{ key: '10000', label: '10k+', min: 10000 }]);
 
   function renderSearch() {
     var s = runtime.search;
+    var typeMount = byId('searchTypes');
+    if (typeMount) {
+      typeMount.innerHTML = Catalog.TAXONOMY.filter(function (cat) { return cat.key !== 'all'; }).map(function (cat) {
+        var on = s.types.has(cat.key);
+        return '<button type="button" class="st-chip' + (on ? ' is-on' : '') + '" data-act="search-type" data-key="' + cat.key + '" aria-pressed="' + on + '">' +
+          escapeHtml(cat.label) + '</button>';
+      }).join('');
+    }
+    var typeHint = byId('typeHint');
+    if (typeHint) typeHint.textContent = s.types.size ? '已选 ' + s.types.size + ' / 3' : '最多 3 个';
+    var timeMount = byId('searchTime');
+    if (timeMount) timeMount.innerHTML = timeChipsHtml(s.timeWindowDays, 'search-time');
+    var starsMount = byId('filterStars');
+    if (starsMount) {
+      starsMount.innerHTML = SEARCH_STAR_TIERS.map(function (tier) {
+        var on = Number(s.starMin) === Number(tier.min);
+        return '<button type="button" class="st-chip' + (on ? ' is-on' : '') + '" data-act="search-stars" data-min="' + tier.min + '" aria-pressed="' + on + '">' +
+          (tier.min === 0 ? '不限' : tier.label) + '</button>';
+      }).join('');
+    }
+    var platMount = byId('searchPlatforms');
+    if (platMount) {
+      platMount.innerHTML = PLATFORM_ORDER.map(function (p) {
+        var on = s.platforms.has(p);
+        return '<button type="button" class="st-chip' + (on ? ' is-on' : '') + '" data-act="search-platform" data-platform="' + p + '" aria-pressed="' + on + '">' +
+          escapeHtml(PLATFORM_LABELS[p]) + '</button>';
+      }).join('');
+    }
+    var modeBtn = byId('platformModeBtn');
+    if (modeBtn) {
+      var verified = s.platformMode === 'verified';
+      modeBtn.textContent = verified ? '精确核对' : '快速预判';
+      modeBtn.classList.toggle('is-on', verified);
+      modeBtn.disabled = s.platforms.size === 0;
+    }
+    var platHint = byId('platformHint');
+    if (platHint) {
+      if (!s.platforms.size) platHint.textContent = '选平台后可切换「快速预判」与「精确核对」';
+      else if (s.platformMode === 'verified') platHint.textContent = '按 release 安装包判定，只核对已加载的结果';
+      else platHint.textContent = '按描述与 topics 预判，可能误判，可切精确核对';
+      platHint.hidden = false;
+    }
     var sortBtn = byId('sortBtn');
     if (sortBtn) {
-      var sortLabel = s.sortKey === 'updated' ? '最近更新' : (s.sortKey === 'name' ? '按名称' : (s.sortKey === 'relevance' ? '相关度' : '星标最多'));
-      sortBtn.textContent = '排序 · ' + sortLabel;
+      sortBtn.textContent = '排序 · ' + sortLabelOf(s.sortKey);
       sortBtn.classList.toggle('is-on', s.sortKey !== 'relevance');
     }
-    var filterBtn = byId('searchFilterBtn');
-    if (filterBtn) {
-      var activeFilters = 0;
-      if (Number(s.starMin) > 0) activeFilters += 1;
-      if (s.hideSeen) activeFilters += 1;
-      if (s.timeWindowDays > 0) activeFilters += 1;
-      filterBtn.textContent = activeFilters ? '筛选 · ' + activeFilters : '筛选';
-      filterBtn.classList.toggle('is-on', activeFilters > 0);
-    }
-    renderFilterSheet();
     var suggestMount = byId('suggestMount');
     if (suggestMount) suggestMount.innerHTML = suggestionHtml();
 
@@ -2340,7 +2453,14 @@
       var text;
       if (s.loading) text = '<span class="st-mini-spin"></span>正在搜索 GitHub…';
       else if (s.pool === null) text = '';
-      else text = 'GitHub 实时 · 已加载 ' + results.length + ' 个' + (hasFilter ? '（已筛选）' : '') + (s.partial ? ' · 部分结果（GitHub 限流）' : '');
+      else {
+        var verifiedCount = 0;
+        results.forEach(function (app) { if (app.verifiedPlatforms && app.verifiedPlatforms.length) verifiedCount += 1; });
+        text = 'GitHub 实时 · 已加载 ' + results.length + ' 个' +
+          (hasFilter ? '（已筛选）' : '') +
+          (verifiedCount ? ' · 已核对安装包 ' + verifiedCount + ' 个' : '') +
+          (s.partial ? ' · 部分结果（GitHub 限流）' : '');
+      }
       meta.innerHTML = '<span class="st-meta-text">' + text + '</span>';
     }
     var mount = byId('searchResults');
@@ -2356,9 +2476,22 @@
       return;
     }
     mount.innerHTML = results.map(function (app) { return appCardHtml(app); }).join('');
-    if (moreHost && s.pool !== null && s.hasMore) {
-      if (s.moreLoading) moreHost.innerHTML = '<button type="button" class="st-more-btn" disabled>正在加载…</button>';
-      else moreHost.innerHTML = '<button type="button" class="st-more-btn" data-act="search-more">加载更多</button>';
+    if (moreHost && s.pool !== null) {
+      var moreHtml = '';
+      if (s.hasMore) {
+        moreHtml = s.moreLoading
+          ? '<button type="button" class="st-more-btn" disabled>正在加载…</button>'
+          : '<button type="button" class="st-more-btn" data-act="search-more">加载更多</button>';
+      }
+      if (s.platformMode === 'verified' && s.platforms.size) {
+        // Pending is counted on the raw pool, because the visible list already hides the
+        // rows that still need a release check.
+        var poolRows = Array.isArray(s.pool) ? s.pool : [];
+        var pending = poolRows.filter(function (app) { return !(app.verifiedPlatforms && app.verifiedPlatforms.length); }).length;
+        if (s.platformChecking) moreHtml += '<button type="button" class="st-more-btn" disabled>正在核对安装包…</button>';
+        else if (pending) moreHtml += '<button type="button" class="st-more-btn" data-act="verify-platforms">核对安装包 · 待查 ' + pending + ' 个</button>';
+      }
+      moreHost.innerHTML = moreHtml;
     }
   }
 
@@ -2391,30 +2524,53 @@
     showToast('已清空最近搜索');
   }
 
+  function searchDrawerOpen() {
+    var layer = byId('searchLayer');
+    return !!(layer && layer.classList.contains('is-open'));
+  }
+
+  // Every repaint of the drawer goes through here, so a closed drawer never pays for it.
+  function refreshSearch() {
+    if (searchDrawerOpen()) renderSearch();
+  }
+
+  function searchSortParam() {
+    var key = runtime.search.sortKey;
+    if (key === 'updated') return 'updated';
+    return 'best';
+  }
+
   async function executeOnlineSearch(query, language, shouldRecord) {
     var q = String(query || '').trim();
     var s = runtime.search;
     var ticket = s.ticket + 1;
     s.ticket = ticket;
     s.onlineQuery = q;
-    s.pageQuery = searchQueryWithQualifiers(q);
-    var built = Core.buildSearchRequests(q, { windowDays: s.timeWindowDays, starMin: s.starMin });
-    s.pageQueries = built.requests;
-    s.searchTerms = built.terms;
     s.onlineLanguage = language || 'all';
+    var built = Core.buildSearchRequests(q, {
+      windowDays: s.timeWindowDays, windowMode: s.windowMode, starMin: s.starMin, typeWords: searchTypeWords()
+    });
+    s.pageQueries = built.requests.slice();
+    s.pageQuery = s.pageQueries[0] || '';
+    s.searchTerms = built.terms;
     s.page = 0; s.total = 0; s.hasMore = false; s.moreLoading = false;
     if (shouldRecord) recordSearch(q);
     var reference = Catalog.parseRepositoryReference(q);
-    if (q.length < 2 && !reference) {
+    if (q.length < 2 && !reference && !s.types.size) {
       s.pool = null; s.loading = false;
-      if (runtime.view === 'search') renderSearch();
+      refreshSearch();
+      return;
+    }
+    if (!s.pageQueries.length) {
+      s.pool = null; s.loading = false;
+      refreshSearch();
       return;
     }
     s.loading = true;
     s.pool = null;
-    if (runtime.view === 'search') renderSearch();
+    refreshSearch();
     try {
-      var records = await Core.searchRepositoriesSmart(q, language, { perPage: 30, windowDays: Number(s.timeWindowDays) || 0, starMin: Number(s.starMin) || 0 });
+      var records = await Core.searchMany(s.pageQueries, s.onlineLanguage, 1, 30, s.searchTerms, q, searchSortParam());
       if (s.ticket !== ticket) return;
       s.pool = records;
       s.loading = false;
@@ -2424,57 +2580,65 @@
       s.hasMore = records.length >= 30;
       runtime.source = 'live';
       records.forEach(function (app) { runtime.known.set(app.id, app); });
-      if (runtime.view === 'search') { paintSourceBadge(); renderSearch(); }
+      paintSourceBadge();
+      refreshSearch();
+      maybeAutoVerifyPlatforms(records);
     } catch (err) {
       if (s.ticket !== ticket) return;
       s.loading = false;
       s.pool = null;
       s.hasMore = false;
       showToast('GitHub 搜索失败，请检查网络后重试');
-      if (runtime.view === 'search') renderSearch();
+      refreshSearch();
     }
   }
 
-  // Filters such as time/star always hit GitHub live: with no keyword they become a
-  // qualifier-only query (e.g. "pushed:>=2026-12-16 stars:>=1000"), never a local scan.
+  // Filters such as time/star/type always hit GitHub live: with no keyword they become a
+  // qualifier-only query (e.g. "created:>=2026-12-16 stars:>=1000"), never a local scan.
   function searchByFiltersOnly() {
     var s = runtime.search;
-    var qual = filterQualifierQuery();
     if (String(s.query || '').trim()) { executeOnlineSearch(s.query, s.language, false); return; }
-    if (!qual) {
+    var built = Core.buildSearchRequests('', {
+      windowDays: s.timeWindowDays, windowMode: s.windowMode, starMin: s.starMin, typeWords: searchTypeWords()
+    });
+    if (!built.requests.length) {
       s.ticket += 1;
       s.pool = null; s.onlineQuery = ''; s.pageQuery = ''; s.loading = false;
       s.page = 0; s.total = 0; s.hasMore = false; s.moreLoading = false;
-      if (runtime.view === 'search') renderSearch();
+      refreshSearch();
       return;
     }
     var ticket = s.ticket + 1;
     s.ticket = ticket;
     s.onlineQuery = '';
-    s.pageQuery = qual;
-    s.pageQueries = [qual];
-    s.searchTerms = [];
+    s.pageQueries = built.requests.slice();
+    s.pageQuery = s.pageQueries[0] || '';
+    s.searchTerms = built.terms;
+    s.onlineLanguage = s.language || 'all';
     s.page = 0; s.total = 0; s.hasMore = false; s.moreLoading = false;
     s.loading = true;
     s.pool = null;
-    if (runtime.view === 'search') renderSearch();
-    Core.searchRepositories(qual, 'all', { perPage: 30, page: 1 }).then(function (records) {
+    refreshSearch();
+    Core.searchMany(s.pageQueries, s.onlineLanguage, 1, 30, s.searchTerms, '', searchSortParam()).then(function (records) {
       if (s.ticket !== ticket) return;
       s.pool = records;
       s.loading = false;
+      s.partial = Core.lastSearchPartial === true;
       s.page = 1;
       s.total = records.length;
       s.hasMore = records.length >= 30;
       runtime.source = 'live';
       records.forEach(function (app) { runtime.known.set(app.id, app); });
-      if (runtime.view === 'search') { paintSourceBadge(); renderSearch(); }
+      paintSourceBadge();
+      refreshSearch();
+      maybeAutoVerifyPlatforms(records);
     }, function () {
       if (s.ticket !== ticket) return;
       s.loading = false;
       s.pool = null;
       s.hasMore = false;
       showToast('GitHub 搜索失败，请检查网络后重试');
-      if (runtime.view === 'search') renderSearch();
+      refreshSearch();
     });
   }
 
@@ -2483,9 +2647,9 @@
     var queries = s.pageQueries && s.pageQueries.length ? s.pageQueries.slice() : (s.pageQuery ? [s.pageQuery] : []);
     if (s.moreLoading || !s.hasMore || !queries.length) return;
     s.moreLoading = true;
-    renderSearch();
+    refreshSearch();
     var nextPage = (Number(s.page) || 1) + 1;
-    Core.searchMany(queries, s.onlineLanguage, nextPage, 30, s.searchTerms || [], s.onlineQuery || '').then(function (records) {
+    Core.searchMany(queries, s.onlineLanguage, nextPage, 30, s.searchTerms || [], s.onlineQuery || '', searchSortParam()).then(function (records) {
       var existing = s.pool || [];
       var merged = dedupeRecords(existing.concat(records));
       s.pool = merged;
@@ -2494,12 +2658,12 @@
       s.hasMore = records.length >= Math.min(30, queries.length * 10) && nextPage < 5;
       s.moreLoading = false;
       records.forEach(function (app) { runtime.known.set(app.id, app); });
-      if (runtime.view === 'search') renderSearch();
+      refreshSearch();
     }, function () {
       s.moreLoading = false;
       s.hasMore = false;
       showToast('加载更多失败，稍后再试');
-      if (runtime.view === 'search') renderSearch();
+      refreshSearch();
     });
   }
 
@@ -2511,16 +2675,108 @@
     s.onlineQuery = '';
     s.loading = false;
     s.page = 0; s.total = 0; s.hasMore = false; s.moreLoading = false;
-    var side = byId('sideSearchInput');
-    if (side && side.value !== value) side.value = value;
-    if (runtime.view === 'search') renderSearch();
+    refreshSearch();
   }
 
   function syncSearchInput() {
     var input = byId('qInput');
     if (input && input.value !== runtime.search.query) input.value = runtime.search.query;
-    var side = byId('sideSearchInput');
-    if (side && side.value !== runtime.search.query) side.value = runtime.search.query;
+  }
+
+  // Tapping three type chips in a row must not fire three five-request fan-outs; the chips
+  // repaint instantly and only the last state is sent to GitHub once the finger stops.
+  var filterSearchTimer = null;
+  function scheduleFilterSearch() {
+    if (filterSearchTimer) clearTimeout(filterSearchTimer);
+    filterSearchTimer = setTimeout(function () {
+      filterSearchTimer = null;
+      searchByFiltersOnly();
+    }, 380);
+  }
+
+  function openSearchDrawer(prefill) {
+    if (typeof prefill === 'string' && prefill) {
+      runtime.search.query = prefill;
+      runtime.search.pool = null;
+    }
+    syncSearchInput();
+    renderSearch();
+    openLayer('searchLayer');
+    var layer = byId('searchLayer');
+    var sheet = byId('searchSheet');
+    if (sheet) {
+      sheet.style.removeProperty('transform');
+      try { sheet.scrollTop = 0; } catch (e) { /* non-scrolling container */ }
+    }
+    if (layer) layer.scrollTop = 0;
+    var input = byId('qInput');
+    if (input) { try { input.focus({ preventScroll: true }); } catch (e2) { /* iOS focus guard */ } }
+  }
+
+  // ── Platform filtering ────────────────────────────────────────────────────────────────────────
+  // "预判" reads topics / description / name (zero requests, may be wrong).
+  // "精确核对" downloads each repo's latest release and looks at the asset names, which is
+  // exact but costs one request per repo, so it only ever runs on what is already loaded.
+  function recordPlatforms(app) {
+    if (!app) return [];
+    return appPlatformsResolved(app, { platformMap: runtime.platformResults || {} });
+  }
+
+  function platformsOfRelease(rel) {
+    var out = [];
+    ((rel && rel.assets) || []).forEach(function (asset) {
+      var p = platformOfAsset(asset && (asset.name || asset.browser_download_url || ''));
+      if (p && out.indexOf(p) === -1) out.push(p);
+    });
+    return out;
+  }
+
+  function verifyPlatforms(limit) {
+    var s = runtime.search;
+    if (s.platformChecking) return;
+    // Candidates come from the raw pool: in exact mode the filtered list would already have
+    // dropped every row it has not judged yet, which is exactly what needs checking.
+    var results = Array.isArray(s.pool) && s.pool.length ? s.pool : currentSearchResults();
+    var pending = results.filter(function (app) {
+      return !(app.verifiedPlatforms && app.verifiedPlatforms.length);
+    }).slice(0, Math.max(1, Number(limit) || 10));
+    if (!pending.length) { showToast('已加载的结果都核对过了'); return; }
+    s.platformChecking = true;
+    refreshSearch();
+    var done = 0;
+    var chain = Promise.resolve();
+    pending.forEach(function (app) {
+      chain = chain.then(function () {
+        return getReleasesForApp(app).then(function (releases) {
+          var list = Array.isArray(releases) ? releases : [];
+          var hit = [];
+          list.slice(0, 3).forEach(function (rel) {
+            platformsOfRelease(rel).forEach(function (p) { if (hit.indexOf(p) === -1) hit.push(p); });
+          });
+          var counts = {};
+          hit.forEach(function (p) { counts[p] = 1; });
+          app.verifiedPlatforms = hit;
+          if (!runtime.platformResults) runtime.platformResults = {};
+          runtime.platformResults[app.id] = counts;
+          done += 1;
+          refreshSearch();
+        }, function () { done += 1; refreshSearch(); });
+      });
+    });
+    chain.then(function () {
+      s.platformChecking = false;
+      try { writeJson(STORAGE_KEYS.platformResults, runtime.platformResults || {}); } catch (err) { /* storage full */ }
+      showToast(done ? '已核对 ' + done + ' 个仓库的安装包' : '核对失败，请稍后再试');
+      refreshSearch();
+    });
+  }
+
+  // In exact mode the guess is never trusted: check the first batch without being asked.
+  function maybeAutoVerifyPlatforms(records) {
+    var s = runtime.search;
+    if (s.platformMode !== 'verified' || !s.platforms.size) return;
+    if (!records || !records.length) return;
+    verifyPlatforms(10);
   }
 
   // ─────────────────────────────────────────────────────────────────────────────────────────────
@@ -3240,7 +3496,7 @@
     writeJson(STORAGE_KEYS.searchStats, runtime.searchStats);
     writeJson(STORAGE_KEYS.searched, runtime.searched);
     showToast('已清空搜索记录');
-    if (runtime.view === 'search') renderSearch();
+    refreshSearch();
   }
 
   /** Clear regenerable browse caches: README, release info, tag/asset recognition and translated text. Keeps favorites, preferences, recent and search history. */
@@ -3600,7 +3856,7 @@
   // ─────────────────────────────────────────────────────────────────────────────────────────────
   // 15. Navigation, actions, events and startup
   // ─────────────────────────────────────────────────────────────────────────────────────────────
-  var VIEW_IDS = { discover: 'viewDiscover', search: 'viewSearch', favorites: 'viewFavorites', recent: 'viewRecent', settings: 'viewSettings' };
+  var VIEW_IDS = { discover: 'viewDiscover', favorites: 'viewFavorites', recent: 'viewRecent', settings: 'viewSettings' };
 
   function switchView(name) {
     if (!VIEW_IDS[name]) return;
@@ -3623,9 +3879,6 @@
       paintSourceBadge();
       paintDiscover();
       if (!runtime.discovery[runtime.feedKind] && !runtime.feedLoading[runtime.feedKind]) loadDiscovery(runtime.feedKind, false);
-    } else if (name === 'search') {
-      syncSearchInput();
-      renderSearch();
     } else if (name === 'favorites') {
       renderFavorites();
       if (runtime.autoCheckFavorites && runtime.favorites.size > 0) {
@@ -3722,8 +3975,7 @@
       case 'toggle-theme': toggleTheme(); break;
       case 'cycle-accent': cycleAccent(); break;
       case 'jump-search':
-        switchView('search');
-        setTimeout(function () { var side = byId('sideSearchInput'); if (side) side.focus(); }, 60);
+        openSearchDrawer();
         break;
       case 'scroll-top': scrollStageToTop(true); break;
       case 'dismiss-onboard':
@@ -3756,43 +4008,63 @@
         persistFilters();
         refreshFeed();
         break;
+      case 'feed-stars':
+        var feedMin = Number(hit.getAttribute('data-min')) || 0;
+        runtime.feedFilter.starMin = Number(runtime.feedFilter.starMin) === feedMin ? 0 : feedMin;
+        persistFilters();
+        renderFilterSheet();
+        refreshFeed();
+        break;
       case 'feed-more': loadMoreFeed(); break;
       case 'open-layer':
-        runtime.filterTarget = hit.getAttribute('data-target') === 'feed' ? 'feed' : 'search';
         renderFilterSheet();
         openLayer(hit.getAttribute('data-layer') || 'filterLayer');
         break;
+      case 'search-type': {
+        var typeKey = hit.getAttribute('data-key');
+        if (!typeKey) break;
+        if (s.types.has(typeKey)) s.types.delete(typeKey);
+        else if (s.types.size >= 3) { showToast('类型最多选 3 个'); break; }
+        else s.types.add(typeKey);
+        persistFilters();
+        renderSearch();
+        scheduleFilterSearch();
+        break;
+      }
+      case 'search-platform':
+        var platKey = hit.getAttribute('data-platform');
+        if (!platKey) break;
+        if (s.platforms.has(platKey)) s.platforms.delete(platKey);
+        else s.platforms.add(platKey);
+        renderSearch();
+        if (s.platformMode === 'verified' && s.platforms.size) verifyPlatforms(10);
+        break;
+      case 'platform-mode':
+        s.platformMode = s.platformMode === 'verified' ? 'guess' : 'verified';
+        renderSearch();
+        if (s.platformMode === 'verified' && s.platforms.size) verifyPlatforms(10);
+        showToast(s.platformMode === 'verified' ? '精确核对：按 release 安装包判定' : '快速预判：按描述与 topics 判定');
+        break;
+      case 'verify-platforms': verifyPlatforms(10); break;
       case 'search-time': {
         var sDays = Number(hit.getAttribute('data-days')) || 0;
-        if (runtime.filterTarget === 'feed') {
-          if (Number(runtime.feedFilter.windowDays) === sDays) break;
-          runtime.feedFilter.windowDays = sDays;
-          persistFilters();
-          renderFilterSheet();
-          paintDiscover();
-          refreshFeed();
-          break;
-        }
         if (Number(s.timeWindowDays) === sDays) break;
         s.timeWindowDays = sDays;
+        s.windowMode = windowModeFor(sDays);
+        // A single day is a "what is hot right now" board (stars); a longer window is a
+        // growth board, where average stars per day is the only honest speed GitHub gives.
+        s.sortKey = sDays === 1 ? 'stars' : (sDays > 1 ? 'velocity' : s.sortKey);
         persistFilters();
-        renderFilterSheet();
-        searchByFiltersOnly();
+        renderSearch();
+        scheduleFilterSearch();
         break;
       }
       case 'search-stars': {
         var minStars = Number(hit.getAttribute('data-min')) || 0;
-        if (runtime.filterTarget === 'feed') {
-          runtime.feedFilter.starMin = Number(runtime.feedFilter.starMin) === minStars ? 0 : minStars;
-          persistFilters();
-          renderFilterSheet();
-          refreshFeed();
-        } else {
-          s.starMin = Number(s.starMin) === minStars ? 0 : minStars;
-          persistFilters();
-          renderFilterSheet();
-          searchByFiltersOnly();
-        }
+        s.starMin = Number(s.starMin) === minStars ? 0 : minStars;
+        persistFilters();
+        renderSearch();
+        scheduleFilterSearch();
         break;
       }
       case 'search-more': loadMoreSearch(); break;
@@ -3813,11 +4085,11 @@
         }
         break;
       case 'cycle-sort': {
-        var order = ['relevance', 'stars', 'updated', 'name'];
+        var order = ['relevance', 'velocity', 'stars', 'updated', 'name'];
         var at = order.indexOf(s.sortKey);
         s.sortKey = order[(at + 1) % order.length];
         renderSearch();
-        showToast('排序：' + (s.sortKey === 'relevance' ? '相关度' : (s.sortKey === 'stars' ? '星标最多' : (s.sortKey === 'updated' ? '最近更新' : '按名称'))));
+        showToast('排序：' + sortLabelOf(s.sortKey));
         break;
       }
       case 'search-sort':
@@ -3829,19 +4101,19 @@
         if (flag === 'seen') s.hideSeen = !s.hideSeen;
         renderSearch();
         break;
+      case 'feed-reset':
+        runtime.feedFilter.windowDays = 0;
+        runtime.feedFilter.starMin = 0;
+        persistFilters();
+        renderFilterSheet();
+        refreshFeed();
+        break;
       case 'search-reset':
-        if (runtime.filterTarget === 'feed') {
-          runtime.feedFilter.windowDays = 0;
-          runtime.feedFilter.starMin = 0;
-          persistFilters();
-          renderFilterSheet();
-          refreshFeed();
-          break;
-        }
         var previousLanguage = s.language;
-        s.categories.clear(); s.language = 'all'; s.sortKey = 'relevance'; s.platform = 'all';
+        s.categories.clear(); s.types.clear(); s.platforms.clear(); s.platformMode = 'guess';
+        s.language = 'all'; s.sortKey = 'relevance'; s.platform = 'all';
         s.requireRelease = false; s.requireIpa = false; s.hideSeen = false;
-        s.timeWindowDays = 0; s.starMin = 0;
+        s.timeWindowDays = 0; s.windowMode = 'pushed'; s.starMin = 0;
         persistFilters();
         if (previousLanguage !== 'all' && s.onlineQuery) executeOnlineSearch(s.onlineQuery, 'all', false);
         else searchByFiltersOnly();
@@ -3930,16 +4202,11 @@
     if (!ev.target) return;
     if (ev.target.id === 'qInput') {
       onSearchInput(ev.target.value);
-    } else if (ev.target.id === 'sideSearchInput') {
-      var q = byId('qInput');
-      if (q && q.value !== ev.target.value) q.value = ev.target.value;
-      onSearchInput(ev.target.value);
-      if (runtime.view !== 'search') switchView('search');
     }
   }
 
   function onDocumentKeydown(ev) {
-    if (ev.key === 'Enter' && ev.target && (ev.target.id === 'qInput' || ev.target.id === 'sideSearchInput')) {
+    if (ev.key === 'Enter' && ev.target && ev.target.id === 'qInput') {
       ev.preventDefault();
       var typed = ev.target.value.trim();
       runtime.search.query = typed;
@@ -4011,6 +4278,8 @@
     attachSwipeClose(byId('releaseSheet'), function () { closeLayer('releaseLayer'); });
     attachSwipeClose(byId('devSheet'), function () { closeLayer('devLayer'); });
     attachSwipeClose(byId('importSheet'), function () { closeLayer('importLayer'); });
+    attachSwipeClose(byId('filterSheet'), function () { closeLayer('filterLayer'); });
+    attachSwipeClose(byId('searchSheet'), function () { closeLayer('searchLayer'); });
     paintDiscover();
     renderSettings();
     syncSearchInput();
