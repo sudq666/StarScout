@@ -1,0 +1,206 @@
+name: Build 1.0.6
+
+# 一次性流水线：把 1.0.6（启动欢迎语 + 发现页去掉常驻大标题）落到 main，
+# 构建 iOS 免签名 IPA 与 Android 通用 APK，并发布 v1.0.6 Release。
+# 触发：push 一个 ci/build-106.trigger 变更。
+
+on:
+  push:
+    paths:
+      - 'ci/build-106.trigger'
+
+permissions:
+  contents: write
+
+jobs:
+  source:
+    name: Apply source fix
+    runs-on: ubuntu-latest
+    outputs:
+      sha: ${{ steps.commit.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Rebuild patch from base64 parts
+        run: |
+          set -euo pipefail
+          cat ci/p106.b64.0 ci/p106.b64.1 ci/p106.b64.2 | base64 -d | gunzip > /tmp/fix.patch
+          GOT=$(sha256sum /tmp/fix.patch | cut -d' ' -f1)
+          echo "patch sha256 = $GOT"
+          test "$GOT" = "8c576357e3201c1e3570635d0ede461cc581d7441c81e59892c3e3673aaadbf6"
+          wc -c /tmp/fix.patch
+      - name: Apply patch and validate
+        run: |
+          set -euo pipefail
+          git apply --whitespace=nowarn /tmp/fix.patch
+          node --check StarScout/Web/app.js
+          node --check StarScout/Web/data.js
+          node tests/run-tests.mjs
+          node tests/static-checks.mjs
+      - name: Stage removals
+        run: |
+          set -x
+          git rm -f ci/p106.b64.0 ci/p106.b64.1 ci/p106.b64.2 ci/build-106.trigger
+          git status --porcelain
+      - name: Commit source fix
+        id: commit
+        run: |
+          set -x
+          git add -A
+          if ! git diff --cached --quiet -- .github; then
+            echo "refusing to commit workflow changes with GITHUB_TOKEN"
+            git diff --cached --stat -- .github
+            exit 1
+          fi
+          export GIT_AUTHOR_NAME=starscout-ci GIT_AUTHOR_EMAIL=starscout-ci@users.noreply.github.com
+          export GIT_COMMITTER_NAME=starscout-ci GIT_COMMITTER_EMAIL=starscout-ci@users.noreply.github.com
+          git commit -m "1.0.6：发现页去掉常驻大标题，简介并入启动欢迎语并 3 秒自动收起"
+          git rev-parse HEAD
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - name: Push source fix
+        run: |
+          set -x
+          set +e
+          git push origin HEAD:main > /tmp/push.log 2>&1
+          st=$?
+          cat /tmp/push.log
+          exit $st
+      - name: Dump failure log
+        if: failure()
+        run: |
+          set +e
+          mkdir -p /tmp/logs
+          { git status --porcelain; git log --oneline -3; git diff --stat; echo "--- push log ---"; cat /tmp/push.log 2>/dev/null; } > /tmp/logs/source.txt 2>&1
+          rm -rf /tmp/logrepo && mkdir -p /tmp/logrepo && cd /tmp/logrepo
+          git init -q .
+          git remote add origin "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git"
+          git checkout -q --orphan ci-logs
+          cp /tmp/logs/source.txt ./source.txt
+          git add source.txt
+          git -c user.name=ci -c user.email=ci@users.noreply.github.com commit -q -m "source log"
+          git push -f origin ci-logs
+
+  ios:
+    name: Build unsigned IPA
+    needs: source
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.source.outputs.sha }}
+      - name: Install XcodeGen
+        run: bash ci/install-xcodegen.sh
+      - name: Generate project and package unsigned IPA
+        run: bash ci/build-ipa.sh
+      - name: Stage artifact
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          cp build/StarScout.ipa out/StarScout-iOS-1.0.6.ipa
+          ls -lh out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ios-ipa
+          path: out/*.ipa
+          if-no-files-found: error
+
+  android:
+    name: Build APK
+    needs: source
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.source.outputs.sha }}
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+      - name: Install SDK components
+        run: |
+          SDKMANAGER=$(ls "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager 2>/dev/null | head -1)
+          echo "Using $SDKMANAGER"
+          yes | "$SDKMANAGER" "platforms;android-35" "build-tools;35.0.1"
+      - name: Download models and build vocab
+        working-directory: android
+        run: |
+          pip install sentencepiece
+          bash scripts/prepare.sh
+      - name: Configure signing
+        working-directory: android
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > android-release.jks
+            {
+              echo "storeFile=$PWD/android-release.jks"
+              echo "storePassword=$STORE_PASSWORD"
+              echo "keyAlias=$KEY_ALIAS"
+              echo "keyPassword=$KEY_PASSWORD"
+            } > keystore.properties
+            echo "已配置正式签名"
+          else
+            echo "未配置签名 secret，使用 debug 签名"
+          fi
+      - name: Assemble release
+        working-directory: android
+        run: gradle :app:assembleRelease --no-daemon --console=plain
+      - name: Stage artifact
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          cp android/app/build/outputs/apk/release/app-release.apk out/StarScout-Android-1.0.6-universal.apk
+          ls -lh out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-apk
+          path: out/*.apk
+          if-no-files-found: error
+
+  release:
+    name: Publish v1.0.6
+    needs: [source, ios, android]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Show artifacts
+        run: ls -lh dist
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -uo pipefail
+          TAG=v1.0.6
+          NOTES="发现页改版：去掉常驻的发现大标题与副标题，那句简介并进启动欢迎语——每次冷启动顶部弹一块欢迎卡，3 秒后自动收起，分类和卡片直接从屏幕顶端开始。文案回到 1.0.1 的「发现 GitHub 上的优质开源应用」；首次安装那一次会多一行用法提示。版本 1.0.6（iOS build 4），iOS 为免签名 IPA，Android 为通用 APK。"
+          {
+            if gh release view "$TAG" >/dev/null 2>&1; then
+              gh release upload "$TAG" dist/StarScout-iOS-1.0.6.ipa dist/StarScout-Android-1.0.6-universal.apk --clobber
+            else
+              gh release create "$TAG" dist/StarScout-iOS-1.0.6.ipa dist/StarScout-Android-1.0.6-universal.apk --target main --title "1.0.6 - 启动欢迎语与更满的发现页" --notes "$NOTES"
+            fi
+            gh release view "$TAG" --json tagName,assets --jq '.tagName, (.assets[] | .name)'
+          } 2>&1 | tee /tmp/rel.log
+          st=${PIPESTATUS[0]}
+          if [ "$st" -ne 0 ]; then
+            rm -rf /tmp/logrepo && mkdir -p /tmp/logrepo && cd /tmp/logrepo
+            git init -q .
+            git remote add origin "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git"
+            git checkout -q --orphan ci-logs2
+            cp /tmp/rel.log ./release.txt
+            git add release.txt
+            git -c user.name=ci -c user.email=ci@users.noreply.github.com commit -q -m "release log"
+            git push -f origin ci-logs2
+          fi
+          exit $st
