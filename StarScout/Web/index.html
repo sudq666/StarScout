@@ -22,7 +22,7 @@
       <button type="button" class="st-side-nav-btn is-on" data-act="nav" data-nav="discover" aria-current="page">
         <span class="st-tab-ico"><svg viewBox="0 0 24 24"><path d="M3.5 11.2 12 4l8.5 7.2v8.3a1 1 0 0 1-1 1h-4.4V14H8.9v6.5H4.5a1 1 0 0 1-1-1z"/></svg></span><span class="st-tab-label">发现</span>
       </button>
-      <button type="button" class="st-side-nav-btn" data-act="nav" data-nav="search" aria-current="false">
+      <button type="button" class="st-side-nav-btn" data-act="jump-search" aria-label="搜索">
         <span class="st-tab-ico"><svg viewBox="0 0 24 24"><circle cx="10.8" cy="10.8" r="6.8"/><path d="m16 16 4.6 4.6"/></svg></span><span class="st-tab-label">搜索</span>
       </button>
       <button type="button" class="st-side-nav-btn" data-act="nav" data-nav="favorites" aria-current="false">
@@ -43,9 +43,9 @@
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.2a8.8 8.8 0 1 0 0 17.6h1.3a1.9 1.9 0 0 0 1.2-3.3 1.4 1.4 0 0 1 1-2.4h2.1a3.2 3.2 0 0 0 3.2-3.2c0-4.8-3.9-8.7-8.8-8.7Z"/><circle cx="7.9" cy="11.2" r="1.1"/><circle cx="10.3" cy="7.7" r="1.1"/><circle cx="14.4" cy="7.4" r="1.1"/><circle cx="16.6" cy="10.7" r="1.1"/></svg>
           </button>
         </div>
-        <div class="st-side-nav-search" data-act="jump-search" role="search">
+        <div class="st-side-nav-search" data-act="jump-search" role="button" tabindex="0" aria-label="打开搜索">
           <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.8"/><path d="m16 16 4.6 4.6"/></svg>
-          <input id="sideSearchInput" type="text" inputmode="search" enterkeyhint="search" placeholder="搜索应用、作者、标签…" aria-label="搜索应用" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false">
+          <span class="st-side-search-hint">搜索应用、作者、标签…</span>
         </div>
       </div>
     </aside>
@@ -90,27 +90,6 @@
         <div class="st-more-wrap" id="feedMore"></div>
       </section>
 
-      <section class="st-view" id="viewSearch" data-view="search" aria-label="搜索">
-        <form class="st-searchbox" id="searchForm" autocomplete="off" onsubmit="return false">
-          <span class="st-search-glyph"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.8"/><path d="m16 16 4.6 4.6"/></svg></span>
-          <input id="qInput" type="text" inputmode="search" enterkeyhint="search" placeholder="搜索应用、作者、标签…" aria-label="搜索应用" autocapitalize="off" autocorrect="off" spellcheck="false">
-          <button type="button" class="st-clear-q" id="qClear" data-act="clear-query" aria-label="清除">✕</button>
-          <button type="button" class="st-search-submit" id="qSubmit" data-act="submit-search">搜索</button>
-        </form>
-        <div id="suggestMount"></div>
-        <div class="st-search-tools">
-          <div id="queryMeta" class="st-meta-left"></div>
-          <div class="st-tools-right">
-            <button type="button" class="st-tool-btn" id="sortBtn" data-act="cycle-sort" aria-label="切换排序方式">排序</button>
-            <button type="button" class="st-tool-btn" id="searchFilterBtn" data-act="open-layer" data-layer="filterLayer" data-target="search" aria-label="打开筛选">筛选</button>
-          </div>
-        </div>
-        <div class="st-rail" id="searchSorts" role="group" aria-label="排序" hidden></div>
-        <div class="st-rail" id="searchFlags" role="group" aria-label="更多筛选" hidden></div>
-        <div class="st-feed" id="searchResults" aria-live="polite"></div>
-        <div class="st-more-wrap" id="searchMore"></div>
-      </section>
-
       <section class="st-view" id="viewFavorites" data-view="favorites" aria-label="收藏">
         <div class="st-view-heading st-view-heading-fav">
           <div><h1>收藏</h1><p>你保存的应用 · 长按卡片可移除</p></div>
@@ -144,9 +123,6 @@
       <button type="button" class="st-tab is-on" data-act="nav" data-nav="discover" aria-current="page">
         <span class="st-tab-ico"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 11.2 12 4l8.5 7.2v8.3a1 1 0 0 1-1 1h-4.4V14H8.9v6.5H4.5a1 1 0 0 1-1-1z"/></svg></span><span class="st-tab-label">发现</span>
       </button>
-      <button type="button" class="st-tab" data-act="nav" data-nav="search" aria-current="false">
-        <span class="st-tab-ico"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.8"/><path d="m16 16 4.6 4.6"/></svg></span><span class="st-tab-label">搜索</span>
-      </button>
       <button type="button" class="st-tab" data-act="nav" data-nav="favorites" aria-current="false">
         <span class="st-tab-ico"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.6 5.8a5.1 5.1 0 0 0-7.2 0L12 7.2l-1.4-1.4a5.1 5.1 0 0 0-7.2 7.2L12 21.5l8.6-8.5a5.1 5.1 0 0 0 0-7.2Z"/></svg><b class="st-tab-badge" id="navFavBadge" hidden></b></span><span class="st-tab-label">收藏</span>
       </button>
@@ -174,15 +150,46 @@
   <div class="st-layer st-layer-top" id="updateLayer" aria-hidden="true">
     <div class="st-sheet st-sheet-update" id="updateSheet" role="dialog" aria-modal="true" aria-label="发现新版本"></div>
   </div>
-  <div class="st-layer st-layer-top" id="filterLayer" aria-hidden="true">
-    <div class="st-sheet st-filter-sheet" role="dialog" aria-modal="true" aria-label="筛选">
+  <div class="st-layer st-layer-top st-layer-search" id="searchLayer" aria-hidden="true">
+    <div class="st-sheet st-sheet-search" id="searchSheet" role="dialog" aria-modal="true" aria-label="搜索">
       <div class="st-grab" aria-hidden="true"></div>
-      <div class="st-sheet-head"><strong id="filterTitle">筛选</strong><button type="button" class="st-icon-btn" data-act="close-layer" data-layer="filterLayer" aria-label="关闭">✕</button></div>
-      <div class="st-filter-group" id="filterTimeGroup"><h5>更新时间</h5><div class="st-rail" id="searchTime" role="group" aria-label="更新时间筛选"></div></div>
-      <div class="st-filter-group"><h5>星标数</h5><div class="st-rail" id="filterStars" role="group" aria-label="星标筛选"></div></div>
-      <div class="st-filter-group" id="filterExtrasGroup"><h5>其他</h5><div class="st-rail" id="filterExtras" role="group" aria-label="其他筛选"></div></div>
+      <div class="st-search-head">
+        <form class="st-searchbox" id="searchForm" autocomplete="off" onsubmit="return false">
+          <span class="st-search-glyph"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.8"/><path d="m16 16 4.6 4.6"/></svg></span>
+          <input id="qInput" type="text" inputmode="search" enterkeyhint="search" placeholder="搜索应用、作者、标签…" aria-label="搜索应用" autocapitalize="off" autocorrect="off" spellcheck="false">
+          <button type="button" class="st-clear-q" id="qClear" data-act="clear-query" aria-label="清除">✕</button>
+          <button type="button" class="st-search-submit" id="qSubmit" data-act="submit-search">搜索</button>
+        </form>
+        <button type="button" class="st-icon-btn st-search-close" data-act="close-layer" data-layer="searchLayer" aria-label="收起搜索">✕</button>
+      </div>
+      <div class="st-search-scroll" id="searchScroll">
+        <div id="suggestMount"></div>
+        <div class="st-filter-stack">
+          <div class="st-filter-group"><h5>类型<span class="st-filter-hint" id="typeHint">最多 3 个</span></h5><div class="st-rail" id="searchTypes" role="group" aria-label="类型筛选"></div></div>
+          <div class="st-filter-group"><h5>时间</h5><div class="st-rail" id="searchTime" role="group" aria-label="时间筛选"></div></div>
+          <div class="st-filter-group"><h5>星标</h5><div class="st-rail" id="filterStars" role="group" aria-label="星标筛选"></div></div>
+          <div class="st-filter-group"><h5>平台<button type="button" class="st-mode-btn" id="platformModeBtn" data-act="platform-mode" aria-label="切换平台判定方式">预判</button></h5><div class="st-rail" id="searchPlatforms" role="group" aria-label="平台筛选"></div><p class="st-filter-note" id="platformHint">按仓库描述与 topics 预判</p></div>
+        </div>
+        <div class="st-search-tools">
+          <div id="queryMeta" class="st-meta-left"></div>
+          <div class="st-tools-right">
+            <button type="button" class="st-tool-btn" id="sortBtn" data-act="cycle-sort" aria-label="切换排序方式">排序</button>
+            <button type="button" class="st-tool-btn" data-act="search-reset" aria-label="重置筛选">重置</button>
+          </div>
+        </div>
+        <div class="st-feed" id="searchResults" aria-live="polite"></div>
+        <div class="st-more-wrap" id="searchMore"></div>
+      </div>
+    </div>
+  </div>
+  <div class="st-layer st-layer-top" id="filterLayer" aria-hidden="true">
+    <div class="st-sheet st-filter-sheet" id="filterSheet" role="dialog" aria-modal="true" aria-label="筛选">
+      <div class="st-grab" aria-hidden="true"></div>
+      <div class="st-sheet-head"><strong id="filterTitle">发现筛选</strong><button type="button" class="st-icon-btn" data-act="close-layer" data-layer="filterLayer" aria-label="关闭">✕</button></div>
+      <div class="st-filter-group" id="filterTimeGroup"><h5>更新时间</h5><div class="st-rail" id="feedTime" role="group" aria-label="更新时间筛选"></div></div>
+      <div class="st-filter-group"><h5>星标数</h5><div class="st-rail" id="feedStars" role="group" aria-label="星标筛选"></div></div>
       <div class="st-filter-actions">
-        <button type="button" class="st-btn st-btn-grow st-btn-ghost" data-act="search-reset">重置</button>
+        <button type="button" class="st-btn st-btn-grow st-btn-ghost" data-act="feed-reset">重置</button>
         <button type="button" class="st-btn st-btn-tint st-btn-grow" data-act="close-layer" data-layer="filterLayer">完成</button>
       </div>
     </div>
@@ -192,3 +199,4 @@
   <script src="app.js"></script>
 </body>
 </html>
+
