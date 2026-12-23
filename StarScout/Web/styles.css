@@ -179,6 +179,13 @@ svg { display: inline-block; }
   color: var(--on-accent); border-color: transparent; font-weight: 750;
 }
 .st-chip-flag.is-on { background: var(--accent-soft); color: var(--accent-deep); border-color: var(--accent); }
+/* Verified count inside a platform chip: "Windows 20" — the number is real packages, not guesses. */
+.st-chip-num {
+  display: inline-block; margin-left: 6px; padding: 1px 6px; border-radius: 999px;
+  font-size: .68rem; font-weight: 700; line-height: 1.5;
+  background: rgba(127, 127, 127, .16); color: inherit; vertical-align: 1px;
+}
+.st-chip.is-on .st-chip-num { background: rgba(255, 255, 255, .28); }
 
 /* ── Welcome, recent strip ──────────────────────────────────────────────── */
 .st-welcome-banner {
@@ -893,3 +900,7 @@ html[data-theme="light"] .st-prose pre.st-code { color: #1e293b; background: #f1
 @media (min-width: 1280px) {
   .st-feed.is-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 }
+
+/* Platform chips wrap instead of scrolling: all five platforms stay visible in the drawer. */
+#searchPlatforms { flex-wrap: wrap; overflow: visible; row-gap: 8px; }
+

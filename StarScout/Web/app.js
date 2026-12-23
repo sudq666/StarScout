@@ -720,6 +720,10 @@
   Core.rankSearchRecords = function (list, terms, rawText) {
     var lowered = String(rawText || '').trim().toLowerCase();
     var words = (terms || []).map(function (t) { return String(t).toLowerCase(); }).filter(Boolean);
+    // A qualifier-only board (时间 / 星标 / 平台 with no keyword) has nothing to score
+    // against: dropping every row for "no word hit" would empty the list, so GitHub's
+    // own order survives untouched.
+    if (!words.length) return (list || []).slice();
     var scored = [];
     (list || []).forEach(function (app) {
       if (!app || !app.id || app.archived) return;
@@ -796,6 +800,20 @@
     });
     if (!requests.length && qualifiers.trim()) requests.push(qualifiers.trim());
     return { requests: requests.slice(0, 5), terms: terms, qualified: qualifiers };
+  };
+
+  // Every qualifier-only board (时间 / 星标 / 平台 / 类型) still needs a pool to filter, and
+  // a platform check needs a pool most of all: its rows are only decided by real release
+  // assets, so an empty pool can only ever answer "nothing". With no keyword and no type
+  // the pool therefore comes from the most-starred repos first, which is also where
+  // installers actually live.
+  Core.platformCandidateFloor = function (options) {
+    var opt = options || {};
+    var starMin = Number(opt.starMin) || 0;
+    if (String(opt.query || '').trim()) return starMin;
+    if (Number(opt.typeCount) || 0) return starMin;
+    if (!Number(opt.platformCount)) return starMin;
+    return Math.max(starMin, 500);
   };
 
   // Run every request of one page one after another. GitHub's secondary limits punish
@@ -1519,12 +1537,12 @@
     if (/\.(ipa|tipa)$/.test(lower)) return 'ios';
     if (/\.(apk|apks|aab)$/.test(lower)) return 'android';
     if (/\.(dmg|pkg)$/.test(lower)) return 'macos';
-    if (/\.(exe|msi|msix|msixbundle)$/.test(lower)) return 'windows';
+    if (/\.(exe|msi|msix|msixbundle|appx)$/.test(lower)) return 'windows';
     if (/\.(appimage|deb|rpm|flatpak|snap)$/.test(lower)) return 'linux';
     if (hasWord(lower, 'android')) return 'android';
     if (hasWord(lower, 'ios') || hasWord(lower, 'iphone') || hasWord(lower, 'ipad')) return 'ios';
-    if (hasWord(lower, 'macos') || hasWord(lower, 'osx') || hasWord(lower, 'darwin')) return 'macos';
-    if (hasWord(lower, 'windows') || hasWord(lower, 'win32') || hasWord(lower, 'win64') || hasWord(lower, 'win-x64') || hasWord(lower, 'win-arm64') || hasWord(lower, 'win64')) return 'windows';
+    if (hasWord(lower, 'macos') || hasWord(lower, 'osx') || hasWord(lower, 'darwin') || hasWord(lower, 'mac') || hasWord(lower, 'apple')) return 'macos';
+    if (hasWord(lower, 'windows') || hasWord(lower, 'win32') || hasWord(lower, 'win64') || hasWord(lower, 'win-x64') || hasWord(lower, 'win-arm64') || hasWord(lower, 'win64') || hasWord(lower, 'win')) return 'windows';
     if (hasWord(lower, 'linux') || hasWord(lower, 'ubuntu') || hasWord(lower, 'debian') || hasWord(lower, 'fedora')) return 'linux';
     return null;
   }
@@ -1776,7 +1794,7 @@
     feedFilter: { windowDays: 0, starMin: 0 },
     categoryFallback: {},
     known: new Map(),
-    search: { query: '', categories: new Set(), types: new Set(), platforms: new Set(), platformMode: 'verified', platformChecking: false, language: 'all', sortKey: 'relevance', platform: 'all', requireRelease: false, requireIpa: false, hideSeen: false, pool: null, onlineQuery: '', onlineLanguage: 'all', loading: false, ticket: 0, timeWindowDays: 0, windowMode: 'pushed', starMin: 0, page: 0, total: 0, hasMore: false, moreLoading: false, spell: '', pageQueries: null, searchTerms: null, partial: false },
+    search: { query: '', categories: new Set(), types: new Set(), platforms: new Set(), platformMode: 'verified', platformChecking: false, verifyLimited: false, language: 'all', sortKey: 'relevance', platform: 'all', requireRelease: false, requireIpa: false, hideSeen: false, pool: null, onlineQuery: '', onlineLanguage: 'all', loading: false, ticket: 0, timeWindowDays: 0, windowMode: 'pushed', starMin: 0, page: 0, total: 0, hasMore: false, moreLoading: false, spell: '', pageQueries: null, searchTerms: null, partial: false },
     favorites: new Set(), favoriteUpdates: new Set(), favChecking: false, hydrated: new Set(),
     recent: [], seen: {}, tags: { seen: {}, latest: {} }, ipaResults: {}, releaseCounts: {}, platformResults: {},
     releasesCache: {}, readmeCache: {}, searchStats: { total: 0, items: [] }, searched: [],
@@ -2312,10 +2330,78 @@
     return Number(days) >= 7 ? 'created' : 'pushed';
   }
 
+  // A platform board is "the app stores of open source": no keyword, only platform chips.
+  function platformOnlyBoard(box) {
+    var s = box || runtime.search;
+    return !!(s && s.platforms && s.platforms.size > 0 && !String(s.query || '').trim());
+  }
+
+  // GitHub's public API cannot search by release asset, and exact per-repo release checks are
+  // capped at 60 requests per hour, so a live page alone answers "Windows" with an empty list.
+  // This index is the verified floor: every repo below was checked against its real release
+  // assets, and live checks keep appending to it.
+  var platformSeedCache = null;
+  function platformSeedRecords() {
+    if (platformSeedCache) return platformSeedCache;
+    var seed = Catalog.PLATFORM_SEED;
+    var out = [];
+    if (seed && Array.isArray(seed.items)) {
+      seed.items.forEach(function (item) {
+        if (!item || !item.full) return;
+        var app = Catalog.toApplicationRecord({
+          full_name: item.full,
+          name: item.name,
+          owner: { login: item.owner },
+          description: item.desc,
+          stargazers_count: item.stars,
+          forks_count: item.forks,
+          language: item.lang,
+          pushed_at: item.pushed,
+          created_at: item.created,
+          topics: item.topics,
+          license: item.license ? { spdx_id: item.license } : null
+        }, Date.now());
+        app.verifiedPlatforms = (item.platforms || []).slice();
+        app.seedVerified = true;
+        out.push(app);
+        try { runtime.known.set(app.id, app); } catch (e) { /* known is best-effort */ }
+      });
+    }
+    platformSeedCache = out;
+    return out;
+  }
+
+  function platformSeedCountOf(platform) {
+    var n = 0;
+    platformSeedRecords().forEach(function (app) {
+      if ((app.verifiedPlatforms || []).indexOf(platform) > -1) n += 1;
+    });
+    return n;
+  }
+
+  // Seed rows never went through GitHub, so a time window or a star floor has to be applied
+  // here too — otherwise "天" would show a repo last pushed eight days ago.
+  function seededRowsForBoard(box) {
+    var s = box || runtime.search;
+    var rows = platformSeedRecords();
+    var winDays = Number(s.timeWindowDays) || 0;
+    var minStars = Number(s.starMin) || 0;
+    if (!winDays && !minStars) return rows;
+    var now = Date.now();
+    return rows.filter(function (app) {
+      if (minStars > 0 && Number(app.stars || 0) < minStars) return false;
+      if (!winDays) return true;
+      // 周 / 月 / 年 mean "born inside the window", exactly like the live query does.
+      if (winDays >= 7) return Number(app.createdAt || 0) > 0 && (now - Number(app.createdAt)) <= winDays * 86400000;
+      return Number(app.updatedHours || 0) <= 24;
+    });
+  }
+
   function currentSearchResults() {
     var s = runtime.search;
     var isLive = s.pool !== null;
     var pool = isLive ? s.pool : [];
+    if (platformOnlyBoard(s)) pool = dedupeRecords(pool.concat(seededRowsForBoard(s)));
     return filterSearchPool(pool, {
       // A live pool is already GitHub's answer to the query: re-matching the typed
       // Chinese word against English repo names would throw the concept results away.
@@ -2407,6 +2493,12 @@
     if (typeHint) typeHint.textContent = s.types.size ? '已选 ' + s.types.size + ' / 3' : '最多 3 个';
     var timeMount = byId('searchTime');
     if (timeMount) timeMount.innerHTML = timeChipsHtml(s.timeWindowDays, 'search-time');
+    var timeHint = byId('timeHint');
+    if (timeHint) {
+      var winDays = Number(s.timeWindowDays) || 0;
+      timeHint.textContent = !winDays ? '天=今日活跃'
+        : (winDays === 1 ? '今日活跃 · 按星标' : (winDays >= 365 ? '年内 · 按星标' : '窗口内 · 按星速'));
+    }
     var starsMount = byId('filterStars');
     if (starsMount) {
       starsMount.innerHTML = SEARCH_STAR_TIERS.map(function (tier) {
@@ -2419,8 +2511,9 @@
     if (platMount) {
       platMount.innerHTML = PLATFORM_ORDER.map(function (p) {
         var on = s.platforms.has(p);
+        var count = platformSeedCountOf(p);
         return '<button type="button" class="st-chip' + (on ? ' is-on' : '') + '" data-act="search-platform" data-platform="' + p + '" aria-pressed="' + on + '">' +
-          escapeHtml(PLATFORM_LABELS[p]) + '</button>';
+          escapeHtml(PLATFORM_LABELS[p]) + (count ? '<span class="st-chip-num">' + count + '</span>' : '') + '</button>';
       }).join('');
     }
     var platHint = byId('platformHint');
@@ -2437,7 +2530,7 @@
     var suggestMount = byId('suggestMount');
     if (suggestMount) suggestMount.innerHTML = suggestionHtml();
 
-    var results = s.pool !== null ? currentSearchResults() : [];
+    var results = (s.pool !== null || platformOnlyBoard(s)) ? currentSearchResults() : [];
     var hasQuery = s.query.trim() !== '';
     var hasFilter = !searchFiltersAreDefault(s);
     var toolsRow = document.querySelector('.st-search-tools');
@@ -2447,13 +2540,19 @@
     if (meta) {
       var text;
       if (s.loading) text = '<span class="st-mini-spin"></span>正在搜索 GitHub…';
-      else if (s.pool === null) text = '';
+      else if (s.pool === null && !platformOnlyBoard(s)) text = '';
       else {
-        var verifiedCount = 0;
-        results.forEach(function (app) { if (app.verifiedPlatforms && app.verifiedPlatforms.length) verifiedCount += 1; });
+        var seedHits = 0;
+        var liveHits = 0;
+        results.forEach(function (app) {
+          if (!(app.verifiedPlatforms && app.verifiedPlatforms.length)) return;
+          if (app.seedVerified) seedHits += 1; else liveHits += 1;
+        });
+        var seedDate = (Catalog.PLATFORM_SEED && Catalog.PLATFORM_SEED.verifiedAt) || '';
         text = 'GitHub 实时 · 已加载 ' + results.length + ' 个' +
           (hasFilter ? '（已筛选）' : '') +
-          (verifiedCount ? ' · 已核对安装包 ' + verifiedCount + ' 个' : '') +
+          (seedHits ? ' · 内置已验证 ' + seedHits + ' 个' + (seedDate ? '（' + seedDate + ' 核对）' : '') : '') +
+          (liveHits ? ' · 本次新核 ' + liveHits + ' 个' : '') +
           (s.partial ? ' · 部分结果（GitHub 限流）' : '');
       }
       meta.innerHTML = '<span class="st-meta-text">' + text + '</span>';
@@ -2469,16 +2568,43 @@
       // while the release checks run. Say that instead of "nothing found".
       var rawPending = s.pool.filter(function (app) { return !(app.verifiedPlatforms && app.verifiedPlatforms.length); }).length;
       if (rawPending) {
-        mount.innerHTML = emptyStateHtml('🧩', '正在核对安装包', '逐个读取 release 资产，只留下真有该平台安装包的仓库。');
-        if (moreHost) {
-          moreHost.innerHTML = s.platformChecking
-            ? '<button type="button" class="st-more-btn" disabled>正在核对…</button>'
-            : '<button type="button" class="st-more-btn" data-act="verify-platforms">核对安装包 · ' + rawPending + ' 个待查</button>';
+        var clearBtn = hasQuery
+          ? '<button type="button" class="st-empty-suggest" data-act="search-clear-query">去掉关键词，看平台榜</button>'
+          : '';
+        if (s.platformChecking) {
+          mount.innerHTML = emptyStateHtml('🧩', '正在核对安装包', '逐个读取 release 资产，只留下真有该平台安装包的仓库。');
+          if (moreHost) moreHost.innerHTML = '<button type="button" class="st-more-btn" disabled>正在核对…</button>';
+        } else if (s.verifyLimited) {
+          mount.innerHTML = emptyStateHtml('⏳', 'GitHub 接口额度用完了',
+            '匿名接口每小时只有 60 次，现在已经用完。等十几分钟再核，或去掉关键词直接看内置已验证的平台榜。') + clearBtn;
+          if (moreHost) moreHost.innerHTML = '<button type="button" class="st-more-btn" data-act="verify-platforms">再试一次 · 待查 ' + rawPending + ' 个</button>';
+        } else {
+          mount.innerHTML = emptyStateHtml('🧩', '这批还没核对安装包',
+            '点下面的按钮逐个读 release 资产；只有真有该平台安装包的仓库会被留下。') + clearBtn;
+          if (moreHost) moreHost.innerHTML = '<button type="button" class="st-more-btn" data-act="verify-platforms">核对安装包 · ' + rawPending + ' 个待查</button>';
         }
         return;
       }
     }
     if (!results.length) {
+      if (s.platforms.size) {
+        // Verified rows only, so an answer after checking can honestly be "none of these
+        // ship it" — and the way forward is a fresh batch, not a relaxed rule.
+        if (hasQuery) {
+          // A keyword narrows the pool to a handful of repos, which usually ship nothing.
+          mount.innerHTML = emptyStateHtml('🧩', '这个关键词下没有该平台的安装包',
+            '平台筛选只认真实的 release 安装包。去掉关键词可以直接看该平台的完整榜单。') +
+            '<button type="button" class="st-empty-suggest" data-act="search-clear-query">去掉关键词，看平台榜</button>';
+          return;
+        }
+        mount.innerHTML = emptyStateHtml('🧩', '这批结果没有该平台的安装包', '已核对的仓库都不带该平台安装包，加载更多换一批继续核。');
+        if (moreHost && s.hasMore) {
+          moreHost.innerHTML = s.moreLoading
+            ? '<button type="button" class="st-more-btn" disabled>正在加载…</button>'
+            : '<button type="button" class="st-more-btn" data-act="search-more">加载更多 · 换一批</button>';
+        }
+        return;
+      }
       var spell = hasQuery ? Core.spellSuggestion(s.query) : '';
       var spellHtml = spell ? '<button type="button" class="st-empty-suggest" data-act="use-suggestion" data-q="' + escapeAttr(spell) + '">你是不是要找 “' + escapeHtml(spell) + '”</button>' : '';
       mount.innerHTML = emptyStateHtml('🔍', hasQuery ? '没有找到匹配的应用' : '这个筛选下没有内容', hasQuery ? '换个关键词，或放宽筛选条件。' : '试试「重置筛选」。') + spellHtml;
@@ -2546,12 +2672,19 @@
   function searchSortParam() {
     var key = runtime.search.sortKey;
     if (key === 'updated') return 'updated';
+    // "星标最多" and "星速最高" both ask GitHub for the most-starred repos of the query,
+    // because the star *delta* of a window is never published: velocity then reorders
+    // that same candidate set locally. Only relevance keeps GitHub's best-match order.
+    if (key === 'stars' || key === 'velocity') return 'stars';
     return 'best';
   }
 
   async function executeOnlineSearch(query, language, shouldRecord) {
     var q = String(query || '').trim();
     var s = runtime.search;
+    // No keyword is not "no search": the chips alone are a query, and they own their own
+    // ticket so the two paths can never race each other.
+    if (!q) { searchByFiltersOnly(); return; }
     var ticket = s.ticket + 1;
     s.ticket = ticket;
     s.onlineQuery = q;
@@ -2591,6 +2724,7 @@
       records.forEach(function (app) { runtime.known.set(app.id, app); });
       paintSourceBadge();
       refreshSearch();
+      s.autoVerifyBatches = 0; s.verifyLimited = false;
       maybeAutoVerifyPlatforms(records);
     } catch (err) {
       if (s.ticket !== ticket) return;
@@ -2607,8 +2741,11 @@
   function searchByFiltersOnly() {
     var s = runtime.search;
     if (String(s.query || '').trim()) { executeOnlineSearch(s.query, s.language, false); return; }
+    var floor = Core.platformCandidateFloor({
+      query: s.query, starMin: s.starMin, typeCount: s.types.size, platformCount: s.platforms.size
+    });
     var built = Core.buildSearchRequests('', {
-      windowDays: s.timeWindowDays, windowMode: s.windowMode, starMin: s.starMin, typeWords: searchTypeWords()
+      windowDays: s.timeWindowDays, windowMode: s.windowMode, starMin: floor, typeWords: searchTypeWords()
     });
     if (!built.requests.length) {
       s.ticket += 1;
@@ -2640,6 +2777,7 @@
       records.forEach(function (app) { runtime.known.set(app.id, app); });
       paintSourceBadge();
       refreshSearch();
+      s.autoVerifyBatches = 0; s.verifyLimited = false;
       maybeAutoVerifyPlatforms(records);
     }, function () {
       if (s.ticket !== ticket) return;
@@ -2685,6 +2823,8 @@
     s.loading = false;
     s.page = 0; s.total = 0; s.hasMore = false; s.moreLoading = false;
     refreshSearch();
+    // Deleting the keyword must not strand the chips: the chosen filters become the query.
+    if (!String(value || '').trim() && !searchFiltersAreDefault(s)) scheduleFilterSearch();
   }
 
   function syncSearchInput() {
@@ -2753,9 +2893,11 @@
     }).slice(0, Math.max(1, Number(limit) || 10));
     if (!pending.length) { showToast('已加载的结果都核对过了'); return; }
     s.platformChecking = true;
+    s.verifyLimited = false;
     refreshSearch();
     var done = 0;
     var failed = 0;
+    var limited = 0;
     var chain = Promise.resolve();
     pending.forEach(function (app) {
       chain = chain.then(function () {
@@ -2772,15 +2914,35 @@
           runtime.platformResults[app.id] = counts;
           done += 1;
           refreshSearch();
-        }, function () { failed += 1; refreshSearch(); });
+        }, function (err) { failed += 1; if (err && err.kind === 'ratelimit') limited += 1; refreshSearch(); });
       });
     });
     chain.then(function () {
       s.platformChecking = false;
       try { writeJson(STORAGE_KEYS.platformResults, runtime.platformResults || {}); } catch (err) { /* storage full */ }
-      if (!done && failed) showToast('核对被 GitHub 限流了，稍后再试');
-      else showToast(done ? '已核对 ' + done + ' 个仓库的安装包' : '核对失败，请稍后再试');
+      if (!done && failed) {
+        // An exhausted anonymous quota is the normal end state, not a mystery: say so and
+        // stop pretending a check is still running.
+        s.verifyLimited = limited > 0;
+        showToast(s.verifyLimited ? 'GitHub 接口额度用完了，稍后再核' : '核对失败，请稍后再试');
+      } else {
+        s.verifyLimited = false;
+        showToast('已核对 ' + done + ' 个仓库的安装包');
+      }
       refreshSearch();
+      // A platform-only board can come back empty simply because the first batch happened
+      // to ship nothing. Keep going for a couple of batches before telling the user "none",
+      // so one tap is enough to get an answer instead of tap-verify-tap-verify.
+      var poolRows = Array.isArray(s.pool) ? s.pool : [];
+      var pendingLeft = poolRows.filter(function (app) {
+        return !(app.verifiedPlatforms && app.verifiedPlatforms.length);
+      }).length;
+      var matchedNow = s.platforms.size ? currentSearchResults().length : 0;
+      var batches = Number(s.autoVerifyBatches) || 0;
+      if (done && matchedNow < 8 && pendingLeft && batches < 3) {
+        s.autoVerifyBatches = batches + 1;
+        window.setTimeout(function () { verifyPlatforms(12); }, 700);
+      }
     });
   }
 
@@ -4034,7 +4196,12 @@
         if (s.platforms.has(platKey)) s.platforms.delete(platKey);
         else s.platforms.add(platKey);
         renderSearch();
-        if (s.platforms.size) verifyPlatforms(12);
+        if (s.platforms.size) {
+          // Checking needs candidates. With none loaded yet, the chips first pull a live
+          // pool and the release check starts as soon as it lands.
+          if (Array.isArray(s.pool) && s.pool.length) verifyPlatforms(12);
+          else scheduleFilterSearch();
+        }
         break;
       case 'verify-platforms': verifyPlatforms(12); break;
       case 'search-time': {
@@ -4042,9 +4209,10 @@
         if (Number(s.timeWindowDays) === sDays) break;
         s.timeWindowDays = sDays;
         s.windowMode = windowModeFor(sDays);
-        // A single day is a "what is hot right now" board (stars); a longer window is a
-        // growth board, where average stars per day is the only honest speed GitHub gives.
-        s.sortKey = sDays === 1 ? 'stars' : (sDays > 1 ? 'velocity' : s.sortKey);
+        // 天 = still active today, ranked by stars. 周 / 月 = born inside the window, ranked
+        // by star speed (the only growth signal GitHub exposes). 年 = born this year,
+        // ranked by stars, because a year of "per-day since creation" flattens into stars.
+        s.sortKey = sDays === 1 ? 'stars' : (sDays >= 365 ? 'stars' : (sDays > 1 ? 'velocity' : s.sortKey));
         persistFilters();
         renderSearch();
         scheduleFilterSearch();
@@ -4101,6 +4269,12 @@
         persistFilters();
         if (previousLanguage !== 'all' && s.onlineQuery) executeOnlineSearch(s.onlineQuery, 'all', false);
         else searchByFiltersOnly();
+        break;
+      case 'search-clear-query':
+        // The platform board is the whole point of the chips: dropping the keyword keeps
+        // the platform selection and shows the full verified list instead of an empty page.
+        onSearchInput('');
+        syncSearchInput();
         break;
       case 'submit-search':
         var typed = byId('qInput') ? byId('qInput').value.trim() : '';
