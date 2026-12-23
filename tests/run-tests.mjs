@@ -64,9 +64,9 @@ const POOL = [
 
 // ── Catalog layer ────────────────────────────────────────────────────────────────────────────────
 group('catalog');
-await test('release constant is 1.0.5 build 5', () => {
-  assert.equal(Data.RELEASE.version, '1.0.5'); assert.equal(Data.RELEASE.build, 5);
-  assert.match(Data.RELEASE.label, /1\.0\.5/);
+await test('release constant is 1.0.6 build 6', () => {
+  assert.equal(Data.RELEASE.version, '1.0.6'); assert.equal(Data.RELEASE.build, 6);
+  assert.match(Data.RELEASE.label, /1\.0\.6/);
 });
 await test('14 taxonomy chips: 全部 + 13 categories', () => {
   assert.equal(Data.TAXONOMY.length, 14);
@@ -176,6 +176,76 @@ await test('a week window asks GitHub for repos born inside the window', () => {
   built.requests.forEach(expression => assert.match(expression, /created:>=\d{4}-\d{2}-\d{2}/));
   const day = Core.buildSearchRequests('玩家', { windowDays: 1, windowMode: 'pushed' });
   assert.match(day.requests[0], /pushed:>=\d{4}-\d{2}-\d{2}/);
+});
+await test('time alone is a real query: every window builds a qualifier-only request', () => {
+  const windows = [[1, 'pushed'], [7, 'created'], [30, 'created'], [365, 'created']];
+  for (const [days, mode] of windows) {
+    const built = Core.buildSearchRequests('', { windowDays: days, windowMode: mode });
+    assert.equal(built.requests.length, 1, 'window ' + days + ' must still ask GitHub');
+    assert.match(built.requests[0], new RegExp(mode + ':\\>=\\d{4}-\\d{2}-\\d{2}'));
+  }
+  const starred = Core.buildSearchRequests('', { starMin: 1000 });
+  assert.deepEqual(starred.requests, ['stars:>=1000']);
+});
+await test('qualifier-only results are never dropped for lacking a keyword hit', () => {
+  // rankSearchRecords used to return [] for an empty term list, which is exactly the
+  // "时间/星标 单选没有任何结果" bug.
+  const rows = POOL.slice();
+  assert.equal(Core.rankSearchRecords(rows, [], '').length, rows.length);
+  assert.equal(Core.rankSearchRecords(rows, [''], '').length, rows.length);
+  // A keyword search still drops rows with no name / description / topic hit at all.
+  assert.deepEqual(Core.rankSearchRecords(rows, ['rust'], 'rust').map(a => a.id), ['beta/notes-pro']);
+});
+await test('platform alone gets candidates from the most-starred repos', () => {
+  assert.equal(Core.platformCandidateFloor({ platformCount: 1 }), 500);
+  assert.equal(Core.platformCandidateFloor({ platformCount: 2, starMin: 2000 }), 2000);
+  assert.equal(Core.platformCandidateFloor({ platformCount: 1, query: 'yt-dlp' }), 0);
+  assert.equal(Core.platformCandidateFloor({ platformCount: 1, typeCount: 1 }), 0);
+  assert.equal(Core.platformCandidateFloor({}), 0);
+  const built = Core.buildSearchRequests('', { starMin: Core.platformCandidateFloor({ platformCount: 1 }) });
+  assert.deepEqual(built.requests, ['stars:>=500']);
+});
+await test('platform seed index is real, dated and covers every platform', () => {
+  const seed = Data.PLATFORM_SEED;
+  assert.ok(seed && Array.isArray(seed.items), 'seed index must exist');
+  assert.match(seed.verifiedAt, /^\d{4}-\d{2}-\d{2}$/);
+  assert.ok(seed.items.length >= 20, 'seed needs enough rows to answer a platform tap');
+  const valid = ['ios', 'android', 'macos', 'windows', 'linux'];
+  const counts = { ios: 0, android: 0, macos: 0, windows: 0, linux: 0 };
+  for (const item of seed.items) {
+    assert.ok(item.full && item.full.includes('/'), 'seed row needs owner/name');
+    assert.ok(Array.isArray(item.platforms) && item.platforms.length, item.full + ' has no platform');
+    for (const p of item.platforms) {
+      assert.ok(valid.includes(p), item.full + ' has an unknown platform ' + p);
+      counts[p] += 1;
+    }
+  }
+  // Every chip must lead somewhere: a platform with zero rows is a dead button.
+  for (const p of valid) assert.ok(counts[p] >= 1, 'no verified seed for ' + p);
+  assert.ok(counts.windows >= 5 && counts.linux >= 5 && counts.macos >= 5);
+});
+await test('platform filter keeps only asset-verified rows, so a plain repo never sneaks in', () => {
+  const seed = Data.PLATFORM_SEED.items;
+  const win = seed.filter((x) => x.platforms.includes('windows')).slice(0, 2);
+  const iosOnly = seed.filter((x) => x.platforms.includes('ios') && !x.platforms.includes('windows')).slice(0, 1);
+  const toApp = (item) => {
+    const app = Data.toApplicationRecord({
+      full_name: item.full, name: item.name, owner: { login: item.owner }, description: item.desc,
+      stargazers_count: item.stars, forks_count: item.forks, language: item.lang,
+      pushed_at: item.pushed, created_at: item.created, topics: item.topics
+    }, Date.now());
+    app.verifiedPlatforms = item.platforms.slice();
+    return app;
+  };
+  const plain = Data.toApplicationRecord({ full_name: 'nobody/plain', owner: { login: 'nobody' }, name: 'plain', description: 'a library, no installers', stargazers_count: 9000 }, Date.now());
+  const pool = win.map(toApp).concat(iosOnly.map(toApp)).concat([plain]);
+  const wins = Core.filterSearchPool(pool, { platforms: ['windows'], platformMap: {} });
+  assert.equal(wins.length, win.length, 'only the verified Windows repos survive');
+  assert.ok(wins.every((a) => a.id !== plain.id));
+  const ios = Core.filterSearchPool(pool, { platforms: ['ios'], platformMap: {} });
+  assert.equal(ios.length, iosOnly.length);
+  // No platform chip selected: nothing is filtered by platform at all.
+  assert.equal(Core.filterSearchPool(pool, { platforms: [] }).length, pool.length);
 });
 await test('selected types spend their own concept queries within the request budget', () => {
   const built = Core.buildSearchRequests('', { typeWords: Data.categoryTerms('media') });

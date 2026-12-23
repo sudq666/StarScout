@@ -1,13 +1,13 @@
 {
-  "generatedAt": "2026-12-21T23:55:27.452Z",
+  "generatedAt": "2026-12-23T08:00:05.668Z",
   "suite": "StarScout 1.0.1 clean-room Node vm regression",
-  "total": 76,
-  "passed": 76,
+  "total": 87,
+  "passed": 87,
   "failed": 0,
   "results": [
     {
       "group": "catalog",
-      "name": "release constant is 1.0.1 build 1",
+      "name": "release constant is 1.0.6 build 6",
       "ok": true
     },
     {
@@ -67,12 +67,52 @@
     },
     {
       "group": "search",
-      "name": "platform filter: persisted report wins over metadata heuristics",
+      "name": "platform filter: only a verified release report keeps a row",
       "ok": true
     },
     {
       "group": "search",
-      "name": "platform filter: keyword heuristics fall back when no report, source-only catches leftovers",
+      "name": "platform filter: keyword guesses never qualify, multi-select is OR",
+      "ok": true
+    },
+    {
+      "group": "search",
+      "name": "star velocity is stars per day since the repo was created",
+      "ok": true
+    },
+    {
+      "group": "search",
+      "name": "a week window asks GitHub for repos born inside the window",
+      "ok": true
+    },
+    {
+      "group": "search",
+      "name": "time alone is a real query: every window builds a qualifier-only request",
+      "ok": true
+    },
+    {
+      "group": "search",
+      "name": "qualifier-only results are never dropped for lacking a keyword hit",
+      "ok": true
+    },
+    {
+      "group": "search",
+      "name": "platform alone gets candidates from the most-starred repos",
+      "ok": true
+    },
+    {
+      "group": "search",
+      "name": "platform seed index is real, dated and covers every platform",
+      "ok": true
+    },
+    {
+      "group": "search",
+      "name": "platform filter keeps only asset-verified rows, so a plain repo never sneaks in",
+      "ok": true
+    },
+    {
+      "group": "search",
+      "name": "selected types spend their own concept queries within the request budget",
       "ok": true
     },
     {
@@ -83,6 +123,21 @@
     {
       "group": "search",
       "name": "online result pool is reused for local recomputation",
+      "ok": true
+    },
+    {
+      "group": "search",
+      "name": "a Chinese scope word fans out into English concept words",
+      "ok": true
+    },
+    {
+      "group": "search",
+      "name": "concept search turns into several real GitHub requests with qualifiers",
+      "ok": true
+    },
+    {
+      "group": "search",
+      "name": "live concept search merges requests, drops archived, ranks by relevance",
       "ok": true
     },
     {
