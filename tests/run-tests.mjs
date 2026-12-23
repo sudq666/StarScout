@@ -64,9 +64,9 @@ const POOL = [
 
 // ── Catalog layer ────────────────────────────────────────────────────────────────────────────────
 group('catalog');
-await test('release constant is 1.0.7 build 5', () => {
-  assert.equal(Data.RELEASE.version, '1.0.7'); assert.equal(Data.RELEASE.build, 5);
-  assert.match(Data.RELEASE.label, /1\.0\.7/);
+await test('release constant is 1.0.8 build 6', () => {
+  assert.equal(Data.RELEASE.version, '1.0.8'); assert.equal(Data.RELEASE.build, 6);
+  assert.match(Data.RELEASE.label, /1\.0\.8/);
 });
 await test('14 taxonomy chips: 全部 + 13 categories', () => {
   assert.equal(Data.TAXONOMY.length, 14);
@@ -203,14 +203,22 @@ await test('star velocity is stars per day since the repo was created', () => {
   assert.ok(Math.abs(fast.starVelocity - 10) < 0.2);
   assert.equal(Core.filterSearchPool([slow, fast], { sortKey: 'velocity' })[0].id, 'a/fast');
 });
-await test('a week window asks GitHub for repos born inside the window', () => {
-  const built = Core.buildSearchRequests('玩家', { windowDays: 7, windowMode: 'created', starMin: 0 });
-  built.requests.forEach(expression => assert.match(expression, /created:>=\d{4}-\d{2}-\d{2}/));
-  const day = Core.buildSearchRequests('玩家', { windowDays: 1, windowMode: 'pushed' });
-  assert.match(day.requests[0], /pushed:>=\d{4}-\d{2}-\d{2}/);
+await test('every 最近发版 window asks for pushed: and a wider window is a superset', () => {
+  // The chips read 今天 / 近 7 天 / 近 30 天 “有发版”, so all of them must filter on
+  // pushed:*, never created:* — otherwise 近 7 天 could return fewer repos than 24 小时.
+  const edges = [];
+  for (const days of [1, 7, 30, 365]) {
+    const built = Core.buildSearchRequests('玩家', { windowDays: days, windowMode: 'pushed', starMin: 0 });
+    built.requests.forEach(expression => assert.match(expression, /pushed:>=\d{4}-\d{2}-\d{2}/));
+    assert.ok(!/created:/.test(built.requests.join(' ')), 'no created:* qualifier for window ' + days);
+    edges.push(built.requests[0].match(/pushed:>=(\d{4}-\d{2}-\d{2})/)[1]);
+  }
+  for (let i = 1; i < edges.length; i += 1) {
+    assert.ok(edges[i] < edges[i - 1], 'window edge must move earlier as the window widens: ' + edges.join(' > '));
+  }
 });
 await test('time alone is a real query: every window builds a qualifier-only request', () => {
-  const windows = [[1, 'pushed'], [7, 'created'], [30, 'created'], [365, 'created']];
+  const windows = [1, 7, 30, 365].map(days => [days, 'pushed']);
   for (const [days, mode] of windows) {
     const built = Core.buildSearchRequests('', { windowDays: days, windowMode: mode });
     assert.equal(built.requests.length, 1, 'window ' + days + ' must still ask GitHub');

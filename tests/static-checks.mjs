@@ -59,7 +59,7 @@ for (const relative of ['index.html', 'styles.css', 'data.js', 'app.js', 'manife
 check('all manifest icons exist on disk', manifest.icons.every(icon => fs.existsSync(path.join(web, icon.src))));
 
 // 5. Version + feature hooks required by the brief.
-check('release label is 版本 1.0.7', data.includes("label: '版本 1.0.7'"));
+check('release label is 版本 1.0.8', data.includes("label: '版本 1.0.8'"));
 check('no old 1.1.7 version string remains in web code', !['index.html', 'styles.css', 'data.js', 'app.js', 'manifest.json'].some(file => fs.readFileSync(path.join(web, file), 'utf8').includes('1.1.7')));
 const featureHooks = ['ipaCheck', 'translate-detail', 'open-releases', 'mirror-url', 'toggle-fav', 'fav-export', 'fav-import-open', 'recentList', 'settingsMount', 'readme-load', 'toggle-readme', 'raw.githubusercontent.com', 'gh-proxy.com', 'gh.llkk.cc', 'x-safari-https://', 'doubao://', '__STAR_NATIVE__', '__STAR_BRIDGE__', 'starTranslate', 'tr-prepare', 'tr-pack-download', 'tr-pack-dismiss', 'descPackPrompt', '__STAR_NATIVE_TRANSLATION__', 'ss-tr-cache', 'clear-browse-cache', 'clear-recent', 'clear-search-history', 'check-update', 'update-open', 'update-mirror', 'update-dismiss', 'updateSheet'];
 const missingHooks = featureHooks.filter(token => !(js.includes(token) || index.includes(token)));
@@ -93,6 +93,9 @@ check('my-star board is logged-in only', index.includes('data-kind="starred"') &
   js.includes('btn.hidden = !signedIn'));
 check('detail star action exists for signed-in users', js.includes('detailStarRowHtml') && js.includes('data-act="toggle-star"') &&
   js.includes('Core.ghAuth.setStar'));
+check('time chips all mean "still shipping", never created:*', !js.includes(">= 7 ? 'created'") &&
+  js.includes("return 'pushed';") && js.includes("'近 24 小时有发版'"));
+check('single-search cap is spelled out in the meta line', js.includes('SEARCH_RESULT_CAP') && js.includes('已达单次上限'));
 const failed = checks.filter(c => !c.ok).length;
 const report = { generatedAt: new Date().toISOString(), total: checks.length, passed: checks.length - failed, failed, checks };
 fs.writeFileSync(path.join(here, 'static-results.json'), JSON.stringify(report, null, 2) + '\n', 'utf8');

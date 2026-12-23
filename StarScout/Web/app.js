@@ -3211,8 +3211,14 @@
 
   // Time window semantics: a single day means "still active today", while week /
   // month / year mean "born inside the window", which is what a growth board needs.
+  // 一次搜索最多花 5 条查询、每条 30 条，所以 150 就是单次能拿到的上限。
+  var SEARCH_RESULT_CAP = 150;
+
   function windowModeFor(days) {
-    return Number(days) >= 7 ? 'created' : 'pushed';
+    // 每一个时间档都是“还有发版”，只是窗口长短不同：24 小时 ⊂ 7 天 ⊂ 30 天 ⊂ 1 年。
+    // 早先 7 天以上走 created:*（“在窗口内才建库”），于是“近 7 天”返回得比“24 小时”还少 —
+    // 时间窗越宽结果越少，是逻辑错，不是数据少。现在统一 pushed:*。
+    return 'pushed';
   }
 
   // Filters are levels, not separate boards: 类型 → 时间 → 星标 → 平台 each narrow the set
@@ -3361,7 +3367,7 @@
     var timeHint = byId('timeHint');
     if (timeHint) {
       var winDays = Number(s.timeWindowDays) || 0;
-      timeHint.textContent = !winDays ? '不限' : (winDays === 1 ? '今天有发版' : '近 ' + winDays + ' 天有发版');
+      timeHint.textContent = !winDays ? '不限' : (winDays === 1 ? '近 24 小时有发版' : '近 ' + winDays + ' 天有发版');
     }
     var platMount = byId('searchPlatforms');
     if (platMount) {
@@ -3406,7 +3412,11 @@
       } else {
         text = (runtime.source === 'index' ? '已收录' : 'GitHub 实时') + ' · 已加载 ' + results.length + ' 个' +
           (hasFilter ? '（已筛选）' : '') +
-          (s.partial ? ' · 部分结果（GitHub 限流）' : '');
+          (s.partial ? ' · 部分结果（GitHub 限流）' : '') +
+          // A single search spends at most 5 queries x 30 rows, so a broad window can sit
+          // on exactly 150. Say so, otherwise "不限 150 / 24 小时 150" reads like the
+          // time filter did nothing.
+          (results.length >= SEARCH_RESULT_CAP ? ' · 已达单次上限，下拉加载更多' : '');
       }
       meta.innerHTML = '<span class="st-meta-text">' + text + '</span>';
     }

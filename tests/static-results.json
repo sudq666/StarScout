@@ -1,7 +1,7 @@
 {
-  "generatedAt": "2026-12-23T23:43:30.486Z",
-  "total": 30,
-  "passed": 30,
+  "generatedAt": "2026-12-23T23:53:32.826Z",
+  "total": 32,
+  "passed": 32,
   "failed": 0,
   "checks": [
     {
@@ -57,7 +57,7 @@
     {
       "name": "only local scripts are loaded",
       "ok": true,
-      "detail": "data.js?v=142, app.js?v=142"
+      "detail": "data.js?v=143, app.js?v=143"
     },
     {
       "name": "only local stylesheet is loaded",
@@ -75,7 +75,7 @@
       "detail": ""
     },
     {
-      "name": "release label is 版本 1.0.7",
+      "name": "release label is 版本 1.0.8",
       "ok": true,
       "detail": ""
     },
@@ -151,6 +151,16 @@
     },
     {
       "name": "detail star action exists for signed-in users",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "time chips all mean \"still shipping\", never created:*",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "single-search cap is spelled out in the meta line",
       "ok": true,
       "detail": ""
     }

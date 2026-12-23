@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-23T23:43:27.110Z",
+  "generatedAt": "2026-12-23T23:53:29.514Z",
   "suite": "StarScout 1.0.1 clean-room Node vm regression",
   "total": 114,
   "passed": 114,
@@ -7,7 +7,7 @@
   "results": [
     {
       "group": "catalog",
-      "name": "release constant is 1.0.7 build 5",
+      "name": "release constant is 1.0.8 build 6",
       "ok": true
     },
     {
@@ -102,7 +102,7 @@
     },
     {
       "group": "search",
-      "name": "a week window asks GitHub for repos born inside the window",
+      "name": "every 最近发版 window asks for pushed: and a wider window is a superset",
       "ok": true
     },
     {
