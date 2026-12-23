@@ -1,20 +1,20 @@
 /*
- * StarScout 1.0.7 — clean-room catalogue layer.
+ * StarScout 1.0.2 — clean-room catalogue layer.
  * This file is an original implementation written from the product brief only.
  * It contains no code or data copied from the older web layer or any upstream project.
  */
 (function (globalScope) {
   'use strict';
 
-  var RELEASE = Object.freeze({ version: '1.0.7', build: 7, label: '版本 1.0.7' });
+  var RELEASE = Object.freeze({ version: '1.0.2', build: 2, label: '版本 1.0.2' });
 
   // Time granularity filters shared by discover and search (based on the repo's last push).
   var TIME_WINDOWS = Object.freeze([
     { key: 'all', label: '不限', days: 0 },
-    { key: 'day', label: '天', days: 1 },
-    { key: 'week', label: '周', days: 7 },
-    { key: 'month', label: '月', days: 30 },
-    { key: 'year', label: '年', days: 365 }
+    { key: 'day', label: '24 小时', days: 1 },
+    { key: 'week', label: '7 天', days: 7 },
+    { key: 'month', label: '30 天', days: 30 },
+    { key: 'year', label: '1 年', days: 365 }
   ]);
 
   // Star tiers instead of a hard-coded cut-off, so small projects stay reachable.

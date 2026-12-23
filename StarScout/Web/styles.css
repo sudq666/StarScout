@@ -281,6 +281,13 @@ svg { display: inline-block; }
 .st-fork-svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
 .st-lang-dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; flex: none; }
 .st-app-time { display: flex; align-items: center; gap: 8px; margin-top: 8px; color: var(--faint); font-size: .78rem; }
+.st-hero-sub { margin: 8px 0 0; color: var(--muted); font-size: .9rem; line-height: 1.4; }
+.st-app-plats { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 9px; }
+.st-plat {
+  display: inline-flex; align-items: center; height: 20px; padding: 0 7px; border-radius: 6px;
+  background: rgba(122, 162, 255, .14); color: #9db8ff; font-size: .68rem; font-weight: 700;
+}
+html[data-theme="light"] .st-plat { background: rgba(42, 92, 200, .09); color: #2f5bd0; }
 .st-new-tag { display: inline-flex; align-items: center; padding: 2px 8px; border-radius: var(--radius-pill); background: rgba(255, 92, 122, .15); color: #ff8299; font-size: .68rem; font-weight: 750; }
 html[data-theme="light"] .st-new-tag { color: #d42a5a; background: rgba(212, 42, 90, .1); }
 .st-app-actions { display: flex; gap: 8px; margin-top: 14px; }

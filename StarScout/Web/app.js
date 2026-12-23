@@ -261,7 +261,9 @@
         // Platform now means "this repo really ships a package for it". Only a verified
         // release-asset read counts; a keyword guess is never trusted, and a repo with no
         // matching package is dropped instead of shown as a maybe.
-        var knownRaw = (opts.platformMap && opts.platformMap[app.id]) || (Array.isArray(app.verifiedPlatforms) ? app.verifiedPlatforms : null);
+        var indexKnown = (typeof IndexStore !== 'undefined' && IndexStore && IndexStore.platformsOf) ? IndexStore.platformsOf(app.id) : null;
+        var knownRaw = (opts.platformMap && opts.platformMap[app.id]) || indexKnown ||
+          (Array.isArray(app.verifiedPlatforms) ? app.verifiedPlatforms : null);
         var knownPlat = !knownRaw ? [] : (Array.isArray(knownRaw) ? knownRaw : Object.keys(knownRaw).filter(function (k) { return !!knownRaw[k]; }));
         var platformHit = false;
         for (var p = 0; p < platformList.length; p += 1) {
@@ -1753,7 +1755,7 @@
     var ipa = maybe(raw[STORAGE_KEYS.ipaResults], {});
     var counts = maybe(raw[STORAGE_KEYS.releaseCounts], {});
     // Older builds accepted "claw-macos-arm64" (a bare binary) as a macOS package. Any cache
-    // written under the loose rule is dropped here, so 1.0.7 starts from installer facts only.
+    // written under the loose rule is dropped here, so the shipped build starts from installer facts only.
     var rawPlats = maybe(raw[STORAGE_KEYS.platformResults], {});
     var plats = (rawPlats && rawPlats.__rule === 2 && plain(rawPlats.results)) ? rawPlats.results : {};
     var releases = maybe(raw[STORAGE_KEYS.releasesCache], {});
@@ -1933,9 +1935,13 @@
     var badge = byId('sourceBadge');
     if (!badge) return;
     var live = runtime.source !== 'offline';
-    badge.classList.toggle('is-live', live);
-    badge.classList.toggle('is-offline', !live);
-    badge.innerHTML = '<i></i><span>' + (live ? 'GitHub 实时' : '内置精选（离线）') + '</span>';
+    var indexed = IndexStore.ready();
+    badge.classList.toggle('is-live', live || indexed);
+    badge.classList.toggle('is-offline', !(live || indexed));
+    var label = indexed
+      ? '已收录 ' + IndexStore.count().toLocaleString() + ' 个可装应用'
+      : (live ? 'GitHub 实时' : '内置精选（离线）');
+    badge.innerHTML = '<i></i><span>' + label + '</span>';
   }
 
   function copyText(text) {
@@ -2043,6 +2049,22 @@
     return '<span class="st-stat"><i class="st-lang-dot" style="background:' + escapeAttr(color) + '"></i>' + escapeHtml(app.lang || '—') + '</span>';
   }
 
+  // Platform facts come from the published index, so a card can say "iOS · Android"
+  // without spending a request. Unknown repositories simply show no badges.
+  function platformBadgesHtml(app) {
+    var list = Array.isArray(app.verifiedPlatforms) ? app.verifiedPlatforms : null;
+    if (!list || !list.length) return '';
+    var seen = {};
+    var chips = [];
+    list.forEach(function (platform) {
+      var label = PLATFORM_LABELS[platform];
+      if (!label || seen[platform]) return;
+      seen[platform] = true;
+      chips.push('<span class="st-plat">' + escapeHtml(label) + '</span>');
+    });
+    return chips.length ? '<div class="st-app-plats">' + chips.join('') + '</div>' : '';
+  }
+
   function appCardHtml(app, options) {
     var opt = options || {};
     var fav = runtime.favorites.has(app.id);
@@ -2061,6 +2083,7 @@
         '<span class="st-stat"><span class="st-fork-glyph">' + ICONS.fork + '</span>' + escapeHtml(Catalog.compactNumber(app.forks)) + '</span>' +
         languageHtml(app) +
       '</div>' +
+      platformBadgesHtml(app) +
       '<div class="st-app-time"><span>' + escapeHtml(Catalog.relativeUpdate(app.updatedHours)) + '</span>' + updateBadge + '</div>' +
       '<div class="st-app-actions">' +
         '<button type="button" class="st-btn st-btn-tint st-btn-grow" data-act="open-detail" data-id="' + safeIdAttr(app.id) + '">查看详情</button>' +
@@ -2082,6 +2105,157 @@
   }
 
   // ─────────────────────────────────────────────────────────────────────────────────────────────
+  // ── Platform index ───────────────────────────────────────────────────────────────────────────
+  // Platform facts are precomputed every night and published as one JSON file. Reading that file
+  // turns "does this repository ship an iOS build?" into a dictionary lookup, so a platform
+  // filter costs no GitHub request and can never end in "API quota exhausted".
+  var INDEX_URL = 'https://raw.githubusercontent.com/sudq666/starscout-index/main/data/index.json';
+  var INDEX_STORAGE = 'ss-index-v2';
+
+  var IndexStore = (function () {
+    var state = { at: '', repos: {}, ready: false, loading: null, cache: null };
+
+    function platformsOfEntry(entry) {
+      var list = entry && entry.p;
+      return Array.isArray(list) ? list.filter(Boolean) : [];
+    }
+
+    function restore() {
+      var saved = null;
+      try { saved = readJson(INDEX_STORAGE, null); } catch (err) { saved = null; }
+      if (!saved || !saved.repos || typeof saved.repos !== 'object') return;
+      var count = 0;
+      for (var key in saved.repos) { if (Object.prototype.hasOwnProperty.call(saved.repos, key)) count += 1; }
+      if (!count) return;
+      state.repos = saved.repos;
+      state.at = String(saved.at || '');
+      state.ready = true;
+    }
+
+    function apply(payload) {
+      var repos = payload && payload.r;
+      if (!repos || typeof repos !== 'object') return false;
+      var count = 0;
+      for (var key in repos) { if (Object.prototype.hasOwnProperty.call(repos, key)) count += 1; }
+      if (!count) return false;
+      state.repos = repos;
+      state.at = String(payload.v || '');
+      state.ready = true;
+      state.cache = null;
+      try { writeJson(INDEX_STORAGE, { at: state.at, repos: repos }); } catch (err) { /* storage is full: memory only */ }
+      return true;
+    }
+
+    // One request per launch at most, and a failed refresh keeps the copy already on disk.
+    function load() {
+      if (state.loading) return state.loading;
+      state.loading = fetchWithTimeout(INDEX_URL, { method: 'GET', cache: 'no-cache' }, 12000)
+        .then(function (res) { return responseIsOk(res) ? readJsonResponse(res) : null; })
+        .then(function (payload) { return apply(payload); })
+        .catch(function () { return false; })
+        .then(function (ok) { state.loading = null; return ok; });
+      return state.loading;
+    }
+
+    function platformsOf(id) {
+      var entry = state.repos[String(id || '')];
+      var list = platformsOfEntry(entry);
+      return list.length ? list : null;
+    }
+
+    function toApp(full, entry) {
+      var parts = String(full).split('/');
+      if (parts.length !== 2) return null;
+      var platforms = platformsOfEntry(entry);
+      if (!platforms.length) return null;
+      var app = Catalog.toApplicationRecord({
+        full_name: full,
+        name: parts[1],
+        owner: { login: parts[0] },
+        description: entry.d || '',
+        stargazers_count: Number(entry.s) || 0,
+        forks_count: Number(entry.f) || 0,
+        language: entry.l || '',
+        pushed_at: entry.u ? entry.u + 'T00:00:00Z' : '',
+        created_at: entry.c ? entry.c + 'T00:00:00Z' : '',
+        topics: Array.isArray(entry.k) ? entry.k : [],
+        license: null
+      }, Date.now());
+      app.verifiedPlatforms = platforms.slice();
+      app.indexed = true;
+      if (entry.t) app.version = entry.t;
+      if (entry.a) app.releasedAt = entry.a;
+      var createdMs = entry.c ? Date.parse(entry.c + 'T00:00:00Z') : NaN;
+      app.createdHours = isFinite(createdMs) ? Math.max(0, (Date.now() - createdMs) / 36e5) : 1e9;
+      return app;
+    }
+
+    function apps() {
+      if (state.cache) return state.cache;
+      var out = [];
+      for (var full in state.repos) {
+        if (!Object.prototype.hasOwnProperty.call(state.repos, full)) continue;
+        var app = toApp(full, state.repos[full]);
+        if (app) out.push(app);
+      }
+      state.cache = out;
+      return out;
+    }
+
+    function feed(kind, options) {
+      if (!state.ready) return null;
+      var opt = options || {};
+      var windowDays = Number(opt.windowDays) || 0;
+      var starMin = Number(opt.starMin) || 0;
+      var list = apps().slice();
+      // Catalog-only entries carry platform facts but no popularity data; the
+      // discover feed only wants projects people actually star.
+      list = list.filter(function (app) { return Number(app.stars || 0) >= 50; });
+      if (windowDays > 0) {
+        list = list.filter(function (app) { return Number(app.updatedHours || 0) <= windowDays * 24; });
+      }
+      if (starMin > 0) {
+        list = list.filter(function (app) { return Number(app.stars || 0) >= starMin; });
+      }
+      if (kind === 'fresh') {
+        list.sort(function (a, b) { return Number(a.createdHours || 1e9) - Number(b.createdHours || 1e9); });
+      } else if (kind === 'updated') {
+        list.sort(function (a, b) { return Number(a.updatedHours || 1e9) - Number(b.updatedHours || 1e9); });
+      } else if (kind === 'rising') {
+        list.sort(function (a, b) {
+          var va = Number(a.stars || 0) / Math.max(1, Number(a.createdHours || 1) / 24);
+          var vb = Number(b.stars || 0) / Math.max(1, Number(b.createdHours || 1) / 24);
+          return vb - va;
+        });
+      } else {
+        list.sort(function (a, b) { return Number(b.stars || 0) - Number(a.stars || 0); });
+      }
+      var page = Math.max(1, Number(opt.page) || 1);
+      var perPage = Math.max(1, Number(opt.perPage) || 30);
+      var start = (page - 1) * perPage;
+      return {
+        items: list.slice(start, start + perPage),
+        total: list.length,
+        page: page,
+        hasMore: start + perPage < list.length
+      };
+    }
+
+    return {
+      restore: restore,
+      load: load,
+      ready: function () { return state.ready; },
+      count: function () {
+        if (state.cache) return state.cache.length;
+        return Object.keys(state.repos || {}).length;
+      },
+      builtAt: function () { return state.at; },
+      platformsOf: platformsOf,
+      apps: apps,
+      feed: feed
+    };
+  })();
+
   // 11. Discover view
   // ─────────────────────────────────────────────────────────────────────────────────────────────
   function offlineFallback(kind) {
@@ -2092,8 +2266,30 @@
     return list;
   }
 
+  function discoveryFilterOptions() {
+    return {
+      starMin: Number(runtime.feedFilter.starMin) > 0 ? Number(runtime.feedFilter.starMin) : 0,
+      windowDays: Number(runtime.feedFilter.windowDays) || 0
+    };
+  }
+
   function loadDiscovery(kind, force) {
-    if (!runtime.discovery[kind] || force) {
+    if (runtime.discovery[kind] && !force) return Promise.resolve(runtime.discovery[kind]);
+    // The published index is the preferred source: every row in it already ships a real
+    // installer, so the default feed costs no request and cannot show uninstallable repos.
+    if (IndexStore.ready()) {
+      var local = IndexStore.feed(kind, Object.assign({ perPage: 30, page: 1 }, discoveryFilterOptions()));
+      if (local && local.items.length) {
+        runtime.discovery[kind] = local.items;
+        runtime.discoveryMeta[kind] = { total: local.total, page: 1, hasMore: local.hasMore };
+        runtime.feedSource[kind] = 'index';
+        runtime.source = 'index';
+        local.items.forEach(function (app) { runtime.known.set(app.id, app); });
+        runtime.feedLoading[kind] = false;
+        return Promise.resolve(local.items);
+      }
+    }
+    {
       runtime.feedLoading[kind] = true;
       var ticket = (runtime.feedTickets[kind] || 0) + 1;
       runtime.feedTickets[kind] = ticket;
@@ -2130,6 +2326,27 @@
     var meta = runtime.discoveryMeta[kind];
     if (runtime.feedMoreLoading[kind] || !meta || !meta.hasMore) return;
     runtime.feedMoreLoading[kind] = true;
+    if (runtime.feedSource[kind] === 'index') {
+      var nextLocal = IndexStore.feed(kind, Object.assign({ perPage: 30, page: (Number(meta.page) || 1) + 1 }, discoveryFilterOptions()));
+      if (nextLocal && nextLocal.items.length) {
+        var seenLocal = {};
+        var mergedLocal = (runtime.discovery[kind] || []).slice();
+        mergedLocal.forEach(function (app) { seenLocal[app.id] = true; });
+        nextLocal.items.forEach(function (app) {
+          if (seenLocal[app.id]) return;
+          seenLocal[app.id] = true;
+          mergedLocal.push(app);
+          runtime.known.set(app.id, app);
+        });
+        runtime.discovery[kind] = mergedLocal;
+        runtime.discoveryMeta[kind] = { total: nextLocal.total, page: nextLocal.page, hasMore: nextLocal.hasMore };
+      } else if (meta) {
+        meta.hasMore = false;
+      }
+      runtime.feedMoreLoading[kind] = false;
+      if (runtime.view === 'discover') paintDiscover();
+      return;
+    }
     paintDiscover();
     Core.discoverPage(kind, Date.now(), {
       starMin: Number(runtime.feedFilter.starMin) > 0 ? Number(runtime.feedFilter.starMin) : null, windowDays: runtime.feedFilter.windowDays, perPage: 30, page: (Number(meta.page) || 1) + 1
@@ -2501,16 +2718,7 @@
     var timeHint = byId('timeHint');
     if (timeHint) {
       var winDays = Number(s.timeWindowDays) || 0;
-      timeHint.textContent = !winDays ? '天=今日活跃'
-        : (winDays === 1 ? '今日活跃 · 按星标' : (winDays >= 365 ? '年内 · 按星标' : '窗口内 · 按星速'));
-    }
-    var starsMount = byId('filterStars');
-    if (starsMount) {
-      starsMount.innerHTML = SEARCH_STAR_TIERS.map(function (tier) {
-        var on = Number(s.starMin) === Number(tier.min);
-        return '<button type="button" class="st-chip' + (on ? ' is-on' : '') + '" data-act="search-stars" data-min="' + tier.min + '" aria-pressed="' + on + '">' +
-          (tier.min === 0 ? '不限' : tier.label) + '</button>';
-      }).join('');
+      timeHint.textContent = !winDays ? '不限' : (winDays === 1 ? '今天有发版' : '近 ' + winDays + ' 天有发版');
     }
     var platMount = byId('searchPlatforms');
     if (platMount) {
@@ -2523,7 +2731,6 @@
     var platHint = byId('platformHint');
     if (platHint) {
       if (!s.platforms.size) platHint.textContent = '选平台＝只看有该平台安装包的';
-      else if (s.platformChecking) platHint.textContent = '正在核对上一级结果…';
       else platHint.textContent = '已只保留带' + platformLabelsOf(s.platforms) + '安装包的';
     }
     var sortBtn = byId('sortBtn');
@@ -2550,12 +2757,11 @@
       else if (s.pool === null) text = '';
       else if (s.platforms.size) {
         // Say the arithmetic out loud, so "点了 iOS 只剩几个" reads as narrowing, not as a bug.
-        text = 'GitHub 实时 · 上一级 ' + baseCount + ' 个 → 带' + platformLabelsOf(s.platforms) +
+        text = '上一级 ' + baseCount + ' 个 → 带' + platformLabelsOf(s.platforms) +
           '安装包 ' + results.length + ' 个' +
-          (s.platformChecking ? ' · 正在逐个核对…' : '') +
           (s.partial ? ' · 部分结果（GitHub 限流）' : '');
       } else {
-        text = 'GitHub 实时 · 已加载 ' + results.length + ' 个' +
+        text = (runtime.source === 'index' ? '已收录' : 'GitHub 实时') + ' · 已加载 ' + results.length + ' 个' +
           (hasFilter ? '（已筛选）' : '') +
           (s.partial ? ' · 部分结果（GitHub 限流）' : '');
       }
@@ -2568,25 +2774,11 @@
     if (s.loading) { mount.innerHTML = skeletonCardsHtml(2); return; }
     if (!hasQuery && !hasFilter) { mount.innerHTML = ''; return; }
     if (!results.length && s.platforms.size && baseCount) {
-      // Platform filtering is asset-verified only, so a fresh result set starts out empty
-      // while the release checks run. Say that instead of "nothing found".
-      var rawPending = s.pool.filter(function (app) { return !(app.verifiedPlatforms && app.verifiedPlatforms.length); }).length;
-      if (rawPending) {
-        if (s.platformChecking) {
-          mount.innerHTML = emptyStateHtml('🧩', '正在核对这 ' + baseCount + ' 个结果的安装包',
-            '逐个读取 release，只留下真有' + platformLabelsOf(s.platforms) + '安装包的仓库。');
-          if (moreHost) moreHost.innerHTML = '<button type="button" class="st-more-btn" disabled>正在核对…</button>';
-        } else if (s.verifyLimited) {
-          mount.innerHTML = emptyStateHtml('⏳', 'GitHub 接口额度用完了',
-            '匿名接口每小时只有 60 次，这轮核对被挡住了。等十几分钟再点「继续核对」，已核对的仓库会记住。');
-          if (moreHost) moreHost.innerHTML = '<button type="button" class="st-more-btn" data-act="verify-platforms">继续核对 · 还剩 ' + rawPending + ' 个</button>';
-        } else {
-          mount.innerHTML = emptyStateHtml('🧩', '还有 ' + rawPending + ' 个结果没核对安装包',
-            '点下面的按钮逐个读 release；只有真有' + platformLabelsOf(s.platforms) + '安装包的仓库才会留下。');
-          if (moreHost) moreHost.innerHTML = '<button type="button" class="st-more-btn" data-act="verify-platforms">核对安装包 · ' + rawPending + ' 个待查</button>';
-        }
-        return;
-      }
+      // The index already knows the platform facts, so an empty narrowed set is a real
+      // answer, not a check in progress.
+      mount.innerHTML = emptyStateHtml('🧩', '这 ' + baseCount + ' 个结果里没有带' + platformLabelsOf(s.platforms) + '安装包的',
+        '平台只做减法，不会另找一批。换个分类、放宽时间，或者去掉平台筛选。');
+      return;
     }
     if (!results.length) {
       if (s.platforms.size) {
@@ -2613,14 +2805,6 @@
         moreHtml = s.moreLoading
           ? '<button type="button" class="st-more-btn" disabled>正在加载…</button>'
           : '<button type="button" class="st-more-btn" data-act="search-more">加载更多</button>';
-      }
-      if (s.platforms.size) {
-        // Pending is counted on the raw pool, because the visible list already hides the
-        // rows that still need a release check.
-        var poolRows = Array.isArray(s.pool) ? s.pool : [];
-        var pending = poolRows.filter(function (app) { return !(app.verifiedPlatforms && app.verifiedPlatforms.length); }).length;
-        if (s.platformChecking) moreHtml += '<button type="button" class="st-more-btn" disabled>正在核对安装包…</button>';
-        else if (pending) moreHtml += '<button type="button" class="st-more-btn" data-act="verify-platforms">核对安装包 · 待查 ' + pending + ' 个</button>';
       }
       moreHost.innerHTML = moreHtml;
     }
@@ -2886,88 +3070,28 @@
     } catch (err) { /* storage full */ }
   }
 
-  function verifyPlatforms(limit) {
+  // Platform facts now come from the published index and the local cache. There is no
+  // per-repository request left, so nothing has to be "continued" and nothing can run out of
+  // quota: a repository the index does not know simply keeps no platform badge.
+  function verifyPlatforms() {
     var s = runtime.search;
-    if (s.platformChecking) return;
-    // Candidates come from the raw pool: in exact mode the filtered list would already have
-    // dropped every row it has not judged yet, which is exactly what needs checking.
-    var results = Array.isArray(s.pool) && s.pool.length ? s.pool : currentSearchResults();
-    // Rows already in the verified index cost no request at all.
-    results.forEach(function (app) {
-      if (app.verifiedPlatforms && app.verifiedPlatforms.length) {
-        if (!runtime.platformResults) runtime.platformResults = {};
-        if (!runtime.platformResults[app.id]) {
-          var seeded = {};
-          app.verifiedPlatforms.forEach(function (p) { seeded[p] = 1; });
-          runtime.platformResults[app.id] = seeded;
-        }
-        return;
-      }
-      var fromIndex = platformSeedPlatformsOf(app.id);
+    var pool = Array.isArray(s.pool) && s.pool.length ? s.pool : currentSearchResults();
+    if (!runtime.platformResults) runtime.platformResults = {};
+    pool.forEach(function (app) {
+      if (app.verifiedPlatforms && app.verifiedPlatforms.length) return;
+      var fromIndex = (typeof IndexStore !== 'undefined' && IndexStore && IndexStore.platformsOf ? IndexStore.platformsOf(app.id) : null) ||
+        platformSeedPlatformsOf(app.id);
       if (!fromIndex || !fromIndex.length) return;
       app.verifiedPlatforms = fromIndex.slice();
-      app.seedVerified = true;
-      if (!runtime.platformResults) runtime.platformResults = {};
       var counts = {};
       fromIndex.forEach(function (p) { counts[p] = 1; });
       runtime.platformResults[app.id] = counts;
     });
-    var pending = results.filter(function (app) {
-      var cached = runtime.platformResults || {};
-      if (cached[app.id]) { app.verifiedPlatforms = Object.keys(cached[app.id]); return false; }
-      return !(app.verifiedPlatforms && app.verifiedPlatforms.length);
-    }).slice(0, Math.max(1, Number(limit) || 10));
-    if (!pending.length) { refreshSearch(); return; }
-    s.platformChecking = true;
+    s.platformChecking = false;
     s.verifyLimited = false;
+    s.autoVerifyBatches = 0;
+    savePlatformResults();
     refreshSearch();
-    var done = 0;
-    var failed = 0;
-    var limited = 0;
-    var chain = Promise.resolve();
-    pending.forEach(function (app) {
-      chain = chain.then(function () {
-        return getReleasesForApp(app).then(function (releases) {
-          var list = Array.isArray(releases) ? releases : [];
-          var hit = [];
-          list.slice(0, 3).forEach(function (rel) {
-            platformsOfRelease(rel).forEach(function (p) { if (hit.indexOf(p) === -1) hit.push(p); });
-          });
-          var counts = {};
-          hit.forEach(function (p) { counts[p] = 1; });
-          app.verifiedPlatforms = hit;
-          if (!runtime.platformResults) runtime.platformResults = {};
-          runtime.platformResults[app.id] = counts;
-          done += 1;
-          refreshSearch();
-        }, function (err) { failed += 1; if (err && err.kind === 'ratelimit') limited += 1; refreshSearch(); });
-      });
-    });
-    chain.then(function () {
-      s.platformChecking = false;
-      savePlatformResults();
-      if (!done && failed) {
-        // An exhausted anonymous quota is the normal end state, not a mystery: say so and
-        // stop pretending a check is still running.
-        s.verifyLimited = limited > 0;
-        showToast(s.verifyLimited ? 'GitHub 接口额度用完了，稍后再核' : '核对失败，请稍后再试');
-      } else {
-        s.verifyLimited = false;
-        showToast('已核对 ' + done + ' 个仓库的安装包');
-      }
-      refreshSearch();
-      // The platform level should answer for the whole 上一级 set, not just the first batch,
-      // so keep checking (up to the quota wall) instead of making the user tap again.
-      var poolRows = Array.isArray(s.pool) ? s.pool : [];
-      var pendingLeft = poolRows.filter(function (app) {
-        return !(app.verifiedPlatforms && app.verifiedPlatforms.length);
-      }).length;
-      var batches = Number(s.autoVerifyBatches) || 0;
-      if (done && pendingLeft && batches < 3) {
-        s.autoVerifyBatches = batches + 1;
-        window.setTimeout(function () { verifyPlatforms(12); }, 700);
-      }
-    });
   }
 
   // Platform filtering is asset-verified only, so a fresh result set is checked without
@@ -4227,7 +4351,7 @@
           else scheduleFilterSearch();
         }
         break;
-      case 'verify-platforms': verifyPlatforms(12); break;
+      case 'verify-platforms': verifyPlatforms(); break;
       case 'search-time': {
         var sDays = Number(hit.getAttribute('data-days')) || 0;
         if (Number(s.timeWindowDays) === sDays) break;
@@ -4447,6 +4571,7 @@
 
   function boot() {
     loadPersistentState();
+    IndexStore.restore();
     applyPreferences();
     loadTranslationCache();
     requestTranslationStatus();
@@ -4466,6 +4591,17 @@
     syncSearchInput();
     renderSearch();
     loadDiscovery('hot', false);
+    // The index is refreshed once per launch in the background; when it lands the feed is
+    // rebuilt from it, so the first paint does not wait on the network.
+    IndexStore.load().then(function (ok) {
+      if (!ok) return;
+      paintSourceBadge();
+      runtime.feedSource = {};
+      runtime.discoveryMeta = {};
+      runtime.discovery = { hot: null, fresh: null, updated: null, rising: null };
+      if (runtime.view === 'discover') { loadDiscovery(runtime.feedKind || 'hot', false); paintDiscover(); }
+      if (runtime.view === 'search') { refreshSearch(); }
+    });
     runUpdateCheck({ silent: true });
   }
 

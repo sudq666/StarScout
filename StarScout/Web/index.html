@@ -17,7 +17,7 @@
   <div class="st-frame" id="appFrame">
     <aside class="st-side-nav" id="sideNav" aria-label="主导航">
       <div class="st-side-nav-title">
-        <h1 class="st-hero-title st-side-nav-hero">发现 <em>GitHub</em> 上的<br>优质开源应用</h1>
+        <h1 class="st-hero-title st-side-nav-hero">发现</h1>
       </div>
       <button type="button" class="st-side-nav-btn is-on" data-act="nav" data-nav="discover" aria-current="page">
         <span class="st-tab-ico"><svg viewBox="0 0 24 24"><path d="M3.5 11.2 12 4l8.5 7.2v8.3a1 1 0 0 1-1 1h-4.4V14H8.9v6.5H4.5a1 1 0 0 1-1-1z"/></svg></span><span class="st-tab-label">发现</span>
@@ -70,7 +70,8 @@
       </header>
       <section class="st-view is-on" id="viewDiscover" data-view="discover" aria-label="发现">
         <div class="st-hero">
-          <h1 class="st-hero-title">发现 <em>GitHub</em> 上的<br>优质开源应用</h1>
+          <h1 class="st-hero-title">发现</h1>
+          <p class="st-hero-sub">GitHub 上真能装的开源应用</p>
         </div>
         <div id="onboardSlot"></div>
         <div class="st-discover-bar">
@@ -165,10 +166,9 @@
       <div class="st-search-scroll" id="searchScroll">
         <div id="suggestMount"></div>
         <div class="st-filter-stack">
-          <div class="st-filter-group"><h5>类型<span class="st-filter-hint" id="typeHint">最多 3 个</span></h5><div class="st-rail" id="searchTypes" role="group" aria-label="类型筛选"></div></div>
-          <div class="st-filter-group"><h5>时间<span class="st-filter-hint" id="timeHint">天=今日活跃</span></h5><div class="st-rail" id="searchTime" role="group" aria-label="时间筛选"></div><p class="st-filter-note">天：今日活跃按星标 · 周/月：窗口内星速最高 · 年：年内星标最高</p></div>
-          <div class="st-filter-group"><h5>星标</h5><div class="st-rail" id="filterStars" role="group" aria-label="星标筛选"></div></div>
-          <div class="st-filter-group"><h5>平台<span class="st-filter-hint" id="platformHint">先核对安装包</span></h5><div class="st-rail" id="searchPlatforms" role="group" aria-label="平台筛选"></div><p class="st-filter-note">平台只做减法：只从上面几级的结果里挑出真有该平台安装包的，不会另外找一批</p></div>
+          <div class="st-filter-group"><h5>分类<span class="st-filter-hint" id="typeHint">最多 3 个</span></h5><div class="st-rail" id="searchTypes" role="group" aria-label="分类筛选"></div></div>
+          <div class="st-filter-group"><h5>最近发版<span class="st-filter-hint" id="timeHint">不限</span></h5><div class="st-rail" id="searchTime" role="group" aria-label="最近发版筛选"></div></div>
+          <div class="st-filter-group"><h5>平台<span class="st-filter-hint" id="platformHint">只看带安装包的</span></h5><div class="st-rail" id="searchPlatforms" role="group" aria-label="平台筛选"></div></div>
         </div>
         <div class="st-search-tools">
           <div id="queryMeta" class="st-meta-left"></div>
