@@ -799,6 +799,13 @@ html[data-theme="light"] .st-prose pre.st-code { color: #1e293b; background: #f1
   *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; }
 }
 
+/* 窄屏顶栏收紧：来源徽标只留状态圆点，避免把右上角按钮挤出屏幕 */
+@media (max-width: 520px) {
+  .st-source { width: 22px; height: 22px; padding: 0; gap: 0; justify-content: center; }
+  .st-source span { display: none; }
+  .st-top-tools { gap: 2px; }
+}
+
 @media (max-width: 360px) {
   .st-hero-title { font-size: 2.25rem; }
   .st-brand-name { font-size: 18px; }
