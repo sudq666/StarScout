@@ -180,6 +180,45 @@ await test('online result pool is reused for local recomputation', async () => {
   assert.equal(Core.filterSearchPool(pool, { hideSeen: true, seenMap: { 'one/clash': 1 } }).length, 1);
   assert.equal(calls, 0);
 });
+await test('a Chinese scope word fans out into English concept words', () => {
+  const plan = Data.searchPlan('影音');
+  assert.equal(plan.matched, true);
+  assert.ok(plan.terms.indexOf('video') > -1);
+  assert.ok(plan.terms.indexOf('audio') > -1);
+  assert.ok(plan.terms.indexOf('player') > -1);
+  assert.ok(plan.queries.length >= 2 && plan.queries.length <= 4);
+  // Plain English input is not rewritten into something else.
+  assert.equal(Data.searchPlan('ffmpeg').matched, false);
+});
+await test('concept search turns into several real GitHub requests with qualifiers', () => {
+  const built = Core.buildSearchRequests('影音', { windowDays: 7, starMin: 100 });
+  assert.ok(built.requests.length >= 2 && built.requests.length <= 3);
+  assert.match(built.requests[0], /^影音/);
+  built.requests.forEach(expression => {
+    assert.match(expression, /pushed:>=\d{4}-\d{2}-\d{2}/);
+    assert.match(expression, /stars:>=100/);
+  });
+  assert.ok(built.terms.indexOf('media') > -1);
+});
+await test('live concept search merges requests, drops archived, ranks by relevance', async () => {
+  const urls = [];
+  Core.net.fetchImpl = async (url) => {
+    urls.push(decodeURIComponent(url));
+    const now = new Date().toISOString();
+    return jsonResponse({ items: [
+      { full_name: 'acme/video-player', owner: { login: 'acme' }, name: 'video-player', description: 'A media player for video and audio', topics: ['video', 'player'], stargazers_count: 500, language: 'C++', pushed_at: now },
+      { full_name: 'acme/video-old', owner: { login: 'acme' }, name: 'video-old', description: 'archived video thing', stargazers_count: 90000, language: 'Go', archived: true, pushed_at: now },
+      { full_name: 'acme/unrelated', owner: { login: 'acme' }, name: 'unrelated', description: 'an ORM for databases', stargazers_count: 30000, language: 'Go', pushed_at: now }
+    ] });
+  };
+  const list = await Core.searchRepositoriesSmart('影音', 'all', { perPage: 30 });
+  assert.ok(urls.length >= 2);
+  urls.forEach(url => assert.match(url, /search\/repositories\?q=/));
+  const ids = list.map(a => a.id);
+  assert.equal(ids.indexOf('acme/video-old'), -1);          // archived never surfaces
+  assert.equal(ids.indexOf('acme/unrelated'), -1);          // no concept hit, no noise
+  assert.equal(ids[0], 'acme/video-player');               // the real media project wins
+});
 await test('language switch re-queries GitHub with the new language', async () => {
   const urls = [];
   Core.net.fetchImpl = async (url) => { urls.push(url); return jsonResponse({ items: [] }); };
