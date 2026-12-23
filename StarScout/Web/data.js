@@ -1,12 +1,12 @@
 /*
- * StarScout 1.0.3 — clean-room catalogue layer.
+ * StarScout 1.0.4 — clean-room catalogue layer.
  * This file is an original implementation written from the product brief only.
  * It contains no code or data copied from the older web layer or any upstream project.
  */
 (function (globalScope) {
   'use strict';
 
-  var RELEASE = Object.freeze({ version: '1.0.3', build: 3, label: '版本 1.0.3' });
+  var RELEASE = Object.freeze({ version: '1.0.4', build: 4, label: '版本 1.0.4' });
 
   // Time granularity filters shared by discover and search (based on the repo's last push).
   var TIME_WINDOWS = Object.freeze([
@@ -304,6 +304,29 @@
     design: 'design OR whiteboard OR ui-design OR vector OR illustration'
   });
 
+  // Concept words per taxonomy key. GitHub search has no OR operator, so a type
+  // filter fans out into a few single-word queries instead of one combined string.
+  var CATEGORY_TERMS = Object.freeze({
+    network: ['vpn', 'proxy', 'dns', 'tunnel', 'wireguard', 'navigation'],
+    media: ['video', 'audio', 'music', 'player', 'streaming', 'ffmpeg'],
+    tools: ['cli', 'utility', 'automation', 'clipboard', 'screenshot', 'converter'],
+    dev: ['developer-tools', 'package-manager', 'framework', 'sdk', 'compiler', 'ide'],
+    ai: ['llm', 'machine-learning', 'agent', 'inference', 'chatbot', 'openai'],
+    security: ['security', 'encryption', 'password-manager', 'authenticator', 'pentest'],
+    system: ['linux', 'filesystem', 'backup', 'system-monitor', 'dotfiles', 'kernel'],
+    reading: ['ebook', 'reader', 'rss', 'pdf-reader', 'read-it-later', 'epub'],
+    efficiency: ['note-taking', 'todo', 'productivity', 'calendar', 'task-management', 'pkm'],
+    games: ['game', 'game-engine', 'emulator', 'gamedev', 'emulation'],
+    education: ['education', 'tutorial', 'course', 'learning', 'awesome-list'],
+    privacy: ['privacy', 'anonymous', 'adblock', 'anti-tracking', 'tor', 'vault'],
+    design: ['design', 'whiteboard', 'diagram', 'ui-design', 'vector', 'illustration']
+  });
+
+  function categoryTerms(key) {
+    var words = CATEGORY_TERMS[String(key || '')];
+    return Array.isArray(words) ? words.slice() : [];
+  }
+
   function classifyRepository(raw) {
     if (!raw) return 'tools';
     var topics = Array.isArray(raw.topics) ? raw.topics : [];
@@ -336,6 +359,13 @@
     var now = Number(nowMs) || Date.now();
     var pushed = Date.parse(source.pushed_at || source.updated_at || '');
     var hours = isFinite(pushed) ? Math.max(0, Math.floor((now - pushed) / 3600000)) : 0;
+    // Star velocity is the only honest growth signal the public API can give us:
+    // GitHub never exposes "stars gained this week", so we fall back to the average
+    // daily gain since the repository was created.
+    var created = Date.parse(source.created_at || '');
+    var ageDays = isFinite(created) ? Math.max(1, Math.floor((now - created) / 86400000)) : 0;
+    var stars = Number(source.stargazers_count || source.stars || 0);
+    var velocity = ageDays > 0 ? stars / ageDays : 0;
     var description = cleanText(source.description || source.about || '', 260) || '暂无简介';
     var licence = '';
     if (source.license && typeof source.license === 'object') licence = String(source.license.spdx_id || '');
@@ -350,11 +380,14 @@
       category: source.category || classifyRepository(source),
       lang: language,
       langColor: swatchFor(language),
-      stars: Number(source.stargazers_count || source.stars || 0),
+      stars: stars,
       forks: Number(source.forks_count || source.forks || 0),
       issues: Number(source.open_issues_count || source.issues || 0),
       license: licence,
       updatedHours: hours,
+      createdAt: isFinite(created) ? created : 0,
+      ageDays: ageDays,
+      starVelocity: velocity,
       version: String(source.default_branch || source.version || 'main'),
       desc: description,
       about: description,
@@ -381,6 +414,8 @@
     RELEASE: RELEASE,
     TAXONOMY: TAXONOMY,
     CATEGORY_QUERIES: CATEGORY_QUERIES,
+    CATEGORY_TERMS: CATEGORY_TERMS,
+    categoryTerms: categoryTerms,
     TIME_WINDOWS: TIME_WINDOWS,
     STAR_TIERS: STAR_TIERS,
     SYNONYM_GROUPS: SYNONYM_GROUPS,
