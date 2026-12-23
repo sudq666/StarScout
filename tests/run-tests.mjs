@@ -64,9 +64,9 @@ const POOL = [
 
 // ── Catalog layer ────────────────────────────────────────────────────────────────────────────────
 group('catalog');
-await test('release constant is 1.0.7 build 7', () => {
-  assert.equal(Data.RELEASE.version, '1.0.7'); assert.equal(Data.RELEASE.build, 7);
-  assert.match(Data.RELEASE.label, /1\.0\.7/);
+await test('release constant is 1.0.3 build 1', () => {
+  assert.equal(Data.RELEASE.version, '1.0.3'); assert.equal(Data.RELEASE.build, 1);
+  assert.match(Data.RELEASE.label, /1\.0\.3/);
 });
 await test('14 taxonomy chips: 全部 + 13 categories', () => {
   assert.equal(Data.TAXONOMY.length, 14);
@@ -549,6 +549,124 @@ await test('README translation: larger chunks, code blocks untouched, progress r
   // No bridge: every prose chunk keeps its original text, so progress counts chunks that were kept.
   assert.ok(progress.length > 0, 'chunk progress is reported for each prose chunk');
   assert.equal(progress[progress.length - 1][0], progress[0][1], 'final progress equals total');
+});
+
+// ── Progressive README translation (issues 1-4 of the localisation rework) ─────────────────────────
+group('readme localisation');
+function echoTranslation() {
+  const seen = [];
+  Core.net.fetchImpl = async (url) => {
+    const raw = String(url);
+    if (raw.indexOf('translate.googleapis.com') >= 0) {
+      const q = decodeURIComponent(raw.slice(raw.indexOf('&q=') + 3));
+      seen.push(q);
+      return { ok: true, status: 200, json: async () => [[[q, 'en']]] };
+    }
+    throw new Error('unexpected request: ' + raw);
+  };
+  return seen;
+}
+await test('block splitter: rejoining blocks reproduces the source byte for byte', () => {
+  const md = 'a\n\n```js\nx\n\ny\n```\n\nb\n';
+  const blocks = Core.splitReadmeBlocks(md);
+  assert.equal(blocks.join(''), md);
+  assert.equal(blocks.length, 3, 'blank line inside a code fence must not split the block');
+});
+await test('glossary lock: GitHub terms collapse into one fixed Chinese form', () => {
+  const locked = Core.glossaryLock('Pull requests and issues, forks, stars, releases are here.');
+  assert.equal(/pull requests|issues|forks|stars|releases/i.test(locked.text), false, 'terms are hidden from the engine');
+  assert.equal(Core.glossaryUnlock(locked.text, locked.terms), '拉取请求 and 议题, 复刻, 星标, 发行版 are here.');
+});
+await test('glossary unlock tolerates engine-added spaces and unknown tokens', () => {
+  assert.equal(Core.glossaryUnlock('[[ T0 ]] 和 [[T9]]', ['拉取请求']), '拉取请求 和 [[T9]]');
+});
+await test('block cache key is content addressed per repository', () => {
+  assert.equal(Core.readmeBlockCacheKey('a/b', 'hello'), Core.readmeBlockCacheKey('a/b', 'hello'));
+  assert.notEqual(Core.readmeBlockCacheKey('a/b', 'hello'), Core.readmeBlockCacheKey('a/b', 'hello!'));
+  assert.notEqual(Core.readmeBlockCacheKey('a/b', 'hello'), Core.readmeBlockCacheKey('c/d', 'hello'));
+  assert.match(Core.readmeBlockCacheKey('a/b', 'x'), /^blk:a\/b:/);
+});
+await test('progressive translation: first screen first, code untouched, partials reported', async () => {
+  resetNetwork(); Core.resetTranslation();
+  const sent = echoTranslation();
+  const md = '# Project title\n\nFirst paragraph about a notebook app.\n\n```js\nconsole.log(1);\n```\n\nSecond paragraph about a music player.';
+  const seen = [];
+  const out = await Core.translateBlocks(md, {
+    repoId: 'acme/demo',
+    onBlock: (i, text, done, total, partial) => seen.push({ i, done, total, partial })
+  });
+  assert.ok(sent.every(q => q.indexOf('console.log') < 0), 'fenced code is never sent to the engine');
+  assert.equal(seen.length, 3, 'three prose blocks translated');
+  assert.equal(seen[0].total, 3);
+  assert.equal(seen[seen.length - 1].done, 3, 'progress reaches the total');
+  assert.equal(out, md, 'echo engine plus block split keeps every character');
+  const firstPartial = seen[0].partial;
+  assert.ok(firstPartial.indexOf('console.log(1)') >= 0, 'code returns verbatim even in the first partial');
+
+  const before = sent.length;
+  const again = await Core.translateBlocks(md, { repoId: 'acme/demo' });
+  assert.equal(again, out);
+  assert.equal(sent.length, before, 'second pass is served from the block cache');
+});
+await test('repository Chinese README wins without machine translation', async () => {
+  resetNetwork(); Core.resetTranslation();
+  const urls = [];
+  Core.net.fetchImpl = async (url) => {
+    const raw = String(url);
+    urls.push(raw);
+    if (raw.endsWith('/README.zh-CN.md')) return { ok: true, status: 200, text: async () => '# 中文说明', json: async () => ({}) };
+    return { ok: false, status: 404, text: async () => '', json: async () => ({}) };
+  };
+  const zh = await Core.fetchChineseReadme({ owner: 'acme', repo: 'demo', version: 'main' });
+  assert.equal(zh, '# 中文说明');
+  // 4 个最可能的文件名并行探；国家标准写法 README_CN.md 排在最前（实测命中率最高）。
+  assert.equal(urls.length, 6, 'probes the six most likely filenames');
+  assert.match(urls[0], /\/README_CN\.md$/, 'README_CN.md is tried first');
+  assert.ok(urls.some((u) => /\/README\.zh-CN\.md$/.test(u)), 'the canonical zh-CN filename is probed too');
+});
+await test('no Chinese README: probe settles as null and stays cache-friendly', async () => {
+  resetNetwork();
+  Core.net.fetchImpl = async () => ({ ok: false, status: 404, text: async () => '', json: async () => ({}) });
+  assert.equal(await Core.fetchChineseReadme({ owner: 'acme', repo: 'demo', version: 'main' }), null);
+});
+await test('blocked raw host is hedged by a mirror instead of costing a full timeout', async () => {
+  resetNetwork(); Core.resetTranslation();
+  const urls = [];
+  Core.net.readmeMs = 6000;
+  Core.net.fetchImpl = async (url) => {
+    const raw = String(url);
+    urls.push(raw);
+    if (raw.indexOf('https://raw.githubusercontent.com/') === 0) {
+      // 模拟被墙：主源要 5 秒才失败
+      await sleep(5000);
+      throw new Error('blocked');
+    }
+    return { ok: true, status: 200, text: async () => '# Mirrored readme' };
+  };
+  const started = Date.now();
+  const text = await Core.fetchReadmeDocument({ owner: 'acme', repo: 'demo', version: 'main' });
+  const spent = Date.now() - started;
+  assert.equal(text, '# Mirrored readme');
+  assert.ok(spent < 3000, 'mirror answers while the raw source is still hanging, took ' + spent + 'ms');
+  assert.ok(urls.length >= 2, 'a mirror was actually used');
+});
+await test('Chinese README probe gives up within its own budget', async () => {
+  resetNetwork();
+  Core.net.chineseReadmeMs = 250;
+  Core.net.fetchImpl = async () => { await sleep(4000); return { ok: true, status: 200, text: async () => '# 晚到的中文' }; };
+  const started = Date.now();
+  assert.equal(await Core.fetchChineseReadme({ owner: 'acme', repo: 'demo', version: 'main' }), null);
+  assert.ok(Date.now() - started < 1500, 'probe returns null instead of hanging the detail page');
+  Core.net.chineseReadmeMs = 3000;
+});
+await test('one online failure trips the channel instead of timing out on every block', async () => {  resetNetwork(); Core.resetTranslation();
+  let calls = 0;
+  Core.net.fetchImpl = async () => { calls += 1; throw new Error('endpoint blocked'); };
+  const md = '# A\n\nOne para.\n\nTwo para.\n\nThree para.\n\nFour para.\n\nFive para.';
+  await Core.translateBlocks(md, { repoId: 'x/y' });
+  assert.ok(calls > 0, 'online channel is tried once');
+  assert.ok(calls <= 2, 'at most the two widest lanes pay the timeout, got ' + calls);
+  assert.ok(Core.translation.onlineDownUntil > 0, 'channel is marked down for a while');
 });
 
 // ── Native bridge: on-device offline engine only, no remote fallback ────────────────────────────────
