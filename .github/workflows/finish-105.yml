@@ -38,26 +38,41 @@ jobs:
           node --check StarScout/Web/data.js
           node tests/run-tests.mjs
           node tests/static-checks.mjs
+      - name: Stage removals
+        run: |
+          set -x
+          git status --porcelain | head -20
+          ls ci
+          git rm -v ci/p105.b64.0 ci/p105.b64.1 ci/p105.b64.2 ci/p105.b64.3 ci/finish-105.trigger ci/push-probe.trigger .github/workflows/finish-105.yml .github/workflows/push-probe.yml
       - name: Commit source fix
         id: commit
         run: |
-          set -euo pipefail
-          git rm -q ci/p105.b64.0 ci/p105.b64.1 ci/p105.b64.2 ci/p105.b64.3 ci/finish-105.trigger .github/workflows/finish-105.yml
+          set -x
           git add -A
+          git status --porcelain | head -30
           export GIT_AUTHOR_NAME=starscout-ci GIT_AUTHOR_EMAIL=starscout-ci@users.noreply.github.com
           export GIT_COMMITTER_NAME=starscout-ci GIT_COMMITTER_EMAIL=starscout-ci@users.noreply.github.com
-          git commit -q -m "发现页分页口径修复：计数与卡片同源、首屏整页、到底不再留死按钮（1.0.5）"
-          git push origin HEAD:main
+          git commit -m "发现页分页口径修复：计数与卡片同源、首屏整页、到底不再留死按钮（1.0.5）"
+          git rev-parse HEAD
           echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
-      - name: Source log on failure
+      - name: Push source fix
+        run: |
+          set -x
+          git push origin HEAD:main
+      - name: Dump failure log
         if: failure()
         run: |
-          mkdir -p .ci-logs
-          { git status --porcelain || true; git log --oneline -3 || true; git diff --stat || true; } > .ci-logs/source.txt 2>&1
-          git checkout -q -B ci-logs
-          git add -f .ci-logs/source.txt
-          git -c user.name=ci -c user.email=ci@users.noreply.github.com commit -q -m "source log" || true
-          git push -f origin ci-logs || true
+          set +e
+          mkdir -p /tmp/logs
+          { git status --porcelain; git log --oneline -3; git diff --stat; } > /tmp/logs/source.txt 2>&1
+          rm -rf /tmp/logrepo && mkdir -p /tmp/logrepo && cd /tmp/logrepo
+          git init -q .
+          git remote add origin "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git"
+          git checkout -q --orphan ci-logs
+          cp /tmp/logs/source.txt ./source.txt
+          git add source.txt
+          git -c user.name=ci -c user.email=ci@users.noreply.github.com commit -q -m "source log"
+          git push -f origin ci-logs
 
   ios:
     name: Build unsigned IPA
