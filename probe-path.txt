@@ -1,1 +1,0 @@
-StarScout/Web/app.js
