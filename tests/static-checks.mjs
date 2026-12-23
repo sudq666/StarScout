@@ -59,7 +59,7 @@ for (const relative of ['index.html', 'styles.css', 'data.js', 'app.js', 'manife
 check('all manifest icons exist on disk', manifest.icons.every(icon => fs.existsSync(path.join(web, icon.src))));
 
 // 5. Version + feature hooks required by the brief.
-check('release label is 版本 1.0.6', data.includes("label: '版本 1.0.6'"));
+check('release label is 版本 1.0.7', data.includes("label: '版本 1.0.7'"));
 check('no old 1.1.7 version string remains in web code', !['index.html', 'styles.css', 'data.js', 'app.js', 'manifest.json'].some(file => fs.readFileSync(path.join(web, file), 'utf8').includes('1.1.7')));
 const featureHooks = ['ipaCheck', 'translate-detail', 'open-releases', 'mirror-url', 'toggle-fav', 'fav-export', 'fav-import-open', 'recentList', 'settingsMount', 'readme-load', 'toggle-readme', 'raw.githubusercontent.com', 'gh-proxy.com', 'gh.llkk.cc', 'x-safari-https://', 'doubao://', '__STAR_NATIVE__', '__STAR_BRIDGE__', 'starTranslate', 'tr-prepare', 'tr-pack-download', 'tr-pack-dismiss', 'descPackPrompt', '__STAR_NATIVE_TRANSLATION__', 'ss-tr-cache', 'clear-browse-cache', 'clear-recent', 'clear-search-history', 'check-update', 'update-open', 'update-mirror', 'update-dismiss', 'updateSheet'];
 const missingHooks = featureHooks.filter(token => !(js.includes(token) || index.includes(token)));
@@ -83,6 +83,16 @@ check('launch greeting carries the 1.0.1 tagline', js.includes('st-launch-welcom
 check('launch greeting folds away on its own after 3s', js.includes('WELCOME_HOLD_MS = 3000') && js.includes('setTimeout(dismissWelcome, WELCOME_HOLD_MS)'));
 check('launch greeting shows on every cold start', js.includes("welcome: 'pending'") && js.includes('mountWelcome();') && !/onboardSlot\.innerHTML = runtime\.onboarded/.test(js));
 
+check('github login is optional and never blocks browsing', js.includes("ghAuth: 'ss-gh-auth'") &&
+  js.includes('Core.ghAuth = (function ()') && js.includes("if (kind === 'starred') return loadStarredDiscovery(force);"));
+check('token is only attached to api.github.com, never to mirrors', js.includes("String(target).indexOf('https://api.github.com/') === 0") &&
+  js.includes("headers.Authorization = 'Bearer ' + token"));
+check('settings exposes login, token page and logout', js.includes('data-act="gh-login-open"') &&
+  js.includes('data-act="gh-login-submit"') && js.includes('data-act="gh-logout"') && js.includes('GH_TOKEN_URL'));
+check('my-star board is logged-in only', index.includes('data-kind="starred"') && index.includes('hidden>我的 Star') &&
+  js.includes('btn.hidden = !signedIn'));
+check('detail star action exists for signed-in users', js.includes('detailStarRowHtml') && js.includes('data-act="toggle-star"') &&
+  js.includes('Core.ghAuth.setStar'));
 const failed = checks.filter(c => !c.ok).length;
 const report = { generatedAt: new Date().toISOString(), total: checks.length, passed: checks.length - failed, failed, checks };
 fs.writeFileSync(path.join(here, 'static-results.json'), JSON.stringify(report, null, 2) + '\n', 'utf8');

@@ -938,3 +938,27 @@ html[data-theme="light"] .st-prose pre.st-code { color: #1e293b; background: #f1
 /* Platform chips wrap instead of scrolling: all five platforms stay visible in the drawer. */
 #searchPlatforms { flex-wrap: wrap; overflow: visible; row-gap: 8px; }
 
+
+/* ── GitHub 账号（可选登录）────────────────────────────────────────────────────────── */
+.st-segment [data-kind="starred"] { white-space: nowrap; }
+.st-auth-card { padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; }
+.st-auth-me { display: flex; align-items: center; gap: 12px; }
+.st-auth-avatar { width: 40px; height: 40px; border-radius: 50%; object-fit: cover; border: 1px solid var(--line); flex: none; }
+.st-auth-avatar-fallback { display: flex; align-items: center; justify-content: center; background: var(--accent-soft); color: var(--accent-deep); font-weight: 700; }
+.st-auth-id { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.st-auth-id strong { font-size: .98rem; }
+.st-auth-id span { color: var(--faint); font-size: .8rem; }
+.st-auth-note { margin: 0; color: var(--muted); font-size: .82rem; line-height: 1.5; }
+.st-auth-step { margin: 0; color: var(--muted); font-size: .84rem; line-height: 1.55; }
+.st-auth-wide { width: 100%; }
+.st-auth-input {
+  width: 100%; height: 44px; padding: 0 12px; border-radius: 13px;
+  border: 1px solid var(--line); background: var(--card-2); color: var(--ink);
+  font-size: .92rem; letter-spacing: .02em;
+}
+.st-auth-actions { display: flex; gap: 8px; align-items: center; }
+.st-auth-actions .st-btn-tint { height: 42px; }
+.st-auth-fine { margin: 0; color: var(--faint); font-size: .74rem; line-height: 1.5; }
+.st-detail-star-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 12px; }
+.st-star-action.is-on { border-color: var(--accent); color: var(--accent-deep); background: var(--accent-soft); }
+.st-star-hint { color: var(--faint); font-size: .78rem; }

@@ -22,7 +22,7 @@
     tags: 'ss-tags', ipaResults: 'ss-ipa-res', releaseCounts: 'ss-rel-count', platformResults: 'ss-platform-res', searchStats: 'ss-search-stats',
     releasesCache: 'ss-releases-cache', readmeCache: 'ss-readme-cache', onboarded: 'ss-onboarded',
     mirror: 'ss-mirror', favoriteLastCheck: 'ss-fav-lastcheck', searched: 'ss-searched',
-    searchFilters: 'ss-search-filters', feedFilters: 'ss-feed-filters',
+    searchFilters: 'ss-search-filters', feedFilters: 'ss-feed-filters', ghAuth: 'ss-gh-auth',
     trCache: 'ss-tr-cache', updateCache: 'ss-update-cache', updateDismissed: 'ss-update-dismissed'
   });
 
@@ -487,7 +487,11 @@
   }
 
   function attemptGitHub(target) {
-    return fetchWithTimeout(target, { method: 'GET', headers: { Accept: 'application/vnd.github+json' }, cache: 'no-store' }, Core.net.githubMs)
+    var headers = { Accept: 'application/vnd.github+json' };
+    // 只在直连 api.github.com 时带令牌：镜像域名是第三方中转，令牌不能外泄。
+    var token = (typeof Core.ghAuth !== 'undefined' && Core.ghAuth) ? Core.ghAuth.token() : '';
+    if (token && String(target).indexOf('https://api.github.com/') === 0) headers.Authorization = 'Bearer ' + token;
+    return fetchWithTimeout(target, { method: 'GET', headers: headers, cache: 'no-store' }, Core.net.githubMs)
       .then(function (res) {
         var status = Number(res && res.status) || 0;
         if (responseIsOk(res)) {
@@ -534,6 +538,118 @@
       return chain;
     });
   };
+
+  // ── GitHub 账号（可选）────────────────────────────────────────────────────────────────
+  // 浏览永远不需要登录。登录只是给自己加便利：请求配额 60 → 5000 次/小时、发现页多一个
+  // 「我的 Star」、详情页可一键 Star。WebView 内跑不了 OAuth 设备流（github.com 的令牌端点
+  // 不返回 CORS 头），所以走一次性访问令牌：用户在自己账号下生成，粘进设置页即可。
+  var GH_API = 'https://api.github.com';
+  var GH_TOKEN_URL = 'https://github.com/settings/tokens/new?scopes=read%3Auser%2Cpublic_repo&description=StarScout';
+
+  Core.ghAuth = (function () {
+    var KEY = STORAGE_KEYS.ghAuth;
+    var cache = null;
+    var loaded = false;
+
+    function profile() {
+      if (!loaded) {
+        loaded = true;
+        var raw = readJson(KEY, null);
+        cache = (raw && typeof raw.token === 'string' && raw.token) ? raw : null;
+      }
+      return cache;
+    }
+    function write(next) {
+      cache = next;
+      loaded = true;
+      if (next) writeJson(KEY, next); else removeRaw(KEY);
+      return cache;
+    }
+    function token() { var cur = profile(); return cur ? String(cur.token) : ''; }
+    function authed(url, init) {
+      var opt = Object.assign({}, init || {});
+      opt.headers = Object.assign({ Accept: 'application/vnd.github+json' }, opt.headers || {});
+      if (token()) opt.headers.Authorization = 'Bearer ' + token();
+      return fetchWithTimeout(url, opt, Core.net.githubMs);
+    }
+    function codeOf(res) { return Number(res && res.status) || 0; }
+
+    function login(raw) {
+      var clean = String(raw || '').trim();
+      if (!/^[A-Za-z0-9_]{20,}$/.test(clean)) return Promise.reject(new Error('令牌格式不对，应形如 ghp_ 开头的长串'));
+      return fetchWithTimeout(GH_API + '/user', {
+        headers: { Accept: 'application/vnd.github+json', Authorization: 'Bearer ' + clean },
+        cache: 'no-store'
+      }, Core.net.githubMs).then(function (res) {
+        var code = codeOf(res);
+        if (code === 401) throw new Error('令牌无效或已被撤销');
+        if (!responseIsOk(res)) throw new Error('校验令牌失败（HTTP ' + code + '）');
+        return readJsonResponse(res).then(function (user) {
+          return write({
+            token: clean,
+            login: String((user && user.login) || ''),
+            name: String((user && (user.name || user.login)) || ''),
+            avatar: String((user && user.avatar_url) || ''),
+            at: Core.net.now()
+          });
+        });
+      });
+    }
+
+    function logout() { write(null); return true; }
+
+    // 详情页的 Star 状态：204 = 已 Star，404 = 未 Star。任何网络异常都当作「未知/未 Star」。
+    function starred(repoId) {
+      if (!token()) return Promise.resolve(false);
+      return authed(GH_API + '/user/starred/' + String(repoId), { method: 'GET', cache: 'no-store' }).then(function (res) {
+        return codeOf(res) === 204;
+      }, function () { return false; });
+    }
+
+    function setStar(repoId, on) {
+      if (!token()) return Promise.reject(new Error('请先在设置里登录 GitHub'));
+      return authed(GH_API + '/user/starred/' + String(repoId), {
+        method: on ? 'PUT' : 'DELETE',
+        cache: 'no-store',
+        headers: { 'Content-Length': '0' }
+      }).then(function (res) {
+        var code = codeOf(res);
+        if (code === 204 || code === 200 || code === 304) return true;
+        throw new Error('Star 操作失败（HTTP ' + code + '）');
+      });
+    }
+
+    function myStarred(limit) {
+      if (!token()) return Promise.reject(new Error('请先在设置里登录 GitHub'));
+      var want = Math.min(300, Math.max(30, Number(limit) || 100));
+      var pages = Math.ceil(want / 100);
+      var rows = [];
+      function step(page) {
+        if (page > pages) return Promise.resolve(rows);
+        return authed(GH_API + '/user/starred?per_page=100&page=' + page + '&sort=updated&direction=desc', { cache: 'no-store' }).then(function (res) {
+          if (!responseIsOk(res)) throw new Error('读取「我的 Star」失败（HTTP ' + codeOf(res) + '）');
+          return readJsonResponse(res).then(function (list) {
+            var arr = Array.isArray(list) ? list : [];
+            arr.forEach(function (row) { if (row && row.full_name) rows.push(row); });
+            if (arr.length < 100) return rows;
+            return step(page + 1);
+          });
+        });
+      }
+      return step(1);
+    }
+
+    return {
+      profile: profile,
+      token: token,
+      login: login,
+      logout: logout,
+      starred: starred,
+      setStar: setStar,
+      myStarred: myStarred,
+      tokenUrl: GH_TOKEN_URL
+    };
+  })();
 
   Core.apiRepo = function (repoId) {
     return Core.requestGitHub('https://api.github.com/repos/' + String(repoId));
@@ -2223,7 +2339,8 @@
     theme: 'dark', accent: 'blue', font: 'normal', layout: 'list',
     autoReadme: true, autoCheckFavorites: false,
     feedKind: 'hot', discoverCategory: 'all', feedLoading: {}, feedTickets: {}, feedSource: {},
-    discovery: { hot: null, fresh: null, updated: null, rising: null },
+    discovery: { hot: null, fresh: null, updated: null, rising: null, starred: null },
+    authForm: false, authBusy: false, starBusy: false,
     discoveryMeta: {}, feedMoreLoading: {}, filterTarget: 'search', feedShown: {},
     feedFilter: { windowDays: 0, starMin: 0 },
     categoryFallback: {},
@@ -2234,7 +2351,7 @@
     releasesCache: {}, readmeCache: {}, searchStats: { total: 0, items: [] }, searched: [],
     releasePending: new Map(),
     update: { checking: false, result: null, dismissedDay: '' },
-    detail: { token: 0, app: null, releases: null, releasesLoaded: false, releasesError: null, readme: '', readmeState: 'idle', translated: false, translating: false, readmeZh: null, repoZh: null, zhFromRepo: false, repoZhPromise: null, renderTimer: 0, descZh: null, installReport: null, readmeExpanded: false, readmePromise: null, packPrompt: false },
+    detail: { token: 0, app: null, starred: {}, releases: null, releasesLoaded: false, releasesError: null, readme: '', readmeState: 'idle', translated: false, translating: false, readmeZh: null, repoZh: null, zhFromRepo: false, repoZhPromise: null, renderTimer: 0, descZh: null, installReport: null, readmeExpanded: false, readmePromise: null, packPrompt: false },
     toastTimer: null,
     welcome: 'pending', welcomeTimer: 0
   };
@@ -2661,14 +2778,59 @@
     return list;
   }
 
-  function discoveryFilterOptions() {
-    return {
+  function resetStarredFeed() {
+    runtime.discovery.starred = null;
+    runtime.discoveryMeta.starred = null;
+    runtime.feedShown.starred = FEED_PAGE_SIZE;
+  }
+
+  // 「我的 Star」：登录后才有。直接读用户的 starred 列表，按仓库更新时间倒序，和 GitHub 页面一致。
+  function loadStarredDiscovery(force) {
+    var kind = 'starred';
+    if (runtime.discovery[kind] && !force) return Promise.resolve(runtime.discovery[kind]);
+    if (!Core.ghAuth.token()) {
+      runtime.discovery[kind] = [];
+      runtime.discoveryMeta[kind] = { total: 0, page: 1, hasMore: false };
+      runtime.feedLoading[kind] = false;
+      return Promise.resolve([]);
+    }
+    runtime.feedLoading[kind] = true;
+    var ticket = (runtime.feedTickets[kind] || 0) + 1;
+    runtime.feedTickets[kind] = ticket;
+    if (runtime.view === 'discover' && runtime.feedKind === kind) paintDiscover();
+    return Core.ghAuth.myStarred(100).then(function (rows) {
+      if (runtime.feedTickets[kind] !== ticket) return runtime.discovery[kind] || [];
+      var now = Core.net.now();
+      var apps = (rows || []).map(function (raw) { return Catalog.toApplicationRecord(raw, now); })
+        .filter(function (app) { return !!(app && app.id); });
+      apps = dedupeRecords(apps);
+      runtime.discovery[kind] = apps;
+      runtime.discoveryMeta[kind] = { total: apps.length, page: 1, hasMore: false };
+      runtime.feedSource[kind] = 'live';
+      apps.forEach(function (app) { runtime.known.set(app.id, app); });
+      runtime.feedLoading[kind] = false;
+      if (runtime.view === 'discover') { paintSourceBadge(); paintDiscover(); }
+      return apps;
+    }, function (err) {
+      if (runtime.feedTickets[kind] !== ticket) return runtime.discovery[kind] || [];
+      runtime.discovery[kind] = [];
+      runtime.discoveryMeta[kind] = { total: 0, page: 1, hasMore: false };
+      runtime.feedSource[kind] = 'live';
+      runtime.feedLoading[kind] = false;
+      if (runtime.view === 'discover') paintDiscover();
+      showToast(String((err && err.message) || '读取「我的 Star」失败，稍后再试'));
+      return [];
+    });
+  }
+
+  function discoveryFilterOptions() {    return {
       starMin: Number(runtime.feedFilter.starMin) > 0 ? Number(runtime.feedFilter.starMin) : 0,
       windowDays: Number(runtime.feedFilter.windowDays) || 0
     };
   }
 
   function loadDiscovery(kind, force) {
+    if (kind === 'starred') return loadStarredDiscovery(force);
     if (runtime.discovery[kind] && !force) return Promise.resolve(runtime.discovery[kind]);
     // The published index is the preferred source: every row in it already ships a real
     // installer, so the default feed costs no request and cannot show uninstallable repos.
@@ -2766,6 +2928,8 @@
   }
 
   function discoverPoolFor(kind) {
+    // 「我的 Star」是用户自己的清单，不能拿热门榜单顶上，否则等于谎报。
+    if (kind === 'starred') return (runtime.discovery.starred || []).slice();
     var ordered = kind === 'fresh' ? ['fresh', 'hot'] : (kind === 'updated' ? ['updated', 'hot'] : [kind, 'hot']);
     for (var i = 0; i < ordered.length; i += 1) {
       var pool = runtime.discovery[ordered[i]];
@@ -2776,6 +2940,8 @@
 
   // The full catalogue when the index is loaded; otherwise only the pools already fetched.
   function discoverIndexBacked() {
+    // 「我的 Star」不在索引里，永远走在线那一支。
+    if (runtime.feedKind === 'starred') return false;
     return (typeof IndexStore !== 'undefined' && IndexStore && IndexStore.ready && IndexStore.ready());
   }
 
@@ -2802,7 +2968,8 @@
           if (passes(app)) pool.push(app);
         });
       }
-      pool = Core.feedSelect(dedupeRecords(pool), kind);
+      // 「我的 Star」沿用仓库更新时间排序（与 GitHub 的 sort=updated 一致），其余榜单照旧。
+      pool = Core.feedSelect(dedupeRecords(pool), kind === 'starred' ? 'updated' : kind);
       var more = !!(runtime.discoveryMeta[kind] && runtime.discoveryMeta[kind].hasMore);
       return { apps: pool, total: pool.length, shown: pool.length, hasMore: more, perPage: FEED_PAGE_SIZE };
     }
@@ -2928,7 +3095,14 @@
 
     var segment = byId('feedSegment');
     if (segment) {
+      var signedIn = !!Core.ghAuth.token();
       Array.prototype.forEach.call(segment.querySelectorAll('[data-kind]'), function (btn) {
+        var isStarredTab = btn.getAttribute('data-kind') === 'starred';
+        if (isStarredTab) {
+          // 「我的 Star」是登录后的附加榜单：未登录时整格收起，别让主榜单挤成五格。
+          btn.hidden = !signedIn;
+          if (!signedIn) { btn.classList.remove('is-on'); return; }
+        }
         var on = btn.getAttribute('data-kind') === runtime.feedKind;
         btn.classList.toggle('is-on', on);
         btn.setAttribute('aria-pressed', String(on));
@@ -2961,6 +3135,14 @@
     var apps = list.apps;
     var moreHost = byId('feedMore');
     if (!apps.length) {
+      if (runtime.feedKind === 'starred') {
+        // 未登录时这一格本来就是收起的；真出现空列表只可能是登录了但没 Star 过。
+        feed.innerHTML = Core.ghAuth.token()
+          ? emptyStateHtml('⭐', '你还没 Star 过仓库', '在 GitHub 上点过 Star 的项目会按更新时间出现在这里。')
+          : emptyStateHtml('⭐', '登录后可查看「我的 Star」', '到设置里登录 GitHub，就能在这里看到自己 Star 过的项目。');
+        if (moreHost) moreHost.innerHTML = '';
+        return;
+      }
       ensureCategoryFallback();
       feed.innerHTML = emptyStateHtml('🛰️', '这个筛选下暂时没有内容', '换一个时间档或分类试试。');
       if (moreHost) moreHost.innerHTML = '';
@@ -3623,6 +3805,66 @@
     return placeholder;
   }
 
+  // 详情页的 Star 只在登录后出现：未登录时整行不占位，页面观感和以前一致。
+  function detailStarRowHtml(app) {
+    if (!Core.ghAuth.token()) return '';
+    var on = !!(runtime.detail.starred && app && runtime.detail.starred[app.id]);
+    var busy = !!runtime.starBusy;
+    return '<div class="st-detail-star-row">' +
+      '<button type="button" class="st-btn st-btn-pill st-star-action' + (on ? ' is-on' : '') + '" data-act="toggle-star" data-id="' + safeIdAttr(app.id) + '" aria-pressed="' + on + '"' + (busy ? ' disabled' : '') + '>' +
+        (on ? '★ 已 Star' : '☆ Star 这个项目') +
+      '</button>' +
+      '<span class="st-star-hint">' + (on ? '已在你 GitHub 账号的 Star 列表里' : '用你的 GitHub 账号收藏它') + '</span>' +
+    '</div>';
+  }
+
+  // 打开详情后异步确认 Star 状态（204 / 404），只刷新这一行，不动整页。
+  function refreshDetailStar(app) {
+    if (!app || !Core.ghAuth.token()) return;
+    var id = app.id;
+    Core.ghAuth.starred(id).then(function (on) {
+      if (!runtime.detail || !runtime.detail.app || runtime.detail.app.id !== id) return;
+      runtime.detail.starred = runtime.detail.starred || {};
+      runtime.detail.starred[id] = on;
+      var row = document.querySelector('.st-detail-star-row');
+      if (row) {
+        var btn = row.querySelector('[data-act="toggle-star"]');
+        if (btn) {
+          btn.classList.toggle('is-on', on);
+          btn.setAttribute('aria-pressed', String(on));
+          btn.textContent = on ? '★ 已 Star' : '☆ Star 这个项目';
+        }
+        var hint = row.querySelector('.st-star-hint');
+        if (hint) hint.textContent = on ? '已在你 GitHub 账号的 Star 列表里' : '用你的 GitHub 账号收藏它';
+      }
+    });
+  }
+
+  function toggleDetailStar() {
+    var app = runtime.detail ? runtime.detail.app : null;
+    if (!app) return;
+    if (!Core.ghAuth.token()) { showToast('先在设置里登录 GitHub'); return; }
+    if (runtime.starBusy) return;
+    runtime.detail.starred = runtime.detail.starred || {};
+    var next = !runtime.detail.starred[app.id];
+    runtime.starBusy = true;
+    var row = document.querySelector('.st-detail-star-row');
+    var btn = row ? row.querySelector('[data-act="toggle-star"]') : null;
+    if (btn) btn.disabled = true;
+    Core.ghAuth.setStar(app.id, next).then(function () {
+      runtime.starBusy = false;
+      runtime.detail.starred[app.id] = next;
+      resetStarredFeed();
+      var holder = document.querySelector('.st-detail-star-row');
+      if (holder) holder.outerHTML = detailStarRowHtml(app);
+      showToast(next ? '已 Star，可在「我的 Star」里找到它' : '已取消 Star');
+    }, function (err) {
+      runtime.starBusy = false;
+      if (btn) btn.disabled = false;
+      showToast(String((err && err.message) || 'Star 操作失败'));
+    });
+  }
+
   function detailMarkup(app) {
     var fav = runtime.favorites.has(app.id);
     var stats = [
@@ -3643,6 +3885,7 @@
         '</div>' +
         '<button type="button" class="st-heart st-heart-big' + (fav ? ' is-loved' : '') + '" id="detailHeart" data-act="toggle-fav" data-id="' + safeIdAttr(app.id) + '" aria-label="' + (fav ? '取消收藏' : '收藏') + '" aria-pressed="' + fav + '">' + ICONS.heart + '</button>' +
       '</div>' +
+      detailStarRowHtml(app) +
       '<div id="ipaCheck" class="st-install" aria-live="polite"><div class="st-install-loading"><span class="st-orbit"></span>◌ 正在检测可用平台与安装包…</div></div>' +
       '<p class="st-detail-desc" id="descText">' + escapeHtml(app.desc || '暂无简介') + '</p>' +
       '<div class="st-detail-desc-tools"><button type="button" class="st-btn st-btn-pill" id="detailTranslate" data-act="translate-detail">译为中文</button></div>' +
@@ -3716,6 +3959,7 @@
     sheet.scrollTop = 0;
     openLayer('detailLayer');
     updateDetailFavoriteButton(app.id);
+    refreshDetailStar(app);
     renderReadmeBox();
     // 不管 README 是否命中缓存，都探一次作者自带的中文说明（后台跑，不挡首屏）。
     probeRepoChineseReadme(app, d.token);
@@ -4495,6 +4739,40 @@
     return '<span class="st-tag">检测中</span>';
   }
 
+  function githubAccountCard() {
+    var me = Core.ghAuth.profile();
+    if (me && me.token) {
+      var name = escapeHtml(me.name || me.login || 'GitHub 账号');
+      var avatar = me.avatar
+        ? '<img class="st-auth-avatar" src="' + escapeAttr(me.avatar) + '" alt="" width="40" height="40" referrerpolicy="no-referrer">'
+        : '<span class="st-auth-avatar st-auth-avatar-fallback">' + escapeHtml((me.login || 'G').slice(0, 1).toUpperCase()) + '</span>';
+      return '<div class="st-settings-card st-auth-card">' +
+        '<div class="st-auth-me">' + avatar +
+          '<div class="st-auth-id"><strong>' + name + '</strong><span>@' + escapeHtml(me.login || '') + ' · 已登录</span></div>' +
+        '</div>' +
+        '<p class="st-auth-note">接口配额已提升到 5000 次/小时；发现页多出「我的 Star」，详情页可一键 Star。</p>' +
+        '<button type="button" class="st-btn st-btn-pill" data-act="gh-logout">退出登录</button>' +
+      '</div>';
+    }
+    if (!runtime.authForm) {
+      return '<div class="st-settings-card st-auth-card">' +
+        '<div class="st-setting-row"><div class="st-setting-info"><strong>GitHub 登录（可选）</strong><span>不登录也能正常浏览；登录后配额 60 → 5000 次/小时，并解锁「我的 Star」与一键 Star</span></div>' +
+        '<button type="button" class="st-btn st-btn-pill" data-act="gh-login-open">登录</button></div>' +
+      '</div>';
+    }
+    return '<div class="st-settings-card st-auth-card">' +
+      '<p class="st-auth-step">① 在自己的 GitHub 账号下生成一个只用于 StarScout 的访问令牌（已预选 read:user、public_repo 权限）</p>' +
+      '<button type="button" class="st-btn st-btn-tint st-auth-wide" data-act="open-url" data-url="' + escapeAttr(GH_TOKEN_URL) + '">打开 GitHub 令牌页</button>' +
+      '<p class="st-auth-step">② 复制生成的令牌，粘到下面</p>' +
+      '<input class="st-auth-input" id="ghTokenInput" type="password" placeholder="ghp_… 或 github_pat_…" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="GitHub 访问令牌">' +
+      '<div class="st-auth-actions">' +
+        '<button type="button" class="st-btn st-btn-tint st-btn-grow" data-act="gh-login-submit"' + (runtime.authBusy ? ' disabled' : '') + '>' + (runtime.authBusy ? '校验中…' : '登录') + '</button>' +
+        '<button type="button" class="st-btn st-btn-pill" data-act="gh-login-close">取消</button>' +
+      '</div>' +
+      '<p class="st-auth-fine">令牌只存在本机浏览器存储里，只发往 api.github.com；随时可在这里退出登录清除。</p>' +
+    '</div>';
+  }
+
   function settingsMarkup() {    var sw = function (act, on, label) {
       return '<button type="button" class="st-switch' + (on ? ' is-on' : '') + '" role="switch" aria-checked="' + on + '" aria-label="' + escapeAttr(label) + '" data-act="' + act + '"><span></span></button>';
     };
@@ -4505,6 +4783,8 @@
       return '<button type="button" class="st-font-btn' + (runtime.font === pair[0] ? ' is-on' : '') + '" data-act="settings-font" data-size="' + pair[0] + '" aria-pressed="' + (runtime.font === pair[0]) + '">' + pair[1] + '</button>';
     }).join('');
     return '<div class="st-view-heading"><h1>设置</h1><p>偏好设置与关于</p></div>' +
+      '<h4 class="st-group-label">GitHub 账号</h4>' +
+      githubAccountCard() +
       '<h4 class="st-group-label">外观</h4>' +
       '<div class="st-settings-card">' +
         '<div class="st-setting-row"><div class="st-setting-info"><strong>深色模式</strong><span>在深色与浅色主题之间切换</span></div>' + sw('toggle-theme', runtime.theme === 'dark', '深色模式') + '</div>' +
@@ -5035,8 +5315,46 @@
         break;
       }
       case 'tr-clear-cache': clearTranslationCache(); break;
-      case 'settings-accent': chooseAccent(hit.getAttribute('data-accent')); break;
-      case 'settings-font': chooseFont(hit.getAttribute('data-size')); break;
+      case 'gh-login-open':
+        runtime.authForm = true; renderSettings();
+        break;
+      case 'gh-login-close':
+        runtime.authForm = false; renderSettings();
+        break;
+      case 'gh-login-submit': {
+        var tokenField = byId('ghTokenInput');
+        var tokenValue = tokenField ? tokenField.value : '';
+        if (!String(tokenValue || '').trim()) { showToast('先把令牌粘进来'); break; }
+        runtime.authBusy = true; renderSettings();
+        Core.ghAuth.login(tokenValue).then(function (me) {
+          runtime.authBusy = false; runtime.authForm = false;
+          resetStarredFeed();
+          renderSettings();
+          showToast('已登录 @' + String((me && me.login) || 'GitHub'));
+          if (runtime.feedKind === 'starred') refreshFeed();
+          paintDiscover();
+        }, function (err) {
+          runtime.authBusy = false; renderSettings();
+          var again = byId('ghTokenInput');
+          if (again) again.value = tokenValue;
+          showToast(String((err && err.message) || '登录失败，请检查令牌'));
+        });
+        break;
+      }
+      case 'gh-logout':
+        Core.ghAuth.logout();
+        runtime.authForm = false;
+        resetStarredFeed();
+        if (runtime.feedKind === 'starred') {
+          runtime.feedKind = 'hot';
+          runtime.feedShown.hot = FEED_PAGE_SIZE;
+        }
+        renderSettings();
+        paintDiscover();
+        showToast('已退出登录，浏览不受影响');
+        break;
+      case 'toggle-star': toggleDetailStar(); break;
+      case 'settings-accent': chooseAccent(hit.getAttribute('data-accent')); break;      case 'settings-font': chooseFont(hit.getAttribute('data-size')); break;
       case 'toggle-autoreadme': toggleAutoReadme(); break;
       case 'toggle-autocheck': toggleAutoCheckFavorites(); break;
       default: break;

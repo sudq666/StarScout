@@ -1,13 +1,13 @@
 {
-  "generatedAt": "2026-12-23T23:23:08.668Z",
+  "generatedAt": "2026-12-23T23:43:27.110Z",
   "suite": "StarScout 1.0.1 clean-room Node vm regression",
-  "total": 110,
-  "passed": 110,
+  "total": 114,
+  "passed": 114,
   "failed": 0,
   "results": [
     {
       "group": "catalog",
-      "name": "release constant is 1.0.6 build 4",
+      "name": "release constant is 1.0.7 build 5",
       "ok": true
     },
     {
@@ -553,6 +553,26 @@
     {
       "group": "discover feed",
       "name": "starMin and windowDays narrow the same list the counter reads",
+      "ok": true
+    },
+    {
+      "group": "github auth",
+      "name": "anonymous browsing has no token and no Authorization header",
+      "ok": true
+    },
+    {
+      "group": "github auth",
+      "name": "login rejects a malformed token before any request",
+      "ok": true
+    },
+    {
+      "group": "github auth",
+      "name": "star helpers refuse to run while logged out",
+      "ok": true
+    },
+    {
+      "group": "github auth",
+      "name": "logout clears the stored profile",
       "ok": true
     }
   ]

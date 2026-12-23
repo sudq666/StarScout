@@ -1,7 +1,7 @@
 {
-  "generatedAt": "2026-12-23T23:23:12.059Z",
-  "total": 25,
-  "passed": 25,
+  "generatedAt": "2026-12-23T23:43:30.486Z",
+  "total": 30,
+  "passed": 30,
   "failed": 0,
   "checks": [
     {
@@ -57,7 +57,7 @@
     {
       "name": "only local scripts are loaded",
       "ok": true,
-      "detail": "data.js?v=141, app.js?v=141"
+      "detail": "data.js?v=142, app.js?v=142"
     },
     {
       "name": "only local stylesheet is loaded",
@@ -75,7 +75,7 @@
       "detail": ""
     },
     {
-      "name": "release label is 版本 1.0.6",
+      "name": "release label is 版本 1.0.7",
       "ok": true,
       "detail": ""
     },
@@ -126,6 +126,31 @@
     },
     {
       "name": "launch greeting shows on every cold start",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "github login is optional and never blocks browsing",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "token is only attached to api.github.com, never to mirrors",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "settings exposes login, token page and logout",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "my-star board is logged-in only",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "detail star action exists for signed-in users",
       "ok": true,
       "detail": ""
     }

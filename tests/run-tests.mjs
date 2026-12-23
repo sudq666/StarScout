@@ -64,9 +64,9 @@ const POOL = [
 
 // ── Catalog layer ────────────────────────────────────────────────────────────────────────────────
 group('catalog');
-await test('release constant is 1.0.6 build 4', () => {
-  assert.equal(Data.RELEASE.version, '1.0.6'); assert.equal(Data.RELEASE.build, 4);
-  assert.match(Data.RELEASE.label, /1\.0\.6/);
+await test('release constant is 1.0.7 build 5', () => {
+  assert.equal(Data.RELEASE.version, '1.0.7'); assert.equal(Data.RELEASE.build, 5);
+  assert.match(Data.RELEASE.label, /1\.0\.7/);
 });
 await test('14 taxonomy chips: 全部 + 13 categories', () => {
   assert.equal(Data.TAXONOMY.length, 14);
@@ -1152,6 +1152,28 @@ await test('starMin and windowDays narrow the same list the counter reads', () =
   assert.equal(Core.feedWindow(Core.feedSelect(rows, 'hot', { starMin: 500 }), 30).total, 2);
   assert.equal(Core.feedWindow(Core.feedSelect(rows, 'hot', { windowDays: 30 }), 30).total, 2);
   assert.equal(Core.feedWindow(Core.feedSelect(rows, 'hot', { starMin: 500, windowDays: 30 }), 30).total, 1);
+});
+
+// ── GitHub 账号（可选登录）────────────────────────────────────────────────────────────────────────
+group('github auth');
+await test('anonymous browsing has no token and no Authorization header', () => {
+  assert.equal(typeof Core.ghAuth, 'object');
+  assert.equal(Core.ghAuth.token(), '');
+  assert.equal(Core.ghAuth.profile(), null);
+  assert.match(Core.ghAuth.tokenUrl, /settings\/tokens\/new\?scopes=read%3Auser%2Cpublic_repo/);
+});
+await test('login rejects a malformed token before any request', async () => {
+  await assert.rejects(() => Core.ghAuth.login('short'), /令牌格式/);
+  await assert.rejects(() => Core.ghAuth.login('   '), /令牌格式/);
+});
+await test('star helpers refuse to run while logged out', async () => {
+  await assert.rejects(() => Core.ghAuth.setStar('a/b', true), /登录/);
+  await assert.rejects(() => Core.ghAuth.myStarred(100), /登录/);
+  assert.equal(await Core.ghAuth.starred('a/b'), false);
+});
+await test('logout clears the stored profile', () => {
+  Core.ghAuth.logout();
+  assert.equal(Core.ghAuth.profile(), null);
 });
 
 // ── Summary ──────────────────────────────────────────────────────────────────────────────────────
