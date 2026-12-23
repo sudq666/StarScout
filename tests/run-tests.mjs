@@ -64,9 +64,9 @@ const POOL = [
 
 // ── Catalog layer ────────────────────────────────────────────────────────────────────────────────
 group('catalog');
-await test('release constant is 1.0.4 build 4', () => {
-  assert.equal(Data.RELEASE.version, '1.0.4'); assert.equal(Data.RELEASE.build, 4);
-  assert.match(Data.RELEASE.label, /1\.0\.4/);
+await test('release constant is 1.0.5 build 5', () => {
+  assert.equal(Data.RELEASE.version, '1.0.5'); assert.equal(Data.RELEASE.build, 5);
+  assert.match(Data.RELEASE.label, /1\.0\.5/);
 });
 await test('14 taxonomy chips: 全部 + 13 categories', () => {
   assert.equal(Data.TAXONOMY.length, 14);
@@ -137,27 +137,31 @@ await test('sort chip toggles off back to default stars', () => {
   assert.equal(Core.nextSortKey('name', 'name'), 'stars');
   assert.equal(Core.nextSortKey('updated', 'stars'), 'stars');
 });
-await test('platform filter: persisted report wins over metadata heuristics', () => {
+await test('platform filter: only a verified release report keeps a row', () => {
   const pool = [
     { id: 'a/one', name: 'one', desc: 'Android launcher', category: 'tools' },
     { id: 'b/two', name: 'two', desc: 'Linux shell', category: 'tools' }
   ];
   const platformMap = { 'a/one': { ios: 1, android: 0, macos: 0, windows: 0, linux: 0 } };
   assert.deepEqual(Core.filterSearchPool(pool, { platform: 'ios', platformMap }).map(x => x.id), ['a/one']);
-  assert.deepEqual(Core.filterSearchPool(pool, { platform: 'linux', platformMap }).map(x => x.id), ['b/two']);
+  // No verified linux package: a "Linux shell" description is not a package and must not pass.
+  assert.deepEqual(Core.filterSearchPool(pool, { platform: 'linux', platformMap }).map(x => x.id), []);
 });
-await test('platform filter: keyword heuristics fall back when no report, multi-select is OR', () => {
+await test('platform filter: keyword guesses never qualify, multi-select is OR', () => {
   const pool = [
     { id: 'c/three', name: 'three', desc: 'A Windows desktop client', category: 'tools' },
     { id: 'd/four', name: 'four', desc: 'Cross-platform toolkit', category: 'tools' },
     { id: 'e/five', name: 'five', desc: 'An iOS reader', category: 'reading' }
   ];
-  assert.deepEqual(Core.filterSearchPool(pool, { platform: 'windows' }).map(x => x.id), ['c/three']);
-  // Picking two platforms keeps anything that ships for either of them.
-  assert.deepEqual(Core.filterSearchPool(pool, { platforms: ['windows', 'ios'] }).map(x => x.id).sort(), ['c/three', 'e/five']);
-  // Exact mode never trusts the keyword guess: unchecked rows drop out instead of guessing.
+  // Descriptions mentioning a platform are not installers.
+  assert.deepEqual(Core.filterSearchPool(pool, { platform: 'windows' }).map(x => x.id), []);
+  assert.deepEqual(Core.filterSearchPool(pool, { platforms: ['windows', 'ios'] }).map(x => x.id), []);
+  // Verified rows only, and picking two platforms keeps anything that ships for either.
+  const platformMap = { 'c/three': { windows: 1 }, 'e/five': { ios: 1 }, 'd/four': { windows: 1, ios: 1 } };
+  assert.deepEqual(Core.filterSearchPool(pool, { platforms: ['ios'], platformMap }).map(x => x.id).sort(), ['d/four', 'e/five']);
+  assert.deepEqual(Core.filterSearchPool(pool, { platforms: ['windows', 'ios'], platformMap }).map(x => x.id).sort(), ['c/three', 'd/four', 'e/five']);
+  // Unchecked rows drop out instead of showing up as a maybe.
   assert.deepEqual(Core.filterSearchPool(pool, { platforms: ['windows'], platformMode: 'verified' }).map(x => x.id), []);
-  assert.deepEqual(Core.filterSearchPool(pool, { platforms: ['windows'], platformMode: 'verified', platformMap: { 'd/four': { windows: 1 } } }).map(x => x.id), ['d/four']);
 });
 await test('star velocity is stars per day since the repo was created', () => {
   const created = new Date(Date.now() - 100 * 86400000).toISOString();
