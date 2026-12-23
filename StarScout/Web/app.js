@@ -200,7 +200,7 @@
     var selected = normaliseCategories(opts.categories);
     var selectedSet = new Set(selected);
     var language = String(opts.language || 'all');
-    var sortKey = opts.sortKey === 'updated' || opts.sortKey === 'name' ? opts.sortKey : 'stars';
+    var sortKey = opts.sortKey === 'updated' || opts.sortKey === 'name' ? opts.sortKey : (opts.sortKey === 'relevance' ? 'relevance' : 'stars');
     var seenMap = opts.seenMap || {};
     var ipaMap = opts.ipaMap || {};
     var releaseCountMap = opts.releaseCountMap || {};
@@ -233,7 +233,8 @@
       }
       return true;
     });
-    var comparator = compareApplications(sortKey);
+    // 'relevance' keeps the order produced by Core.rankSearchRecords untouched.
+    var comparator = sortKey === 'relevance' ? function () { return 0; } : compareApplications(sortKey);
     var queryText = String(opts.text || '').trim();
     return filtered.slice().sort(function (a, b) {
       if (queryText) {
@@ -254,11 +255,13 @@
   function searchFiltersAreDefault(box) {
     if (!box) return true;
     var cats = normaliseCategories(box.categories);
+    // The search runtime names the time filter `timeWindowDays`, the sheet uses `windowDays`.
+    var windowDays = Number(box.windowDays != null ? box.windowDays : box.timeWindowDays) || 0;
+    var starMin = Number(box.starMin) || 0;
     return cats.length === 0 && String(box.language || 'all') === 'all' &&
       (!box.platform || box.platform === 'all') &&
-      (!box.windowDays || Number(box.windowDays) === 0) &&
-      (!box.starMin || Number(box.starMin) === 0) &&
-      (!box.sortKey || box.sortKey === 'stars') && !box.requireRelease && !box.requireIpa && !box.hideSeen;
+      windowDays === 0 && starMin === 0 &&
+      (!box.sortKey || box.sortKey === 'stars' || box.sortKey === 'relevance') && !box.requireRelease && !box.requireIpa && !box.hideSeen;
   }
 
   var SEARCH_HISTORY_LIMIT = 10;
@@ -463,13 +466,15 @@
 
   Core.apiSearch = function (query, options) {
     var opt = options || {};
+    // 'best' asks GitHub for its own relevance ranking instead of star counts.
+    var bestMatch = opt.sort === 'best';
     var sort = opt.sort || 'stars';
     var order = opt.order || 'desc';
     var perPage = Math.min(100, Math.max(1, Number(opt.perPage) || 30));
     var page = Math.max(1, Number(opt.page) || 1);
     var url = 'https://api.github.com/search/repositories?q=' + encodeURIComponent(query) +
-      '&sort=' + encodeURIComponent(sort) + '&order=' + encodeURIComponent(order) + '&per_page=' + perPage +
-      (page > 1 ? '&page=' + page : '');
+      (bestMatch ? '' : '&sort=' + encodeURIComponent(sort) + '&order=' + encodeURIComponent(order)) +
+      '&per_page=' + perPage + (page > 1 ? '&page=' + page : '');
     return Core.requestGitHub(url);
   };
 
@@ -657,7 +662,10 @@
     }
     var expression = text;
     if (language && language !== 'all') expression += ' language:"' + String(language).replace(/"/g, '') + '"';
-    return Core.apiSearch(expression, { sort: 'stars', order: 'desc', perPage: opt.perPage || 30, page: opt.page || 1 }).then(function (payload) {
+    // Best match by default: a search engine should not hand back the most-starred
+    // repository that merely mentions the word in its README.
+    var order = opt.sort && opt.sort !== 'best' ? { sort: opt.sort, order: opt.order || 'desc' } : { sort: 'best' };
+    return Core.apiSearch(expression, Object.assign({ perPage: opt.perPage || 30, page: opt.page || 1 }, order)).then(function (payload) {
       var items = payload && Array.isArray(payload.items) ? payload.items : [];
       return items.map(function (raw) { return Catalog.toApplicationRecord(raw, Core.net.now()); });
     });
@@ -675,10 +683,109 @@
   }
 
   /**
-   * Search that stays friendly to non-technical users:
-   * 1. a Chinese keyword is widened to its English aliases (download / player / proxy …);
-   * 2. spelling slips get a light suggestion instead of a dead end;
-   * 3. sparse results are re-queried against name/description/readme before giving up.
+   * Score real GitHub results by how well they answer what the user typed.
+   * A Chinese scope word ("影音") is scored against its English concept words,
+   * so a player / media server / ffmpeg frontend all rank above noise.
+   */
+  Core.rankSearchRecords = function (list, terms, rawText) {
+    var lowered = String(rawText || '').trim().toLowerCase();
+    var words = (terms || []).map(function (t) { return String(t).toLowerCase(); }).filter(Boolean);
+    var scored = [];
+    (list || []).forEach(function (app) {
+      if (!app || !app.id || app.archived) return;
+      var name = String(app.name || '') + ' ' + String(app.repo || '') + ' ' + String(app.id || '');
+      var body = String(app.desc || '') + ' ' + String(app.about || '');
+      var topics = (app.topics || []).join(' ');
+      var hay = (name + ' ' + body + ' ' + topics + ' ' + String(app.lang || '')).toLowerCase();
+      var score = 0;
+      var hits = 0;
+      words.forEach(function (word) {
+        if (!word) return;
+        var weight = word === lowered ? 4 : 3;
+        if (name.toLowerCase().indexOf(word) > -1) { score += weight * 2; hits += 2; }
+        else if (body.toLowerCase().indexOf(word) > -1) { score += weight * 0.6; hits += 1; }
+        if (topics.toLowerCase().indexOf(word) > -1) { score += weight; hits += 1; }
+      });
+      if (!hits) return;
+      // Popularity matters as much as a literal word hit: jellyfin must outrank a
+      // 100-star repo that happens to be named "video".
+      score += 2.2 * Math.log10(Math.max(1, Number(app.stars) || 1));
+      if (Number(app.updatedHours) <= 24 * 60) score += 1.2;             // freshness nudge
+      if (Number(app.updatedHours) <= 24 * 14) score += 0.8;
+      scored.push({ app: app, score: score });
+    });
+    scored.sort(function (a, b) {
+      if (b.score !== a.score) return b.score - a.score;
+      return (Number(b.app.stars) || 0) - (Number(a.app.stars) || 0);
+    });
+    return scored.map(function (item) { return item.app; });
+  };
+
+  // Turn the typed text into the concrete GitHub queries one search spends.
+  // GitHub has no OR, so a Chinese scope word becomes a few parallel queries.
+  Core.buildSearchRequests = function (text, options) {
+    var opt = options || {};
+    var rawText = String(text || '').trim();
+    var qualifiers = '';
+    if (Number(opt.windowDays) > 0) {
+      var edge = new Date(Core.net.now() - Number(opt.windowDays) * 86400000).toISOString().slice(0, 10);
+      qualifiers += ' pushed:>=' + edge;
+    }
+    if (Number(opt.starMin) > 0) qualifiers += ' stars:>=' + Math.floor(Number(opt.starMin));
+    var plan = Catalog.searchPlan(rawText);
+    var requests = [rawText + qualifiers];
+    if (plan.matched) {
+      plan.queries.slice(0, 2).forEach(function (term) {
+        // A concept word matches a huge number of tiny repos; keep the ones that matter.
+        requests.push(term + ' in:name,description,topics' + qualifiers + (Number(opt.starMin) > 0 ? '' : ' stars:>=100'));
+      });
+    }
+    var terms = plan.matched ? plan.terms.slice() : [];
+    terms.push(rawText);
+    return { requests: requests.slice(0, 3), terms: terms, qualified: qualifiers };
+  };
+
+  // Run every request of one page one after another. GitHub's secondary limits punish
+  // bursts, so a 403 / 429 gets a short backoff and up to two retries before we move on.
+  Core.searchMany = function (requests, language, page, perPage, terms, rawText) {
+    var list = Array.isArray(requests) && requests.length ? requests : [String(rawText || '')];
+    var acc = [];
+    var failures = 0;
+    var chain = Promise.resolve();
+    function fetchPage(expression, attempt) {
+      return Core.searchRepositories(expression, language, { perPage: perPage, page: page || 1 }).then(function (records) {
+        return records;
+      }, function (err) {
+        if (attempt < 2 && err && err.kind === 'ratelimit') {
+          return new Promise(function (resolve) { setTimeout(resolve, 2200); }).then(function () {
+            return fetchPage(expression, attempt + 1);
+          });
+        }
+        failures += 1;
+        return [];
+      });
+    }
+    list.forEach(function (expression) {
+      chain = chain.then(function () {
+        return fetchPage(expression, 0).then(function (records) {
+          acc = acc.concat(records);
+        });
+      });
+    });
+    return chain.then(function () {
+      Core.lastSearchPartial = failures > 0;
+      return Core.rankSearchRecords(dedupeRecords(acc), terms, rawText);
+    });
+  };
+
+  /**
+   * Live GitHub search that behaves like a search engine rather than a local filter:
+   * 1. the typed text is always sent to /search/repositories;
+   * 2. a Chinese scope word fans out into its English concept words (a few parallel
+   *    queries, because GitHub has no OR), and results are merged and de-duplicated;
+   * 3. merged results are scored by name / description / topics match, then popularity
+   *    and freshness, with archived repositories dropped;
+   * 4. sparse answers get one wider `in:name,description,readme` pass before giving up.
    */
   Core.searchRepositoriesSmart = function (query, language, options) {
     var opt = options || {};
@@ -686,32 +793,16 @@
     if (!rawText) return Promise.resolve([]);
     var reference = Catalog.parseRepositoryReference(rawText);
     if (reference) return Core.searchRepositories(rawText, language, opt);
-    // Time / star filters become real GitHub qualifiers so the result count means something.
-    var qualifiers = '';
-    if (Number(opt.windowDays) > 0) {
-      var edge = new Date(Core.net.now() - Number(opt.windowDays) * 86400000).toISOString().slice(0, 10);
-      qualifiers += ' pushed:>=' + edge;
-    }
-    if (Number(opt.starMin) > 0) qualifiers += ' stars:>=' + Math.floor(Number(opt.starMin));
-    var aliasInfo = Catalog.expandSearchTerms(rawText);
-    var attempts = [rawText].concat(aliasInfo.aliases.slice(0, 2));
-    var chain = Promise.resolve([]);
-    attempts.forEach(function (term) {
-      chain = chain.then(function (acc) {
-        if (acc.length >= 12) return acc;
-        return Core.searchRepositories(term + qualifiers, language, opt).then(function (list) {
-          return dedupeRecords(acc.concat(list));
-        }, function () { return acc; });
-      });
-    });
-    return chain.then(function (records) {
-      if (records.length >= 6) return records;
-      var wide = rawText + ' in:name,description,readme' + qualifiers;
-      if (language && language !== 'all') wide += ' language:"' + String(language).replace(/"/g, '') + '"';
-      return Core.apiSearch(wide, { sort: 'stars', order: 'desc', perPage: opt.perPage || 30 }).then(function (payload) {
+    var perPage = Math.min(Number(opt.perPage) || 30, 50);
+    var built = Core.buildSearchRequests(rawText, opt);
+    return Core.searchMany(built.requests, language, 1, perPage, built.terms, rawText).then(function (ranked) {
+      if (ranked.length >= 8) return ranked;
+      var wide = rawText + ' in:name,description,readme' + built.qualified;
+      return Core.apiSearch(wide, { perPage: perPage, sort: 'best' }).then(function (payload) {
         var items = payload && Array.isArray(payload.items) ? payload.items : [];
-        return dedupeRecords(records.concat(items.map(function (raw) { return Catalog.toApplicationRecord(raw, Core.net.now()); })));
-      }, function () { return records; });
+        var extra = items.map(function (raw) { return Catalog.toApplicationRecord(raw, Core.net.now()); });
+        return Core.rankSearchRecords(dedupeRecords(ranked.concat(extra)), built.terms, rawText);
+      }, function () { return ranked; });
     });
   };
 
@@ -1624,7 +1715,7 @@
     feedFilter: { windowDays: 0, starMin: 0 },
     categoryFallback: {},
     known: new Map(),
-    search: { query: '', categories: new Set(), language: 'all', sortKey: 'stars', platform: 'all', requireRelease: false, requireIpa: false, hideSeen: false, pool: null, onlineQuery: '', onlineLanguage: 'all', loading: false, ticket: 0, timeWindowDays: 0, starMin: 0, page: 0, total: 0, hasMore: false, moreLoading: false, spell: '' },
+    search: { query: '', categories: new Set(), language: 'all', sortKey: 'relevance', platform: 'all', requireRelease: false, requireIpa: false, hideSeen: false, pool: null, onlineQuery: '', onlineLanguage: 'all', loading: false, ticket: 0, timeWindowDays: 0, starMin: 0, page: 0, total: 0, hasMore: false, moreLoading: false, spell: '', pageQueries: null, searchTerms: null, partial: false },
     favorites: new Set(), favoriteUpdates: new Set(), favChecking: false, hydrated: new Set(),
     recent: [], seen: {}, tags: { seen: {}, latest: {} }, ipaResults: {}, releaseCounts: {}, platformResults: {},
     releasesCache: {}, readmeCache: {}, searchStats: { total: 0, items: [] }, searched: [],
@@ -2111,9 +2202,12 @@
 
   function currentSearchResults() {
     var s = runtime.search;
-    var pool = s.pool !== null ? s.pool : localSearchUniverse();
+    var isLive = s.pool !== null;
+    var pool = isLive ? s.pool : localSearchUniverse();
     return filterSearchPool(pool, {
-      text: s.query, categories: s.categories, language: s.language,
+      // A live pool is already GitHub's answer to the query: re-matching the typed
+      // Chinese word against English repo names would throw the concept results away.
+      text: isLive ? '' : s.query, categories: s.categories, language: s.language,
       sortKey: s.sortKey, requireRelease: s.requireRelease, requireIpa: s.requireIpa,
       hideSeen: s.hideSeen, platform: s.platform, windowDays: s.timeWindowDays, starMin: s.starMin,
       seenMap: runtime.seen, ipaMap: runtime.ipaResults, releaseCountMap: runtime.releaseCounts, platformMap: runtime.platformResults
@@ -2180,8 +2274,6 @@
     if (title) title.textContent = target === 'feed' ? '发现筛选' : '筛选';
     var timeMount = byId('searchTime');
     if (timeMount) timeMount.innerHTML = timeChipsHtml(target === 'feed' ? runtime.feedFilter.windowDays : s.timeWindowDays, 'search-time');
-    var catGroup = byId('filterCatGroup');
-    if (catGroup) catGroup.hidden = target === 'feed';
     var starsMount = byId('filterStars');
     if (starsMount) {
       starsMount.innerHTML = Catalog.STAR_TIERS.map(function (tier) {
@@ -2190,56 +2282,46 @@
           (tier.min === 0 ? '不限' : tier.label) + '</button>';
       }).join('');
     }
-    var platMount = byId('filterPlatforms');
-    if (platMount) {
-      var platformTabs = [['all', '全部'], ['windows', 'Windows'], ['macos', 'macOS'], ['android', 'Android'], ['ios', 'iOS'], ['linux', 'Linux'], ['source', '源码']];
-      platMount.innerHTML = platformTabs.map(function (tab) {
-        var on = s.platform === tab[0];
-        return '<button type="button" class="st-chip' + (on ? ' is-on' : '') + '" data-act="search-platform" data-platform="' + tab[0] + '" aria-pressed="' + on + '">' + tab[1] + '</button>';
-      }).join('');
-    }
+    var extraGroup = byId('filterExtrasGroup');
+    if (extraGroup) extraGroup.hidden = target === 'feed';
     var extraMount = byId('filterExtras');
     if (extraMount) {
       extraMount.innerHTML = '<button type="button" class="st-chip' + (s.hideSeen ? ' is-on' : '') + '" data-act="search-flag" data-flag="seen" aria-pressed="' + s.hideSeen + '">隐藏已看</button>';
     }
-    var adv = byId('filterAdvanced');
-    if (adv) {
-      adv.hidden = target === 'feed';
-      if (target !== 'feed') {
-        var advCount = (s.platform !== 'all' ? 1 : 0) + (s.hideSeen ? 1 : 0);
-        var hint = byId('filterAdvHint');
-        if (hint) hint.textContent = advCount ? '已选 ' + advCount : '';
-        if (advCount) adv.open = true;
-      }
+  }
+
+  // Build the GitHub qualifier string for the current time/star filters (no free text).
+  function filterQualifierQuery() {
+    var s = runtime.search;
+    var parts = [];
+    if (Number(s.timeWindowDays) > 0) {
+      parts.push('pushed:>=' + new Date(Date.now() - Number(s.timeWindowDays) * 86400000).toISOString().slice(0, 10));
     }
+    if (Number(s.starMin) > 0) parts.push('stars:>=' + Math.floor(Number(s.starMin)));
+    return parts.join(' ');
+  }
+
+  // Keyword + qualifiers, used for both the first page and "load more".
+  function searchQueryWithQualifiers(text) {
+    var base = String(text || '').trim();
+    var qual = filterQualifierQuery();
+    return (base + ' ' + qual).trim();
   }
 
   function renderSearch() {
     var s = runtime.search;
-    var catMount = byId('searchCategories');
-    if (catMount) {
-      var allOn = s.categories.size === 0;
-      var html = '<button type="button" class="st-chip' + (allOn ? ' is-on' : '') + '" data-act="search-category" data-key="all" aria-pressed="' + allOn + '">全部</button>';
-      html += Catalog.TAXONOMY.filter(function (c) { return c.key !== 'all'; }).map(function (cat) {
-        var on = s.categories.has(cat.key);
-        return '<button type="button" class="st-chip' + (on ? ' is-on' : '') + '" data-act="search-category" data-key="' + cat.key + '" aria-pressed="' + on + '">' + escapeHtml(cat.label) + '</button>';
-      }).join('');
-      catMount.innerHTML = html;
-    }
     var sortBtn = byId('sortBtn');
     if (sortBtn) {
-      var sortLabel = s.sortKey === 'updated' ? '最近更新' : (s.sortKey === 'name' ? '按名称' : '星标最多');
+      var sortLabel = s.sortKey === 'updated' ? '最近更新' : (s.sortKey === 'name' ? '按名称' : (s.sortKey === 'relevance' ? '相关度' : '星标最多'));
       sortBtn.textContent = '排序 · ' + sortLabel;
-      sortBtn.classList.toggle('is-on', s.sortKey !== 'stars');
+      sortBtn.classList.toggle('is-on', s.sortKey !== 'relevance');
     }
     var filterBtn = byId('searchFilterBtn');
     if (filterBtn) {
       var activeFilters = 0;
-      if (s.platform !== 'all') activeFilters += 1;
       if (Number(s.starMin) > 0) activeFilters += 1;
       if (s.hideSeen) activeFilters += 1;
       if (s.timeWindowDays > 0) activeFilters += 1;
-      if (s.categories.size) activeFilters += 1;
       filterBtn.textContent = activeFilters ? '筛选 · ' + activeFilters : '筛选';
       filterBtn.classList.toggle('is-on', activeFilters > 0);
     }
@@ -2247,20 +2329,18 @@
     var suggestMount = byId('suggestMount');
     if (suggestMount) suggestMount.innerHTML = suggestionHtml();
 
-    var results = currentSearchResults();
+    var results = s.pool !== null ? currentSearchResults() : [];
     var hasQuery = s.query.trim() !== '';
     var hasFilter = !searchFiltersAreDefault(s);
     var toolsRow = document.querySelector('.st-search-tools');
-    if (toolsRow) toolsRow.hidden = !hasQuery && !hasFilter;
+    // Always reachable: filtering without typing is a first-class way in.
+    if (toolsRow) toolsRow.hidden = false;
     var meta = byId('queryMeta');
     if (meta) {
       var text;
       if (s.loading) text = '<span class="st-mini-spin"></span>正在搜索 GitHub…';
-      else if (!hasQuery && !hasFilter) text = '';
-      else {
-        var origin = s.pool !== null ? 'GitHub 实时' : '本地匹配';
-        text = origin + ' · ' + (s.pool !== null ? '已加载 ' + results.length + ' 个' : '共 ' + results.length + ' 个') + (hasFilter ? '（已筛选）' : '');
-      }
+      else if (s.pool === null) text = '';
+      else text = 'GitHub 实时 · 已加载 ' + results.length + ' 个' + (hasFilter ? '（已筛选）' : '') + (s.partial ? ' · 部分结果（GitHub 限流）' : '');
       meta.innerHTML = '<span class="st-meta-text">' + text + '</span>';
     }
     var mount = byId('searchResults');
@@ -2276,9 +2356,9 @@
       return;
     }
     mount.innerHTML = results.map(function (app) { return appCardHtml(app); }).join('');
-    if (moreHost && s.pool !== null && hasQuery) {
+    if (moreHost && s.pool !== null && s.hasMore) {
       if (s.moreLoading) moreHost.innerHTML = '<button type="button" class="st-more-btn" disabled>正在加载…</button>';
-      else if (s.hasMore) moreHost.innerHTML = '<button type="button" class="st-more-btn" data-act="search-more">加载更多</button>';
+      else moreHost.innerHTML = '<button type="button" class="st-more-btn" data-act="search-more">加载更多</button>';
     }
   }
 
@@ -2317,6 +2397,10 @@
     var ticket = s.ticket + 1;
     s.ticket = ticket;
     s.onlineQuery = q;
+    s.pageQuery = searchQueryWithQualifiers(q);
+    var built = Core.buildSearchRequests(q, { windowDays: s.timeWindowDays, starMin: s.starMin });
+    s.pageQueries = built.requests;
+    s.searchTerms = built.terms;
     s.onlineLanguage = language || 'all';
     s.page = 0; s.total = 0; s.hasMore = false; s.moreLoading = false;
     if (shouldRecord) recordSearch(q);
@@ -2334,6 +2418,7 @@
       if (s.ticket !== ticket) return;
       s.pool = records;
       s.loading = false;
+      s.partial = Core.lastSearchPartial === true;
       s.page = 1;
       s.total = records.length;
       s.hasMore = records.length >= 30;
@@ -2345,29 +2430,68 @@
       s.loading = false;
       s.pool = null;
       s.hasMore = false;
-      showToast('GitHub 搜索失败，已显示本地匹配结果');
+      showToast('GitHub 搜索失败，请检查网络后重试');
       if (runtime.view === 'search') renderSearch();
     }
   }
 
+  // Filters such as time/star always hit GitHub live: with no keyword they become a
+  // qualifier-only query (e.g. "pushed:>=2026-12-16 stars:>=1000"), never a local scan.
+  function searchByFiltersOnly() {
+    var s = runtime.search;
+    var qual = filterQualifierQuery();
+    if (String(s.query || '').trim()) { executeOnlineSearch(s.query, s.language, false); return; }
+    if (!qual) {
+      s.ticket += 1;
+      s.pool = null; s.onlineQuery = ''; s.pageQuery = ''; s.loading = false;
+      s.page = 0; s.total = 0; s.hasMore = false; s.moreLoading = false;
+      if (runtime.view === 'search') renderSearch();
+      return;
+    }
+    var ticket = s.ticket + 1;
+    s.ticket = ticket;
+    s.onlineQuery = '';
+    s.pageQuery = qual;
+    s.pageQueries = [qual];
+    s.searchTerms = [];
+    s.page = 0; s.total = 0; s.hasMore = false; s.moreLoading = false;
+    s.loading = true;
+    s.pool = null;
+    if (runtime.view === 'search') renderSearch();
+    Core.searchRepositories(qual, 'all', { perPage: 30, page: 1 }).then(function (records) {
+      if (s.ticket !== ticket) return;
+      s.pool = records;
+      s.loading = false;
+      s.page = 1;
+      s.total = records.length;
+      s.hasMore = records.length >= 30;
+      runtime.source = 'live';
+      records.forEach(function (app) { runtime.known.set(app.id, app); });
+      if (runtime.view === 'search') { paintSourceBadge(); renderSearch(); }
+    }, function () {
+      if (s.ticket !== ticket) return;
+      s.loading = false;
+      s.pool = null;
+      s.hasMore = false;
+      showToast('GitHub 搜索失败，请检查网络后重试');
+      if (runtime.view === 'search') renderSearch();
+    });
+  }
+
   function loadMoreSearch() {
     var s = runtime.search;
-    if (s.moreLoading || !s.hasMore || !s.onlineQuery) return;
+    var queries = s.pageQueries && s.pageQueries.length ? s.pageQueries.slice() : (s.pageQuery ? [s.pageQuery] : []);
+    if (s.moreLoading || !s.hasMore || !queries.length) return;
     s.moreLoading = true;
     renderSearch();
     var nextPage = (Number(s.page) || 1) + 1;
-    var nextQuery = s.onlineQuery;
-    if (Number(s.timeWindowDays) > 0) {
-      nextQuery += ' pushed:>=' + new Date(Date.now() - Number(s.timeWindowDays) * 86400000).toISOString().slice(0, 10);
-    }
-    if (Number(s.starMin) > 0) nextQuery += ' stars:>=' + Math.floor(Number(s.starMin));
-    Core.searchRepositories(nextQuery, s.onlineLanguage, { perPage: 30, page: nextPage }).then(function (records) {
+    Core.searchMany(queries, s.onlineLanguage, nextPage, 30, s.searchTerms || [], s.onlineQuery || '').then(function (records) {
       var existing = s.pool || [];
       var merged = dedupeRecords(existing.concat(records));
       s.pool = merged;
       s.page = nextPage;
       s.total = merged.length;
-      s.hasMore = records.length >= 30;
+      s.hasMore = records.length >= Math.min(30, queries.length * 10) && nextPage < 5;
       s.moreLoading = false;
       records.forEach(function (app) { runtime.known.set(app.id, app); });
       if (runtime.view === 'search') renderSearch();
@@ -3653,8 +3777,7 @@
         s.timeWindowDays = sDays;
         persistFilters();
         renderFilterSheet();
-        if (s.pool !== null && s.onlineQuery) executeOnlineSearch(s.onlineQuery, s.language, false);
-        else renderSearch();
+        searchByFiltersOnly();
         break;
       }
       case 'search-stars': {
@@ -3667,8 +3790,8 @@
         } else {
           s.starMin = Number(s.starMin) === minStars ? 0 : minStars;
           persistFilters();
-          if (s.pool !== null && s.onlineQuery) executeOnlineSearch(s.onlineQuery, s.language, false);
-          else renderSearch();
+          renderFilterSheet();
+          searchByFiltersOnly();
         }
         break;
       }
@@ -3681,35 +3804,24 @@
       case 'mirror-url': fetchViaSelectedMirror(hit.getAttribute('data-url')); break;
       case 'clear-browse-cache': clearBrowseCache(); break;
       case 'clear-recent': clearRecentHistory(); break;
-      case 'search-category':
-        var key = hit.getAttribute('data-key');
-        if (key === 'all') s.categories.clear();
-        else if (s.categories.has(key)) s.categories.delete(key); else s.categories.add(key);
-        renderSearch();
-        break;
       case 'search-language':
         var lang = hit.getAttribute('data-lang');
         if (lang !== s.language) {
           s.language = lang;
-          if (s.pool !== null && s.onlineQuery) executeOnlineSearch(s.onlineQuery, lang, false);
-          else renderSearch();
+          if (s.onlineQuery) executeOnlineSearch(s.onlineQuery, lang, false);
+          else searchByFiltersOnly();
         }
         break;
       case 'cycle-sort': {
-        var order = ['stars', 'updated', 'name'];
+        var order = ['relevance', 'stars', 'updated', 'name'];
         var at = order.indexOf(s.sortKey);
         s.sortKey = order[(at + 1) % order.length];
         renderSearch();
-        showToast('排序：' + (s.sortKey === 'stars' ? '星标最多' : (s.sortKey === 'updated' ? '最近更新' : '按名称')));
+        showToast('排序：' + (s.sortKey === 'relevance' ? '相关度' : (s.sortKey === 'stars' ? '星标最多' : (s.sortKey === 'updated' ? '最近更新' : '按名称'))));
         break;
       }
       case 'search-sort':
         s.sortKey = nextSortKey(s.sortKey, hit.getAttribute('data-sort'));
-        renderSearch();
-        break;
-      case 'search-platform':
-        var plat = hit.getAttribute('data-platform') || 'all';
-        s.platform = s.platform === plat ? 'all' : plat;
         renderSearch();
         break;
       case 'search-flag':
@@ -3727,12 +3839,12 @@
           break;
         }
         var previousLanguage = s.language;
-        s.categories.clear(); s.language = 'all'; s.sortKey = 'stars'; s.platform = 'all';
+        s.categories.clear(); s.language = 'all'; s.sortKey = 'relevance'; s.platform = 'all';
         s.requireRelease = false; s.requireIpa = false; s.hideSeen = false;
         s.timeWindowDays = 0; s.starMin = 0;
         persistFilters();
-        if (s.pool !== null && s.onlineQuery && previousLanguage !== 'all') executeOnlineSearch(s.onlineQuery, 'all', false);
-        else renderSearch();
+        if (previousLanguage !== 'all' && s.onlineQuery) executeOnlineSearch(s.onlineQuery, 'all', false);
+        else searchByFiltersOnly();
         break;
       case 'submit-search':
         var typed = byId('qInput') ? byId('qInput').value.trim() : '';

@@ -26,37 +26,99 @@
 
   // Plain Chinese -> English search aliases. The GitHub index is English-first, so a
   // colloquial Chinese keyword alone finds very little without this bridge.
+  // Concept clusters: a Chinese scope word fans out into the English words that GitHub
+  // projects actually use in their name / description / topics. Each entry is
+  // [中文词, ...英文关键词]. Order inside a group matters: the earlier a word is,
+  // the broader it tends to be, and only the first few are spent on live requests.
   var SYNONYM_GROUPS = Object.freeze([
-    ['下载', 'download', 'downloader'],
-    ['网盘', 'cloud drive', 'cloud-storage', 'netdisk'],
-    ['播放器', 'player', 'video player'],
-    ['音乐', 'music', 'audio'],
-    ['视频', 'video', 'movie'],
-    ['笔记', 'note', 'notes', 'notebook'],
-    ['代理', 'proxy', 'vpn'],
-    ['字幕', 'subtitle', 'subtitles'],
-    ['截图', 'screenshot'],
-    ['编辑器', 'editor'],
-    ['浏览器', 'browser'],
-    ['终端', 'terminal', 'shell'],
-    ['文件', 'file', 'file manager'],
-    ['压缩', 'zip', 'archive'],
-    ['密码', 'password', 'password manager'],
-    ['同步', 'sync'],
-    ['翻译', 'translate', 'translation'],
-    ['聊天', 'chat', 'chatbot'],
-    ['图片', 'image', 'photo'],
-    ['阅读', 'reader', 'ebook'],
-    ['游戏', 'game', 'gaming'],
-    ['输入法', 'input method', 'ime'],
-    ['壁纸', 'wallpaper'],
-    ['监控', 'monitor', 'monitoring'],
-    ['备份', 'backup'],
-    ['清理', 'cleaner', 'cleanup'],
-    ['启动器', 'launcher'],
-    ['种子', 'torrent', 'bittorrent'],
-    ['直播', 'live', 'livestream'],
-    ['弹幕', 'danmaku', 'bullet chat']
+    ['影音', 'video', 'audio', 'media', 'player', 'music', 'stream', 'ffmpeg', 'subtitle', 'podcast'],
+    ['视频', 'video', 'movie', 'film', 'stream', 'ffmpeg', 'video-player'],
+    ['音频', 'audio', 'sound', 'music', 'podcast', 'equalizer'],
+    ['音乐', 'music', 'audio', 'player', 'song', 'spotify'],
+    ['播放器', 'player', 'video-player', 'media-player', 'mpv', 'vlc'],
+    ['字幕', 'subtitle', 'subtitles', 'srt', 'caption'],
+    ['弹幕', 'danmaku', 'bullet-chat', 'barrage'],
+    ['剪辑', 'video-editor', 'editor', 'clip', 'cut', 'timeline', 'premiere'],
+    ['录屏', 'screen-recorder', 'recorder', 'capture', 'obs', 'screen-capture'],
+    ['直播', 'live', 'livestream', 'stream', 'streaming'],
+    ['播客', 'podcast', 'rss', 'radio'],
+    ['下载', 'download', 'downloader', 'aria2', 'magnet', 'torrent'],
+    ['网盘', 'cloud-drive', 'cloud-storage', 'netdisk', 'drive', 'onedrive', 'rclone'],
+    ['种子', 'torrent', 'bittorrent', 'magnet', 'tracker'],
+    ['代理', 'proxy', 'vpn', 'clash', 'v2ray', 'shadowsocks', 'tunnel'],
+    ['翻墙', 'vpn', 'proxy', 'clash', 'shadowsocks', 'tunnel'],
+    ['笔记', 'note', 'notes', 'notebook', 'markdown', 'obsidian', 'knowledge-base'],
+    ['待办', 'todo', 'task', 'gtd', 'checklist'],
+    ['番茄钟', 'pomodoro', 'timer', 'focus'],
+    ['日历', 'calendar', 'schedule', 'ical'],
+    ['邮件', 'mail', 'email', 'imap', 'smtp', 'mail-client'],
+    ['聊天', 'chat', 'chatbot', 'messaging', 'im'],
+    ['阅读', 'reader', 'ebook', 'epub', 'book', 'novel'],
+    ['漫画', 'comic', 'manga', 'manhwa', 'anime'],
+    ['词典', 'dictionary', 'dict', 'vocabulary'],
+    ['翻译', 'translate', 'translation', 'translator', 'deepl'],
+    ['图片', 'image', 'photo', 'picture', 'gallery', 'viewer'],
+    ['修图', 'photo-editor', 'image-editor', 'editor', 'paint', 'pixel'],
+    ['截图', 'screenshot', 'snip', 'capture', 'ocr'],
+    ['壁纸', 'wallpaper', 'background', 'theme'],
+    ['图标', 'icon', 'icons', 'icon-pack', 'theme'],
+    ['主题', 'theme', 'skin', 'dark-mode', 'colorscheme'],
+    ['字体', 'font', 'typeface', 'typography'],
+    ['设计', 'design', 'figma', 'sketch', 'ui', 'ux', 'prototype'],
+    ['动画', 'animation', 'motion', 'lottie', 'svg'],
+    ['3D', '3d', 'blender', 'cad', 'modeling', 'render'],
+    ['游戏', 'game', 'gaming', 'emulator', 'engine', 'pixel-art'],
+    ['模拟器', 'emulator', 'retroarch', 'dosbox', 'console'],
+    ['浏览器', 'browser', 'chromium', 'webkit', 'webview'],
+    ['终端', 'terminal', 'shell', 'ssh', 'console', 'tty'],
+    ['命令行', 'cli', 'command-line', 'shell', 'terminal'],
+    ['文件', 'file', 'file-manager', 'explorer', 'finder', 'fs'],
+    ['压缩', 'zip', 'archive', 'unzip', '7z', 'compression'],
+    ['密码', 'password', 'password-manager', 'keychain', '2fa', 'otp', 'vault'],
+    ['加密', 'encrypt', 'encryption', 'crypto', 'cipher', 'gpg'],
+    ['同步', 'sync', 'rsync', 'backup', 'cloud-sync'],
+    ['备份', 'backup', 'snapshot', 'restore'],
+    ['清理', 'cleaner', 'cleanup', 'debloat', 'junk'],
+    ['卸载', 'uninstall', 'uninstaller', 'remove', 'debloat'],
+    ['输入法', 'input-method', 'ime', 'pinyin', 'keyboard'],
+    ['键盘', 'keyboard', 'keymap', 'hotkey', 'shortcut'],
+    ['快捷键', 'hotkey', 'shortcut', 'keybinding'],
+    ['剪贴板', 'clipboard', 'paste', 'copy'],
+    ['启动器', 'launcher', 'spotlight', 'alfred', 'raycast'],
+    ['监控', 'monitor', 'monitoring', 'system-monitor', 'resources', 'htop'],
+    ['安全', 'security', 'scanner', 'antivirus', 'privacy', 'pentest'],
+    ['隐私', 'privacy', 'tracker', 'encryption', 'vpn', 'adblock'],
+    ['开发', 'developer', 'ide', 'editor', 'code', 'programming', 'toolchain'],
+    ['编辑器', 'editor', 'ide', 'code-editor', 'vim', 'neovim'],
+    ['代码', 'code', 'source', 'editor', 'ide', 'syntax'],
+    ['数据库', 'database', 'sql', 'sqlite', 'postgres', 'mysql', 'redis'],
+    ['容器', 'docker', 'container', 'kubernetes', 'compose'],
+    ['虚拟机', 'virtual-machine', 'vm', 'qemu', 'virtualbox', 'hypervisor'],
+    ['远程', 'remote', 'rdp', 'vnc', 'ssh', 'remote-desktop'],
+    ['桌面', 'desktop', 'window-manager', 'wm', 'shell', 'de'],
+    ['办公', 'office', 'docx', 'xlsx', 'pptx', 'document', 'productivity'],
+    ['表格', 'spreadsheet', 'excel', 'csv', 'table', 'sheet'],
+    ['PDF', 'pdf', 'pdf-reader', 'annotate', 'pdf-editor'],
+    ['导图', 'mindmap', 'mind-map', 'diagram', 'flowchart'],
+    ['白板', 'whiteboard', 'canvas', 'draw', 'excalidraw'],
+    ['记账', 'finance', 'ledger', 'bookkeeping', 'money', 'budget'],
+    ['健康', 'health', 'fitness', 'workout', 'sleep', 'nutrition'],
+    ['运动', 'fitness', 'workout', 'exercise', 'running', 'gps'],
+    ['习惯', 'habit', 'tracker', 'streak', 'routine'],
+    ['天气', 'weather', 'forecast', 'climate'],
+    ['地图', 'map', 'maps', 'navigation', 'gps', 'geo'],
+    ['导航', 'navigation', 'gps', 'route', 'navigation-app'],
+    ['AI', 'ai', 'llm', 'gpt', 'chatgpt', 'agent', 'diffusion', 'transformer'],
+    ['大模型', 'llm', 'gpt', 'transformer', 'inference', 'agent'],
+    ['机器人', 'bot', 'robot', 'assistant', 'chatbot'],
+    ['自动化', 'automation', 'workflow', 'script', 'cron', 'rpa'],
+    ['脚本', 'script', 'automation', 'shell', 'python'],
+    ['系统', 'system', 'utility', 'tweak', 'optimizer'],
+    ['驱动', 'driver', 'firmware', 'kernel', 'hardware'],
+    ['网络', 'network', 'proxy', 'dns', 'http', 'socket'],
+    ['通知', 'notification', 'alert', 'push'],
+    ['语音', 'speech', 'voice', 'tts', 'asr', 'whisper'],
+    ['识别', 'ocr', 'recognition', 'detect', 'vision']
   ]);
 
   function timeWindowDays(key) {
@@ -84,6 +146,28 @@
       }
     });
     return { text: text, aliases: aliases.slice(0, 3) };
+  }
+
+  // A search plan for a Chinese scope word: which English words to query GitHub with,
+  // and which words to score incoming results against. "影音" therefore reaches
+  // video / audio / media / player / music projects instead of only the literal string.
+  function searchPlan(input) {
+    var text = String(input == null ? '' : input).trim();
+    if (!text) return { text: '', matched: false, terms: [], queries: [] };
+    var lower = text.toLowerCase();
+    var terms = [];
+    var matched = false;
+    SYNONYM_GROUPS.forEach(function (group) {
+      if (lower.indexOf(String(group[0]).toLowerCase()) === -1) return;
+      matched = true;
+      for (var i = 1; i < group.length; i += 1) {
+        var word = String(group[i]);
+        if (terms.indexOf(word) === -1) terms.push(word);
+      }
+    });
+    var short = terms.filter(function (word) { return word.length <= 12 && word.indexOf(' ') === -1; });
+    var queries = short.slice(0, 4);
+    return { text: text, matched: matched, terms: terms.slice(0, 14), queries: queries };
   }
 
   // Ordered navigation taxonomy. Keys are the persisted category ids used in app records.
@@ -276,6 +360,8 @@
       about: description,
       topics: Array.isArray(source.topics) ? source.topics.slice(0, 12).map(String) : [],
       releases: Number(source.releases || 0),
+      archived: source.archived === true,
+      fork: source.fork === true,
       size: source.size && typeof source.size === 'string' ? source.size : '—',
       downloads: Number(source.downloads || 0)
     };
@@ -301,6 +387,7 @@
     timeWindowDays: timeWindowDays,
     starTierMin: starTierMin,
     expandSearchTerms: expandSearchTerms,
+    searchPlan: searchPlan,
     LANGUAGE_SWATCH: LANGUAGE_SWATCH,
     SEED_CATALOG: SEED_CATALOG,
     swatchFor: swatchFor,
