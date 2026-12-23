@@ -404,7 +404,7 @@ html[data-theme="light"] .st-new-tag { color: #d42a5a; background: rgba(212, 42,
 .st-fab-top.is-visible { opacity: 1; pointer-events: auto; transform: translateY(0); }
 .st-tabbar {
   position: fixed; z-index: 35; left: 50%; bottom: 0; transform: translateX(-50%);
-  width: min(100%, 560px); display: grid; grid-template-columns: repeat(5, 1fr);
+  width: min(100%, 560px); display: grid; grid-template-columns: repeat(4, 1fr);
   padding: 6px 8px calc(6px + env(safe-area-inset-bottom, 0px));
   background: var(--tabbar); border-top: 1px solid var(--line);
   -webkit-backdrop-filter: saturate(1.4) blur(20px); backdrop-filter: saturate(1.4) blur(20px);
@@ -461,6 +461,49 @@ html[data-theme="light"] .st-layer.is-open { background: rgba(17, 27, 46, .36); 
 .st-sheet-heading { padding-top: 28px; margin-bottom: 12px; padding-right: 44px; }
 .st-sheet-heading h2 { margin: 0; font-size: 1.72rem; font-weight: 900; letter-spacing: -.02em; line-height: 1.1; color: var(--text); }
 .st-sheet-heading p { margin: 7px 0 0; color: var(--muted); font-size: .85rem; line-height: 1.45; }
+
+/* ── Search drawer (1.0.4): the whole search lives here, filters included ───────── */
+.st-layer-search { z-index: 58; }
+.st-sheet-search {
+  height: 92vh; max-height: 92vh; padding: 0; display: flex; flex-direction: column;
+  overflow: hidden; border-radius: 24px 24px 0 0;
+}
+.st-search-head { display: flex; align-items: center; gap: 9px; padding: 2px 14px 8px; flex: none; }
+.st-search-head .st-searchbox { flex: 1 1 auto; min-width: 0; margin-top: 0; height: 48px; padding: 4px 4px 4px 13px; border-radius: 16px; }
+.st-search-head .st-search-submit { height: 40px; padding: 0 14px; font-size: .86rem; border-radius: 12px; }
+.st-search-close { flex: none; width: 38px; height: 38px; border-radius: 50%; }
+.st-search-scroll {
+  flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch; padding: 0 16px calc(26px + env(safe-area-inset-bottom, 0px));
+  scrollbar-width: thin;
+}
+.st-filter-stack { padding: 2px 0 0; border-bottom: 1px solid var(--line); margin-bottom: 2px; }
+.st-filter-stack .st-filter-group { margin-bottom: 10px; }
+.st-filter-stack .st-filter-group h5 { margin-bottom: 6px; font-size: .78rem; display: flex; align-items: center; gap: 8px; }
+.st-filter-hint, .st-filter-note { font-size: .72rem; font-weight: 600; color: var(--faint); letter-spacing: 0; }
+.st-filter-note { margin: 6px 2px 0; line-height: 1.4; }
+/* The drawer has to leave room for results, so its four rails run tighter than a sheet's. */
+.st-sheet-search .st-rail .st-chip { height: 30px; padding: 0 12px; font-size: .8rem; }
+.st-sheet-search .st-filter-stack .st-filter-group { margin-bottom: 7px; }
+.st-sheet-search .st-filter-note { margin-top: 4px; font-size: .7rem; }
+.st-rail-wrap { flex-wrap: wrap; overflow: visible; row-gap: 7px; padding-bottom: 0; }
+.st-rail-wrap .st-chip { height: 32px; padding: 0 12px; font-size: .8rem; }
+.st-mode-btn {
+  margin-left: auto; height: 24px; padding: 0 11px; border-radius: var(--radius-pill);
+  border: 1px solid var(--line); background: var(--card-2); color: var(--muted);
+  font-family: inherit; font-size: .7rem; font-weight: 800; cursor: pointer; white-space: nowrap;
+}
+.st-mode-btn.is-on { border-color: var(--accent); background: var(--accent-soft); color: var(--accent-deep); }
+.st-mode-btn[disabled] { opacity: .45; cursor: default; }
+.st-search-tools {
+  position: sticky; top: 0; z-index: 2; background: var(--sheet);
+  margin: 0 0 8px; padding: 8px 0 6px;
+}
+.st-sheet-search .st-suggest { padding-top: 8px; }
+.st-sheet-search .st-feed { padding-bottom: 6px; }
+.st-search-scroll::-webkit-scrollbar { width: 4px; }
+.st-search-scroll::-webkit-scrollbar-thumb { background: var(--line); border-radius: 99px; }
+@media (max-width: 430px) { .st-sheet-search { height: 94vh; max-height: 94vh; } }
 
 /* ── Detail sheet: hero, install probe, stats ───────────────────────────── */
 .st-detail-head { display: flex; align-items: flex-start; gap: 14px; padding-top: 24px; }
@@ -803,6 +846,7 @@ html[data-theme="light"] .st-prose pre.st-code { color: #1e293b; background: #f1
     font: inherit; font-family: inherit; outline: none; padding: 0;
   }
   .st-side-nav-search input::placeholder { color: var(--muted); }
+  .st-side-search-hint { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 }
 
 /* ── 宽屏横屏（≥1024px）：204px 左栏、显示标题、三列网格 ────────────────── */
