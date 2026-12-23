@@ -1,0 +1,47 @@
+name: Publish 1.0.5
+
+on:
+  push:
+    paths:
+      - 'ci/publish-105.trigger'
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+          run-id: 51458015895
+          repository: sudq666/StarScout
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Show artifacts
+        run: ls -lh dist
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set +e
+          TAG=v1.0.5
+          NOTES="发现页分页修复版：计数与卡片同源，不再出现「共 16 个」只能划出 7 个；分类条目不多时首屏一次给全；只有真还有更多才显示「加载更多」，到底显示「已显示 N 个 · 这就是全部了」。另把「最新」改为按创建时间排、缺失日期沉底。版本 1.0.5（iOS build 3），iOS 为免签名 IPA，Android 为通用 APK。"
+          gh release create "$TAG" dist/StarScout-iOS-1.0.5.ipa dist/StarScout-Android-1.0.5-universal.apk --target main --title "1.0.5 - 发现页分页修复" --notes "$NOTES" > /tmp/rel.log 2>&1
+          st=$?
+          cat /tmp/rel.log
+          if [ $st -ne 0 ]; then
+            rm -rf /tmp/lr && mkdir -p /tmp/lr && cd /tmp/lr
+            git init -q .
+            git remote add origin "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git"
+            git checkout -q --orphan ci-logs
+            cp /tmp/rel.log rel.txt
+            ls -l ../dist >> rel.txt 2>&1
+            git add .
+            git -c user.name=ci -c user.email=ci@users.noreply.github.com commit -q -m "release log"
+            git push -f origin ci-logs
+            exit $st
+          fi
+          gh release view "$TAG" --json tagName,assets --jq '.tagName, (.assets[] | .name)'
