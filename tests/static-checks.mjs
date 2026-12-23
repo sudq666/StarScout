@@ -51,7 +51,7 @@ check('CSS covers dark/light and four accents', ['dark', 'light', 'blue', 'teal'
 const scriptSrcs = Array.from(index.matchAll(/<script[^>]+src="([^"]+)"/g), m => m[1]);
 const styleHrefs = Array.from(index.matchAll(/<link[^>]+rel="stylesheet"[^>]+href="([^"]+)"/g), m => m[1]);
 check('only local scripts are loaded', JSON.stringify(scriptSrcs) === JSON.stringify(['data.js', 'app.js']), scriptSrcs.join(', '));
-check('only local stylesheet is loaded', JSON.stringify(styleHrefs) === JSON.stringify(['styles.css']), styleHrefs.join(', '));
+check('only local stylesheet is loaded', styleHrefs.length === 1 && /^styles\.css(\?v=\d+)?$/.test(styleHrefs[0]), styleHrefs.join(', '));
 check('no remote CDN or @import in CSS', !/@import|https?:\/\/[^)\s]*\.(js|css)/i.test(css));
 for (const relative of ['index.html', 'styles.css', 'data.js', 'app.js', 'manifest.json', 'icons/icon-152.png', 'icons/icon-167.png', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png']) {
   if (!fs.existsSync(path.join(web, relative))) check('asset exists: ' + relative, false);
@@ -59,13 +59,21 @@ for (const relative of ['index.html', 'styles.css', 'data.js', 'app.js', 'manife
 check('all manifest icons exist on disk', manifest.icons.every(icon => fs.existsSync(path.join(web, icon.src))));
 
 // 5. Version + feature hooks required by the brief.
-check('release label is 版本 1.0.6', data.includes("label: '版本 1.0.6'"));
+check('release label is 版本 1.0.7', data.includes("label: '版本 1.0.7'"));
 check('no old 1.1.7 version string remains in web code', !['index.html', 'styles.css', 'data.js', 'app.js', 'manifest.json'].some(file => fs.readFileSync(path.join(web, file), 'utf8').includes('1.1.7')));
 const featureHooks = ['ipaCheck', 'translate-detail', 'open-releases', 'mirror-url', 'toggle-fav', 'fav-export', 'fav-import-open', 'recentList', 'settingsMount', 'readme-load', 'toggle-readme', 'raw.githubusercontent.com', 'gh-proxy.com', 'gh.llkk.cc', 'x-safari-https://', 'doubao://', '__STAR_NATIVE__', '__STAR_BRIDGE__', 'starTranslate', 'tr-prepare', 'tr-pack-download', 'tr-pack-dismiss', 'descPackPrompt', '__STAR_NATIVE_TRANSLATION__', 'ss-tr-cache', 'clear-browse-cache', 'clear-recent', 'clear-search-history', 'check-update', 'update-open', 'update-mirror', 'update-dismiss', 'updateSheet'];
 const missingHooks = featureHooks.filter(token => !(js.includes(token) || index.includes(token)));
 check('all feature hooks are present', missingHooks.length === 0, missingHooks.join(', '));
 check('storage contract includes all ss-* keys', ['ss-theme', 'ss-accent', 'ss-favs', 'ss-font', 'ss-layout', 'ss-autoreadme', 'ss-autocheckfav', 'ss-seen', 'ss-recent', 'ss-tags', 'ss-ipa-res', 'ss-rel-count', 'ss-platform-res', 'ss-search-stats', 'ss-releases-cache', 'ss-readme-cache', 'ss-onboarded', 'ss-mirror', 'ss-fav-lastcheck', 'ss-searched', 'ss-update-cache', 'ss-update-dismissed'].every(k => data.includes("'" + k + "'") || js.includes("'" + k + "'")));
 check('browser layer contains no old-brand mention in source comments', !/komi/i.test(js + data + css + index));
+// Filters are levels: the platform chips may only narrow the current pool, never inject a
+// separate seed board (that is what made the old build look like a different result list).
+check('platform chips narrow the pool instead of owning a board',
+  !/platformOnlyBoard|seededRowsForBoard/.test(js) &&
+  js.includes('var results = s.pool !== null ? currentSearchResults() : [];') &&
+  js.includes('上一级 '));
+check('platform verification only accepts installer files', /function installerPlatformOfAsset/.test(js) &&
+  js.includes('installerPlatformOfAsset(asset &&'));
 
 const failed = checks.filter(c => !c.ok).length;
 const report = { generatedAt: new Date().toISOString(), total: checks.length, passed: checks.length - failed, failed, checks };

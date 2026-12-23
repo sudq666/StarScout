@@ -1,7 +1,7 @@
 {
-  "generatedAt": "2026-12-23T07:59:57.364Z",
-  "total": 19,
-  "passed": 19,
+  "generatedAt": "2026-12-23T09:26:23.309Z",
+  "total": 21,
+  "passed": 21,
   "failed": 0,
   "checks": [
     {
@@ -62,7 +62,7 @@
     {
       "name": "only local stylesheet is loaded",
       "ok": true,
-      "detail": "styles.css"
+      "detail": "styles.css?v=107"
     },
     {
       "name": "no remote CDN or @import in CSS",
@@ -75,7 +75,7 @@
       "detail": ""
     },
     {
-      "name": "release label is 版本 1.0.6",
+      "name": "release label is 版本 1.0.7",
       "ok": true,
       "detail": ""
     },
@@ -96,6 +96,16 @@
     },
     {
       "name": "browser layer contains no old-brand mention in source comments",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "platform chips narrow the pool instead of owning a board",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "platform verification only accepts installer files",
       "ok": true,
       "detail": ""
     }
