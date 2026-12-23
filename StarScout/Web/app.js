@@ -98,7 +98,35 @@
   var UPDATE_BODY_LIMIT = 600;
   var RELEASE_CACHE_LIMIT = 12;
   var README_CACHE_LIMIT = 20;
+  // raw 源 900ms 没回音就让镜像并行兜底，别让被墙的主源拖住整页。
+  var README_HEDGE_MS = 900;
   var README_NAMES = Object.freeze(['README.md', 'readme.md', 'Readme.md', 'README.MD', 'README.markdown', 'README.rst', 'README.txt']);
+  // 仓库自带的中文版说明：命中就直接展示，既最快也最准，不必再走机器翻译。
+  var README_ZH_NAMES = Object.freeze([
+    // 顺序＝实测命中概率：GitHub 上真实存在的中文自述文件基本集中在前几个
+    // （README_CN.md、README_cn.md 是国内项目最常见的两种写法）。
+    'README_CN.md', 'README_cn.md', 'README.zh-CN.md', 'README.zh_CN.md',
+    'README.zh.md', 'README-cn.md', 'README.zh-Hans.md', 'docs/README.zh-CN.md'
+  ]);
+  // GitHub 专有词锁定表：译前先换成占位符，译后回填固定译法，保证同一术语每次译法一致。
+  var GITHUB_GLOSSARY = Object.freeze([
+    ['pull requests', '拉取请求'], ['pull request', '拉取请求'],
+    ['release notes', '发行说明'], ['release', '发行版'],
+    ['repositories', '仓库'], ['repository', '仓库'],
+    ['workflows', '工作流'], ['workflow', '工作流'],
+    ['contributors', '贡献者'], ['contributor', '贡献者'],
+    ['discussions', '讨论'], ['discussion', '讨论'],
+    ['milestones', '里程碑'], ['milestone', '里程碑'],
+    ['marketplace', '应用市场'], ['changelog', '更新日志'],
+    ['commits', '提交'], ['commit', '提交'],
+    ['branches', '分支'], ['branch', '分支'],
+    ['issues', '议题'], ['issue', '议题'],
+    ['forks', '复刻'], ['fork', '复刻'],
+    ['stars', '星标'], ['star', '星标'],
+    ['releases', '发行版'], ['readme', '自述文件'],
+    ['sponsors', '赞助者'], ['sponsor', '赞助'],
+    ['gists', '代码片段'], ['gist', '代码片段']
+  ]);
   // Plain-language prompts instead of language names: the audience is newcomers, not developers.
   var SEARCH_HOT_WORDS = Object.freeze(['下载', '播放器', '笔记', '网盘', '代理', '字幕']);
   var SPELL_WORDS = Object.freeze(['flutter', 'download', 'player', 'proxy', 'terminal', 'notes', 'browser', 'android', 'vscode', 'obsidian', 'music', 'video', 'backup', 'monitor']);
@@ -385,11 +413,13 @@
     PLATFORM_LABELS: PLATFORM_LABELS,
     MIRROR_PRESETS: MIRROR_PRESETS,
     README_NAMES: README_NAMES,
+    README_ZH_NAMES: README_ZH_NAMES,
+    GITHUB_GLOSSARY: GITHUB_GLOSSARY,
     SEARCH_HOT_WORDS: SEARCH_HOT_WORDS,
     RELEASE_CACHE_LIMIT: RELEASE_CACHE_LIMIT,
     README_CACHE_LIMIT: README_CACHE_LIMIT,
     // test seams
-    net: { fetchImpl: null, githubMs: 9000, readmeMs: 9000, probeMs: 3000, nativeTranslationMs: 15000, onlineTranslateMs: 1200, now: function () { return Date.now(); } },
+    net: { fetchImpl: null, githubMs: 9000, readmeMs: 9000, probeMs: 3000, chineseReadmeMs: 4500, nativeTranslationMs: 15000, onlineTranslateMs: 2200, now: function () { return Date.now(); } },
     ghMemo: ghMemo,
     mirrorCache: null,
     mirrorOverride: '',
@@ -397,6 +427,7 @@
       cache: Object.create(null),
       offline: 'unknown', engine: 'none', seq: 0, waits: Object.create(null), onPrepared: null,
       lastState: 'unknown', packMissing: false,
+      onlineDownUntil: 0, onlineMisses: 0,
       cacheDirty: false, persistTimer: null
     }
   };
@@ -925,44 +956,145 @@
   Core.fetchReadmeDocument = function (app, options) {
     var opt = options || {};
     var branch = opt.branch || app.version || 'main';
-    var names = README_NAMES.slice();
-    var index = 0;
+    var names = Array.isArray(opt.names) && opt.names.length ? opt.names.slice() : README_NAMES.slice();
+    var mirrorLimit = typeof opt.mirrorLimit === 'number' && opt.mirrorLimit > 0 ? opt.mirrorLimit : 0;
 
     // 单个源：成功返回文本；404 标记为确定性不存在；其余网络/5xx 失败交由上层尝试镜像。
+    // 注意 body 读取也可能在被 abort 时 reject，必须一并兜住，否则整条链路会静默挂住。
     function attemptUrl(url) {
       return fetchWithTimeout(url, { method: 'GET', cache: 'no-store' }, Core.net.readmeMs)
         .then(function (res) {
           var status = Number(res && res.status) || 0;
-          if (responseIsOk(res) || status === 200) {
-            return res.text().then(function (text) { return text && text.trim() ? text : null; });
-          }
-          return { __readmeStatus: status };
+          if (!(responseIsOk(res) || status === 200)) return { __readmeStatus: status };
+          return res.text().then(function (text) {
+            return text && text.trim() ? text : null;
+          }, function () { return { __readmeFail: true }; });
         }, function () { return { __readmeFail: true }; });
     }
 
-    function trySources(sources, i) {
-      if (i >= sources.length) return Promise.resolve(null);
-      return attemptUrl(sources[i]).then(function (result) {
-        if (typeof result === 'string') return result;
-        if (result && result.__readmeStatus === 404) return null; // 确定性 404，不再试镜像
-        return trySources(sources, i + 1);
+    // 一个文件名：主源(raw)先上；主源 900ms 没回音就并行镜像兜底，谁先拿到用谁。
+    // 国内 raw.githubusercontent.com 常被墙，旧逻辑要干等 9 秒才换镜像，这是「介绍半天不出来」的主因。
+    function fetchName(name) {
+      var raw = 'https://raw.githubusercontent.com/' + encodeURIComponent(app.owner) + '/' + encodeURIComponent(app.repo) +
+        '/' + encodeURIComponent(branch) + '/' + name;
+      var mirrors = Core.mirrorOptions().map(function (p) { return Core.mirrorLink(p, raw); });
+      if (mirrorLimit) mirrors = mirrors.slice(0, mirrorLimit);
+      return new Promise(function (resolve) {
+        var finished = false;
+        var rawSettled = false;
+        var mirrorStarted = false;
+        var mirrorDone = false;
+        var mirrorMisses = 0;
+        var hedgeTimer = null;
+        var finish = function (value) {
+          if (finished) return;
+          finished = true;
+          if (hedgeTimer) { clearTimeout(hedgeTimer); hedgeTimer = null; }
+          resolve(value);
+        };
+        var maybeDone = function () {
+          if (finished) return;
+          if (mirrorStarted && mirrorDone) { finish(null); return; }
+          if (rawSettled && !mirrorStarted) finish(null);
+        };
+        var runMirror = function (i) {
+          if (finished) return;
+          if (i >= mirrors.length) {
+            mirrorDone = true;
+            // 所有镜像都确定性 404：文件确实不存在，不必再等被墙的主源超时。
+            if (mirrors.length && mirrorMisses === mirrors.length) { finish(null); return; }
+            maybeDone();
+            return;
+          }
+          attemptUrl(mirrors[i]).then(function (result) {
+            if (finished) return;
+            if (typeof result === 'string') { finish(result); return; }
+            if (result && result.__readmeStatus === 404) mirrorMisses += 1;
+            runMirror(i + 1);
+          }, function () { runMirror(i + 1); });
+        };
+        var startMirror = function () {
+          if (finished || mirrorStarted) return;
+          mirrorStarted = true;
+          if (hedgeTimer) { clearTimeout(hedgeTimer); hedgeTimer = null; }
+          runMirror(0);
+        };
+        hedgeTimer = setTimeout(startMirror, README_HEDGE_MS);
+        attemptUrl(raw).then(function (result) {
+          rawSettled = true;
+          if (finished) return;
+          if (typeof result === 'string') { finish(result); return; }
+          // 主源确定性 404 且镜像还没开跑：镜像同样是 404，不再浪费请求。
+          if (result && result.__readmeStatus === 404 && !mirrorStarted) { finish(null); return; }
+          startMirror();
+          // 所有镜像都确定性 404：不必再等被墙的主源超时。
+          if (mirrorDone && mirrors.length && mirrorMisses === mirrors.length) { finish(null); return; }
+          maybeDone();
+        }, function () {
+          rawSettled = true;
+          startMirror();
+          maybeDone();
+        });
       });
     }
 
-    function tryName(name) {
-      var raw = 'https://raw.githubusercontent.com/' + encodeURIComponent(app.owner) + '/' + encodeURIComponent(app.repo) +
-        '/' + encodeURIComponent(branch) + '/' + name;
-      var sources = [raw].concat(Core.mirrorOptions().map(function (p) { return Core.mirrorLink(p, raw); }));
-      return trySources(sources, 0);
+    if (opt.parallel) {
+      // 命中即返回，不等最慢的那个（否则被墙的主源超时会把整次探测拖到 9 秒）。
+      return new Promise(function (resolve) {
+        var remaining = names.length;
+        var settled = false;
+        var settle = function (value) { if (settled) return; settled = true; resolve(value); };
+        names.forEach(function (name) {
+          fetchName(name).then(function (text) {
+            if (typeof text === 'string') { settle(text); return; }
+            remaining -= 1;
+            if (remaining <= 0) settle(null);
+          }, function () {
+            remaining -= 1;
+            if (remaining <= 0) settle(null);
+          });
+        });
+      });
     }
 
+    var index = 0;
     function next() {
       if (index >= names.length) return Promise.resolve(null);
       var name = names[index];
       index += 1;
-      return tryName(name).then(function (text) { return text || next(); });
+      return fetchName(name).then(function (text) { return typeof text === 'string' ? text : next(); });
     }
     return next();
+  };
+
+  /** 仓库自带的中文说明（作者自己写的），命中即可直接展示，省掉整篇机器翻译。 */
+  Core.fetchChineseReadme = function (app, options) {
+    var opt = options || {};
+    var budget = Number(Core.net.chineseReadmeMs) || 4500;
+    // 三个最可能的文件名并行探、每个只挂 2 个镜像，整体 ~4.5 秒预算：
+    // 探不到就当没有，交给机器翻译，绝不让详情页等它。
+    return new Promise(function (resolve) {
+      var settled = false;
+      var timer = setTimeout(function () {
+        if (settled) return;
+        settled = true;
+        resolve(null);
+      }, budget);
+      var done = function (value) {
+        if (settled) return;
+        settled = true;
+        if (timer) clearTimeout(timer);
+        resolve(typeof value === 'string' && value.trim() ? value : null);
+      };
+      Core.fetchReadmeDocument(app, {
+        branch: opt.branch,
+        names: README_ZH_NAMES.slice(0, 6),
+        parallel: true,
+        // 6 个候选名并行探、每个只挂 1 个镜像（raw 直接 404 时镜像根本不会发请求），
+        // 单轮最多 6 个请求，避免对镜像造成突发压力。
+        mirrorLimit: 1
+      }).then(done, function () { done(null); });
+    });
   };
 
   // ─────────────────────────────────────────────────────────────────────────────────────────────
@@ -1029,6 +1161,8 @@
     Core.translation.packMissing = false;
     Core.translation.lastState = 'unknown';
     Core.translation.cacheDirty = false;
+    Core.translation.onlineDownUntil = 0;
+    Core.translation.onlineMisses = 0;
   };
 
   // ── Native bridge ─────────────────────────────────────────────────────────────────────────────
@@ -1128,6 +1262,22 @@
 
   // Online first; if the network endpoint is unreachable or times out, hand off to the
   // on-device offline pack. Only when both fail does the caller keep the original text.
+  //
+  // 慢的根因：在线端点在国内基本连不上，而旧逻辑是「每一段都先等一次在线超时」，
+  // 一百段就是一百次白等。现在改成：在线通道一旦失败就整体降级 10 分钟，
+  // 语言包已装好时直接走设备端离线引擎（更快、更稳、不联网）。
+  function onlineChannelOpen() {
+    var nowT = (Core.net.now ? Core.net.now() : Date.now());
+    return nowT >= Number(Core.translation.onlineDownUntil || 0);
+  }
+
+  function markOnlineChannelDown() {
+    var nowT = (Core.net.now ? Core.net.now() : Date.now());
+    Core.translation.onlineMisses = Number(Core.translation.onlineMisses || 0) + 1;
+    // 偶尔一次超时不算通道坏掉（免费端点本来就抖），连续两次才整体降级 10 分钟。
+    if (Core.translation.onlineMisses >= 2) Core.translation.onlineDownUntil = nowT + 10 * 60 * 1000;
+  }
+
   function translateWithFallback(text) {
     var offline = function () {
       return nativeTranslate(text).then(function (offlineText) {
@@ -1135,10 +1285,29 @@
         return null;
       });
     };
-    return onlineTranslate(text).then(function (onlineText) {
-      if (onlineText) { Core.translation.engine = 'google'; return onlineText; }
-      return offline();
-    }, offline);
+    var online = function () {
+      return onlineTranslate(text).then(function (onlineText) {
+        if (onlineText) {
+          Core.translation.engine = 'google';
+          Core.translation.onlineMisses = 0;
+          return onlineText;
+        }
+        markOnlineChannelDown();
+        return offline();
+      }, function () {
+        markOnlineChannelDown();
+        return offline();
+      });
+    };
+    // 语言包已就绪：设备端先行，在线只作为兜底，避免每段都等网络。
+    if (Core.translation.offline === 'installed' && !Core.translation.packMissing) {
+      return offline().then(function (offlineText) {
+        if (offlineText) return offlineText;
+        return onlineChannelOpen() ? online() : null;
+      });
+    }
+    if (!onlineChannelOpen()) return offline();
+    return online();
   }
   Core.translateWithFallback = translateWithFallback;
 
@@ -1340,6 +1509,158 @@
       if (!Core.translation.packMissing) Core.translation.cache[cacheKey] = joined;
       return joined;
     });
+  };
+
+  // ─────────────────────────────────────────────────────────────────────────────────────────────
+  // 5b. Core: glossary lock, block-level progressive translation, content-addressed cache
+  // ─────────────────────────────────────────────────────────────────────────────────────────────
+  // 术语锁定：译前把 GitHub 专有词替换成占位符，译后回填固定译法，保证 Pull requests/Issue/Fork/Star
+  // 这类词每次译成同一个中文，不会被直译成“拉请求”“问题”“叉子”。
+  function glossaryPattern(phrase) {
+    return new RegExp('\\b' + String(phrase).replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\b', 'gi');
+  }
+  var GLOSSARY_RULES = GITHUB_GLOSSARY.slice()
+    .sort(function (a, b) { return b[0].length - a[0].length; })
+    .map(function (pair) { return { re: glossaryPattern(pair[0]), zh: pair[1] }; });
+
+  Core.glossaryLock = function (text) {
+    var out = String(text == null ? '' : text);
+    var terms = [];
+    GLOSSARY_RULES.forEach(function (rule) {
+      out = out.replace(rule.re, function () {
+        terms.push(rule.zh);
+        return '[[T' + (terms.length - 1) + ']]';
+      });
+    });
+    return { text: out, terms: terms };
+  };
+
+  Core.glossaryUnlock = function (text, terms) {
+    var list = terms || [];
+    return String(text == null ? '' : text).replace(/\[\[\s*T\s*(\d+)\s*\]\]/gi, function (match, idx) {
+      var zh = list[Number(idx)];
+      return typeof zh === 'string' ? zh : match;
+    });
+  };
+
+  // FNV-1a over the block text: the hash *is* the content, so repo + hash already covers
+  // “哪个仓库 + 哪个版本 + 哪一段”，改一个字只失效那一段，其余段落继续命中缓存。
+  function contentHash(text) {
+    var str = String(text || '');
+    var hash = 0x811c9dc5;
+    for (var i = 0; i < str.length; i++) {
+      hash ^= str.charCodeAt(i);
+      hash = (hash + ((hash << 1) + (hash << 4) + (hash << 7) + (hash << 8) + (hash << 24))) >>> 0;
+    }
+    return hash.toString(36);
+  }
+  Core.contentHash = contentHash;
+
+  Core.readmeBlockCacheKey = function (repoId, block) {
+    return 'blk:' + String(repoId || '') + ':' + contentHash(block);
+  };
+
+  /** Split markdown into paragraph-level blocks; joining them back reproduces the input exactly. */
+  Core.splitReadmeBlocks = function (markdown) {
+    var text = String(markdown == null ? '' : markdown);
+    if (!text) return [];
+    var blocks = [];
+    var buffer = '';
+    var inFence = false;
+    var fenceMark = '';
+    var lines = text.split('\n');
+    for (var i = 0; i < lines.length; i++) {
+      var line = lines[i];
+      var fence = /^[ \t]{0,3}(```|~~~)/.exec(line);
+      if (fence) {
+        if (!inFence) { inFence = true; fenceMark = fence[1]; }
+        else if (line.replace(/^[ \t]+/, '').indexOf(fenceMark) === 0) { inFence = false; }
+      }
+      buffer += line + (i === lines.length - 1 ? '' : '\n');
+      if (!inFence && line.trim() === '') { blocks.push(buffer); buffer = ''; }
+    }
+    if (buffer) blocks.push(buffer);
+    return blocks;
+  };
+
+  /** True when a block actually carries prose worth translating (code, links, Chinese-only are skipped). */
+  function blockNeedsTranslation(block) {
+    var text = String(block || '');
+    if (!text.trim()) return false;
+    var prose = splitMarkdownSegments(text).filter(function (seg) { return !seg.code; })
+      .map(function (seg) { return seg.text; }).join('');
+    var stripped = prose
+      .replace(/!?\[[^\]]*\]\([^)]*\)/g, ' ')
+      .replace(/https?:\/\/\S+/g, ' ')
+      .replace(/[^\w\u4e00-\u9fa5]+/g, '');
+    if (stripped.length < 2) return false;
+    // 已经是中文的段落不再送翻译，省额度也省时间。
+    var cjk = (stripped.match(/[\u4e00-\u9fa5]/g) || []).length;
+    return cjk * 2 < stripped.length;
+  }
+  Core.blockNeedsTranslation = blockNeedsTranslation;
+
+  /** One block: glossary-locked, translated, unlocked, cached by content. Failure keeps the original. */
+  Core.translateBlock = function (repoId, block) {
+    var text = String(block == null ? '' : block);
+    if (!text.trim()) return Promise.resolve(text);
+    var cacheKey = Core.readmeBlockCacheKey(repoId, text);
+    if (Core.translation.cache[cacheKey] !== undefined) return Promise.resolve(Core.translation.cache[cacheKey]);
+    var locked = Core.glossaryLock(text);
+    return translateWithFallback(locked.text).then(function (viaNative) {
+      if (viaNative == null) return text; // 失败保留原文且不写缓存，下次可重试
+      var finalText = Core.glossaryUnlock(viaNative, locked.terms);
+      if (!String(finalText).trim()) finalText = text;
+      rememberTranslation(cacheKey, finalText);
+      return finalText;
+    });
+  };
+
+  /**
+   * Progressive README translation: block by block, first screen first, reporting partial text
+   * so the reader can start reading before the whole document is done.
+   */
+  Core.translateBlocks = function (markdown, options) {
+    var opt = options || {};
+    var source = String(markdown == null ? '' : markdown);
+    var repoId = String(opt.repoId || '');
+    var onBlock = typeof opt.onBlock === 'function' ? opt.onBlock : null;
+    var blocks = Core.splitReadmeBlocks(source);
+    if (!blocks.length) return Promise.resolve(source);
+    var pending = [];
+    blocks.forEach(function (block, index) { if (blockNeedsTranslation(block)) pending.push(index); });
+    var total = pending.length;
+    if (!total) return Promise.resolve(source);
+    // 首屏优先：前 3 块先翻，其余排队；两条泳道并行，界面每完成一块立刻更新。
+    var head = pending.filter(function (index) { return index < 3; });
+    var tail = pending.filter(function (index) { return index >= 3; });
+    var order = head.concat(tail);
+    var parts = blocks.slice();
+    var done = 0;
+    var cursor = 0;
+    // opt.shouldStop：用户关掉详情页就别再翻后面的段落，省时间也省额度。
+    var stopped = function () {
+      if (typeof opt.shouldStop !== 'function') return false;
+      try { return !!opt.shouldStop(); } catch (ignored) { return false; }
+    };
+    var lane = function () {
+      if (cursor >= order.length || stopped()) return Promise.resolve();
+      var index = order[cursor];
+      cursor += 1;
+      if (Core.translation.packMissing) return lane();
+      return Core.translateBlock(repoId, blocks[index]).then(function (translated) {
+        parts[index] = translated;
+        done += 1;
+        if (onBlock) {
+          try { onBlock(index, translated, done, total, parts.join('')); } catch (ignored) { /* noop */ }
+        }
+        return lane();
+      });
+    };
+    var lanes = [];
+    var laneCount = Math.min(2, order.length);
+    for (var i = 0; i < laneCount; i++) lanes.push(lane());
+    return Promise.all(lanes).then(function () { return parts.join(''); });
   };
 
   // ─────────────────────────────────────────────────────────────────────────────────────────────
@@ -1827,7 +2148,7 @@
     releasesCache: {}, readmeCache: {}, searchStats: { total: 0, items: [] }, searched: [],
     releasePending: new Map(),
     update: { checking: false, result: null, dismissedDay: '' },
-    detail: { token: 0, app: null, releases: null, releasesLoaded: false, releasesError: null, readme: '', readmeState: 'idle', translated: false, translating: false, readmeZh: null, descZh: null, installReport: null, readmeExpanded: false, readmePromise: null, packPrompt: false },
+    detail: { token: 0, app: null, releases: null, releasesLoaded: false, releasesError: null, readme: '', readmeState: 'idle', translated: false, translating: false, readmeZh: null, repoZh: null, zhFromRepo: false, repoZhPromise: null, renderTimer: 0, descZh: null, installReport: null, readmeExpanded: false, readmePromise: null, packPrompt: false },
     toastTimer: null
   };
 
@@ -3232,9 +3553,13 @@
     d.translated = false;
     d.translating = false;
     d.readmeZh = null;
+    d.repoZh = null;
+    d.zhFromRepo = false;
     d.readme = '';
     d.readmeExpanded = false;
     d.readmePromise = null;
+    d.repoZhPromise = null;
+    d.renderTimer = 0;
     d.packPrompt = false;
     d.readmeState = runtime.autoReadme ? 'loading' : 'disabled';
     if (runtime.autoReadme) {
@@ -3252,6 +3577,8 @@
     openLayer('detailLayer');
     updateDetailFavoriteButton(app.id);
     renderReadmeBox();
+    // 不管 README 是否命中缓存，都探一次作者自带的中文说明（后台跑，不挡首屏）。
+    probeRepoChineseReadme(app, d.token);
     loadDetailData(app, d.token);
   }
 
@@ -3388,8 +3715,27 @@
     writeJson(STORAGE_KEYS.readmeCache, runtime.readmeCache);
   }
 
+  /** 后台探一次仓库自带的中文说明；命中就存下来，翻译按钮立刻可用、无需机器翻译。 */
+  function probeRepoChineseReadme(app, token) {
+    var d = runtime.detail;
+    if (d.repoZhPromise) return d.repoZhPromise;
+    d.repoZhPromise = Core.fetchChineseReadme(app).then(function (text) {
+      if (d.token !== token || !d.app || d.app.id !== app.id) return null;
+      if (!text) return null;
+      d.repoZh = text;
+      d.zhFromRepo = true;
+      if (d.translated) {
+        d.readmeZh = text;
+        renderReadmeBox();
+      }
+      return text;
+    }, function () { return null; });
+    return d.repoZhPromise;
+  }
+
   function fetchReadmeForDetail(app, token, force) {
     var d = runtime.detail;
+    probeRepoChineseReadme(app, token);
     var cached = (!force && typeof runtime.readmeCache[app.id] === 'string' && runtime.readmeCache[app.id].length)
       ? runtime.readmeCache[app.id] : null;
     if (cached != null) {
@@ -3449,8 +3795,20 @@
     var html = renderMarkdown(source, context) || '<p>这个项目没有可显示的项目介绍。</p>';
     var longRead = String(d.readme || '').length > 1100 || html.length > 1900;
     var collapsed = longRead && !d.readmeExpanded;
-    mount.innerHTML = '<div class="st-prose' + (collapsed ? ' is-collapsed' : '') + '" id="readmeContent">' + html + '</div>' +
+    var note = (d.translated && d.zhFromRepo) ? '<p class="st-readme-note">中文说明由作者随仓库提供</p>' : '';
+    mount.innerHTML = '<div class="st-prose' + (collapsed ? ' is-collapsed' : '') + '" id="readmeContent">' + html + '</div>' + note +
       (longRead ? '<button type="button" class="st-readme-toggle" data-act="toggle-readme">' + (d.readmeExpanded ? '收起 ▴' : '展开全文 ▾') + '</button>' : '');
+  }
+
+  /** 渐进刷新：译文每回来一块就重画一次，但最多 ~5 次/秒，避免整篇翻完才显示。 */
+  function scheduleReadmeRender(token) {
+    var d = runtime.detail;
+    if (d.token !== token || d.renderTimer) return;
+    d.renderTimer = setTimeout(function () {
+      d.renderTimer = 0;
+      if (d.token !== token || !d.translated) return;
+      renderReadmeBox();
+    }, 180);
   }
 
   function setDetailTranslateLabel(text) {
@@ -3462,8 +3820,16 @@
     var d = runtime.detail;
     await ensureReadmeReady();
     if (d.token !== token || !d.readme) return;
-    Core.translateMarkdown(d.readme, function (done, total) {
-      if (d.token === token && d.translating) setDetailTranslateLabel('翻译中… ' + done + '/' + total);
+    if (d.repoZh) { d.readmeZh = d.repoZh; d.zhFromRepo = true; if (d.translated) renderReadmeBox(); return; }
+    await Core.translateBlocks(d.readme, {
+      repoId: d.app.id,
+      shouldStop: function () { return d.token !== token; },
+      onBlock: function (index, text, done, total, partial) {
+        if (d.token !== token) return;
+        d.readmeZh = partial;
+        if (d.translating) setDetailTranslateLabel('翻译中… ' + done + '/' + total);
+        scheduleReadmeRender(token);
+      }
     }).then(function (translated) {
       if (d.token !== token) return;
       d.readmeZh = translated || d.readme;
@@ -3507,8 +3873,17 @@
     var readmePromise;
     if (markdown) {
       if (d.readmeZh) readmePromise = Promise.resolve(d.readmeZh);
-      else readmePromise = Core.translateMarkdown(markdown, function (done, total) {
-        if (d.token === token) setDetailTranslateLabel('翻译中… ' + done + '/' + total);
+      else readmePromise = Core.translateBlocks(markdown, {
+        repoId: d.app.id,
+        shouldStop: function () { return d.token !== token; },
+        onBlock: function (index, text, done, total, partial) {
+          if (d.token !== token) return;
+          // 第一块回来就切到中文，后面的段落边翻边补。
+          d.readmeZh = partial;
+          if (!d.translated) { d.translated = true; d.zhFromRepo = false; setDetailTranslateLabel('显示原文'); }
+          setDetailTranslateLabel('翻译中… ' + done + '/' + total);
+          scheduleReadmeRender(token);
+        }
       }).then(function (out) { return out || markdown; });
     } else readmePromise = Promise.resolve('');
     try {
@@ -3561,6 +3936,27 @@
     // Wait until the README document has settled so the body is never skipped by a race.
     await ensureReadmeReady();
     if (d.token !== token) return;
+
+    // 仓库自带中文说明：等它落地（很快），命中就直接显示，不探测语言包、不走机器翻译。
+    if (!d.repoZh && d.repoZhPromise) { try { await d.repoZhPromise; } catch (ignored) { /* noop */ } }
+    if (d.token !== token) return;
+    if (d.repoZh) {
+      d.translated = true;
+      d.zhFromRepo = true;
+      d.readmeZh = d.repoZh;
+      d.packPrompt = false;
+      renderPackPrompt();
+      renderReadmeBox();
+      setDetailTranslateLabel('显示原文');
+      var repoDesc = String(d.origDesc || '');
+      Core.translatePlain(repoDesc).then(function (out) {
+        if (d.token !== token || !d.translated) return;
+        d.descZh = out || repoDesc;
+        var descNode2 = byId('descText');
+        if (descNode2) descNode2.textContent = d.descZh;
+      });
+      return;
+    }
 
     // Probe the offline pack state; unknown states are resolved through the native bridge once.
     var state = await Core.refreshTranslationState();

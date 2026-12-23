@@ -6,7 +6,7 @@
 (function (globalScope) {
   'use strict';
 
-  var RELEASE = Object.freeze({ version: '1.0.2', build: 2, label: '版本 1.0.2' });
+  var RELEASE = Object.freeze({ version: '1.0.3', build: 1, label: '版本 1.0.3' });
 
   // Time granularity filters shared by discover and search (based on the repo's last push).
   var TIME_WINDOWS = Object.freeze([

@@ -622,6 +622,7 @@ html[data-theme="light"] .st-package-archive .st-package-title { color: #a15c07;
 .st-readme-placeholder p { margin: 0; }
 .st-readme-status { flex-direction: row; align-items: center; gap: 9px; }
 .st-readme-toggle { display: block; margin: 12px auto 0; padding: 8px 18px; border-radius: var(--radius-pill); border: 1px solid var(--line); background: var(--card); color: var(--accent-deep); font-size: .82rem; font-weight: 650; cursor: pointer; font-family: inherit; }
+.st-readme-note { margin: 10px 0 0; color: var(--muted); font-size: .74rem; letter-spacing: .01em; }
 .st-prose { color: var(--text-2); font-size: .96rem; line-height: 1.78; word-break: break-word; }
 .st-prose.is-collapsed { max-height: 420px; overflow: hidden; -webkit-mask-image: linear-gradient(to bottom, #000 68%, transparent 100%); mask-image: linear-gradient(to bottom, #000 68%, transparent 100%); }
 .st-prose > :first-child { margin-top: 0; }
