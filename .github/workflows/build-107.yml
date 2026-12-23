@@ -22,7 +22,7 @@ jobs:
         run: |
           set -euo pipefail
           base64 -d ci/p107.b64 | gunzip > /tmp/fix-107.patch
-          echo "18e8b8e46226be3c45936f4b1ad7f604baa115021d43aa29ef02afd09245415c  /tmp/fix-107.patch" | sha256sum -c -
+          echo "b0e8d7a8d720d1a34286d1d23f5d1853aba60ff68e0916636d51070252242d49  /tmp/fix-107.patch" | sha256sum -c -
           git apply --verbose /tmp/fix-107.patch
           node --check StarScout/Web/app.js
           node tests/run-tests.mjs
