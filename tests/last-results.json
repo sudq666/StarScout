@@ -1,13 +1,13 @@
 {
-  "generatedAt": "2026-12-23T09:26:23.180Z",
+  "generatedAt": "2026-12-23T22:12:06.788Z",
   "suite": "StarScout 1.0.1 clean-room Node vm regression",
-  "total": 87,
-  "passed": 87,
+  "total": 101,
+  "passed": 101,
   "failed": 0,
   "results": [
     {
       "group": "catalog",
-      "name": "release constant is 1.0.7 build 7",
+      "name": "release constant is 1.0.4 build 2",
       "ok": true
     },
     {
@@ -41,6 +41,21 @@
       "ok": true
     },
     {
+      "group": "classifier",
+      "name": "games: playable titles and dedicated console emulators stay games",
+      "ok": true
+    },
+    {
+      "group": "classifier",
+      "name": "games: generic emulators, porting kits, tools and terminals are not games",
+      "ok": true
+    },
+    {
+      "group": "classifier",
+      "name": "classifier matches word boundaries, not substrings",
+      "ok": true
+    },
+    {
       "group": "search",
       "name": "category multi-select is OR",
       "ok": true
@@ -53,6 +68,11 @@
     {
       "group": "search",
       "name": "sort: stars default, updated ascending, name alphabetical",
+      "ok": true
+    },
+    {
+      "group": "search",
+      "name": "updated sort: records without a date sink to the bottom",
       "ok": true
     },
     {
@@ -278,6 +298,56 @@
     {
       "group": "translation",
       "name": "README translation: larger chunks, code blocks untouched, progress reported",
+      "ok": true
+    },
+    {
+      "group": "readme localisation",
+      "name": "block splitter: rejoining blocks reproduces the source byte for byte",
+      "ok": true
+    },
+    {
+      "group": "readme localisation",
+      "name": "glossary lock: GitHub terms collapse into one fixed Chinese form",
+      "ok": true
+    },
+    {
+      "group": "readme localisation",
+      "name": "glossary unlock tolerates engine-added spaces and unknown tokens",
+      "ok": true
+    },
+    {
+      "group": "readme localisation",
+      "name": "block cache key is content addressed per repository",
+      "ok": true
+    },
+    {
+      "group": "readme localisation",
+      "name": "progressive translation: first screen first, code untouched, partials reported",
+      "ok": true
+    },
+    {
+      "group": "readme localisation",
+      "name": "repository Chinese README wins without machine translation",
+      "ok": true
+    },
+    {
+      "group": "readme localisation",
+      "name": "no Chinese README: probe settles as null and stays cache-friendly",
+      "ok": true
+    },
+    {
+      "group": "readme localisation",
+      "name": "blocked raw host is hedged by a mirror instead of costing a full timeout",
+      "ok": true
+    },
+    {
+      "group": "readme localisation",
+      "name": "Chinese README probe gives up within its own budget",
+      "ok": true
+    },
+    {
+      "group": "readme localisation",
+      "name": "one online failure trips the channel instead of timing out on every block",
       "ok": true
     },
     {

@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-23T09:26:23.309Z",
+  "generatedAt": "2026-12-23T22:12:10.130Z",
   "total": 21,
   "passed": 21,
   "failed": 0,
@@ -57,12 +57,12 @@
     {
       "name": "only local scripts are loaded",
       "ok": true,
-      "detail": "data.js, app.js"
+      "detail": "data.js?v=139, app.js?v=139"
     },
     {
       "name": "only local stylesheet is loaded",
       "ok": true,
-      "detail": "styles.css?v=107"
+      "detail": "styles.css?v=109"
     },
     {
       "name": "no remote CDN or @import in CSS",
@@ -75,7 +75,7 @@
       "detail": ""
     },
     {
-      "name": "release label is 版本 1.0.7",
+      "name": "release label is 版本 1.0.4",
       "ok": true,
       "detail": ""
     },

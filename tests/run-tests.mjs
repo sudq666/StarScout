@@ -64,9 +64,9 @@ const POOL = [
 
 // ── Catalog layer ────────────────────────────────────────────────────────────────────────────────
 group('catalog');
-await test('release constant is 1.0.3 build 1', () => {
-  assert.equal(Data.RELEASE.version, '1.0.3'); assert.equal(Data.RELEASE.build, 1);
-  assert.match(Data.RELEASE.label, /1\.0\.3/);
+await test('release constant is 1.0.4 build 2', () => {
+  assert.equal(Data.RELEASE.version, '1.0.4'); assert.equal(Data.RELEASE.build, 2);
+  assert.match(Data.RELEASE.label, /1\.0\.4/);
 });
 await test('14 taxonomy chips: 全部 + 13 categories', () => {
   assert.equal(Data.TAXONOMY.length, 14);
@@ -103,6 +103,30 @@ await test('compact numbers / bytes / relative time', () => {
   assert.equal(Data.relativeUpdate(0), '刚刚更新'); assert.equal(Data.relativeUpdate(34), '1 天前更新'); assert.equal(Data.relativeUpdate(24 * 65), '2 个月前更新');
 });
 
+group('classifier');
+await test('games: playable titles and dedicated console emulators stay games', () => {
+  const cases = [
+    { name: 'OpenEmu', topics: ['emulation', 'emulator', 'macos', 'retrogaming'], description: 'Retro video game emulation for macOS', language: 'Swift' },
+    { name: 'shadPS4', topics: ['cpp', 'emulation', 'emulator', 'playstation4'], description: 'PS4 emulator', language: 'C++' },
+    { name: 'Unciv', topics: ['4x-strategy-game', 'game', 'android'], description: 'turn-based strategy', language: 'Java' }
+  ];
+  cases.forEach(c => assert.equal(Data.classifyRepository(c), 'games'));
+});
+await test('games: generic emulators, porting kits, tools and terminals are not games', () => {
+  const cases = [
+    { name: 'apkstart', topics: ['android', 'apk', 'electron', 'emulator', 'qemu', 'windows'], description: 'Windows 上的安卓应用运行器', language: 'JavaScript' },
+    { name: 'AnyPS5', topics: ['game-porting', 'ps5', 'ps5-tools', 'vulkan'], description: 'Tool for automatic PS5 executables porting', language: 'C++' },
+    { name: 'CompactGUI', topics: ['compression', 'csharp', 'dotnet', 'game', 'vbnet'], description: 'Reduce the space taken up by games', language: 'Visual Basic .NET' },
+    { name: 'cool-retro-term', topics: ['linux', 'macos', 'qml', 'qt', 'retro', 'terminal'], description: 'A good looking terminal emulator', language: 'QML' },
+    { name: 'keepassxc', topics: ['password', 'password-manager', 'keepass'], description: 'community-driven password safe', language: 'C++' }
+  ];
+  cases.forEach(c => assert.notEqual(Data.classifyRepository(c), 'games'));
+});
+await test('classifier matches word boundaries, not substrings', () => {
+  // "unity" inside "community" must not read as the Unity game engine.
+  assert.notEqual(Data.classifyRepository({ name: 'keepassxc', topics: ['password-manager'], description: 'community-driven password safe', language: 'C++' }), 'games');
+});
+
 // ── Search logic ─────────────────────────────────────────────────────────────────────────────────
 group('search');
 await test('category multi-select is OR', () => {
@@ -123,6 +147,14 @@ await test('sort: stars default, updated ascending, name alphabetical', () => {
   assert.deepEqual(Core.filterSearchPool(POOL, {}).map(a => a.id), ['beta/notes-pro', 'alpha/notes', 'gamma/notes']);
   assert.deepEqual(Core.filterSearchPool(POOL, { sortKey: 'updated' }).map(a => a.id), ['gamma/notes', 'alpha/notes', 'beta/notes-pro']);
   assert.deepEqual(Core.filterSearchPool(POOL, { sortKey: 'name' }).map(a => a.id), ['alpha/notes', 'gamma/notes', 'beta/notes-pro']);
+});
+await test('updated sort: records without a date sink to the bottom', () => {
+  const pool = [
+    { id: 'x/a', name: 'a', category: 'tools', stars: 100, updatedHours: 5 },
+    { id: 'y/b', name: 'b', category: 'tools', stars: 90 },
+    { id: 'z/c', name: 'c', category: 'tools', stars: 80, updatedHours: 2 }
+  ];
+  assert.deepEqual(Core.filterSearchPool(pool, { sortKey: 'updated' }).map(a => a.id), ['z/c', 'x/a', 'y/b']);
 });
 await test('exact name match has priority over larger non-exact star counts', () => {
   const ids = Core.filterSearchPool(POOL, { text: 'notes', sortKey: 'stars' }).map(a => a.id);

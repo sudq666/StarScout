@@ -191,7 +191,9 @@
   function compareApplications(sortKey) {
     if (sortKey === 'updated') {
       return function (a, b) {
-        var delta = (Number(a.updatedHours) || 0) - (Number(b.updatedHours) || 0);
+        var ah = Number(a.updatedHours); ah = isFinite(ah) ? ah : 1e9;
+        var bh = Number(b.updatedHours); bh = isFinite(bh) ? bh : 1e9;
+        var delta = ah - bh;
         if (delta !== 0) return delta;
         return (Number(b.stars) || 0) - (Number(a.stars) || 0);
       };
@@ -748,8 +750,11 @@
     var seen = {};
     var out = [];
     (list || []).forEach(function (app) {
-      if (!app || !app.id || seen[app.id]) return;
-      seen[app.id] = true;
+      if (!app) return;
+      var key = String(app.id || '').toLowerCase();
+      if (!key && app.owner && app.repo) key = String(app.owner).toLowerCase() + '/' + String(app.repo).toLowerCase();
+      if (!key || seen[key]) return;
+      seen[key] = true;
       out.push(app);
     });
     return out;
@@ -2710,29 +2715,47 @@
     return offlineFallback(kind);
   }
 
+  // The full catalogue when the index is loaded; otherwise only the pools already fetched.
+  function discoverIndexBacked() {
+    return (typeof IndexStore !== 'undefined' && IndexStore && IndexStore.ready && IndexStore.ready());
+  }
+
   function discoverListForDisplay() {
     var kind = runtime.feedKind;
-    var apps = discoverPoolFor(kind);
-    if (runtime.discoverCategory !== 'all') {
-      apps = apps.filter(function (app) { return app.category === runtime.discoverCategory; });
-      (runtime.categoryFallback[runtime.discoverCategory] || []).forEach(function (app) {
-        apps.push(app);
-      });
-      apps = dedupeRecords(apps);
-    }
+    var category = runtime.discoverCategory;
     var windowDays = Number(runtime.feedFilter.windowDays) || 0;
     var starMin = Number(runtime.feedFilter.starMin) || 0;
-    if (windowDays > 0) apps = apps.filter(function (app) { return Number(app.updatedHours || 0) <= windowDays * 24; });
-    if (starMin > 0) apps = apps.filter(function (app) { return Number(app.stars || 0) >= starMin; });
-    return apps.slice().sort(function (a, b) {
+    function passes(app) {
+      if (!app || !app.id) return false;
+      if (category !== 'all' && app.category !== category) return false;
+      if (windowDays > 0 && Number(app.updatedHours || 0) > windowDays * 24) return false;
+      if (starMin > 0 && Number(app.stars || 0) < starMin) return false;
+      return true;
+    }
+    var apps = discoverPoolFor(kind).filter(passes);
+    if (category !== 'all') {
+      (runtime.categoryFallback[category] || []).forEach(function (app) {
+        if (passes(app)) apps.push(app);
+      });
+    }
+    apps = dedupeRecords(apps);
+    // The index holds the whole catalogue, so a filtered count is exact there. Online /
+    // offline sources only know what they loaded, so the total falls back to loaded length.
+    var indexBacked = discoverIndexBacked();
+    var total = indexBacked ? IndexStore.apps().filter(passes).length : apps.length;
+    total = Math.max(total, apps.length);
+    apps = apps.slice().sort(function (a, b) {
       if (kind === 'fresh' || kind === 'updated') {
-        var recency = (Number(a.updatedHours) || 0) - (Number(b.updatedHours) || 0);
+        var ah = Number(a.updatedHours); ah = isFinite(ah) ? ah : 1e9;
+        var bh = Number(b.updatedHours); bh = isFinite(bh) ? bh : 1e9;
+        var recency = ah - bh;
         if (recency !== 0) return recency;
       }
       var delta = (Number(b.stars) || 0) - (Number(a.stars) || 0);
       if (delta !== 0) return delta;
       return String(a.name || '').localeCompare(String(b.name || ''), 'en', { sensitivity: 'base' });
     });
+    return { apps: apps, total: total };
   }
 
   // When the local pool has no item for a chosen category, relax to an online query
@@ -2747,9 +2770,10 @@
     Core.apiSearch(query, { sort: 'stars', order: 'desc', perPage: 30 }).then(function (payload) {
       var items = payload && Array.isArray(payload.items) ? payload.items : [];
       var recs = items.map(function (raw) { return Catalog.toApplicationRecord(raw, Core.net.now()); });
-      recs.forEach(function (app) { app.category = key; });
-      runtime.categoryFallback[key] = recs;
+      // Keep the record's own classification: the online query is broad, so a generic
+      // emulator / tool must not be force-labelled as the browsed category.
       recs.forEach(function (app) { runtime.known.set(app.id, app); });
+      runtime.categoryFallback[key] = recs.filter(function (app) { return app.category === key; });
       if (runtime.view === 'discover') paintDiscover();
     }, function () {
       runtime.categoryFallback[key] = [];
@@ -2825,7 +2849,8 @@
     if (!feed) return;
     feed.classList.toggle('is-grid', runtime.layout === 'grid');
     if (runtime.feedLoading[runtime.feedKind]) { feed.innerHTML = skeletonCardsHtml(3); return; }
-    var apps = discoverListForDisplay();
+    var list = discoverListForDisplay();
+    var apps = list.apps;
     var moreHost = byId('feedMore');
     if (!apps.length) {
       ensureCategoryFallback();
@@ -2836,12 +2861,15 @@
     feed.innerHTML = apps.map(function (app) { return appCardHtml(app); }).join('');
     if (moreHost) {
       var meta = runtime.discoveryMeta[runtime.feedKind];
+      var shown = apps.length;
+      var filteredTotal = list.total;
+      var hasMore = !!((meta && meta.hasMore) || filteredTotal > shown);
       if (runtime.feedMoreLoading[runtime.feedKind]) {
         moreHost.innerHTML = '<button type="button" class="st-more-btn" disabled>正在加载…</button>';
-      } else if (meta && meta.hasMore) {
-        moreHost.innerHTML = '<button type="button" class="st-more-btn" data-act="feed-more">加载更多 · 已显示 ' + apps.length + ' / 共 ' + escapeHtml(Catalog.compactNumber(meta.total)) + '</button>';
-      } else if (meta && meta.total > apps.length) {
-        moreHost.innerHTML = '<p class="st-more-done">已显示 ' + apps.length + ' 个 · 这就是全部了</p>';
+      } else if (hasMore) {
+        moreHost.innerHTML = '<button type="button" class="st-more-btn" data-act="feed-more">加载更多 · 已显示 ' + shown + ' / 共 ' + escapeHtml(Catalog.compactNumber(filteredTotal)) + '</button>';
+      } else if (shown > 0) {
+        moreHost.innerHTML = '<p class="st-more-done">已显示 ' + shown + ' 个 · 这就是全部了</p>';
       } else {
         moreHost.innerHTML = '';
       }
