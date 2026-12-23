@@ -68,6 +68,16 @@
   var FONT_ORDER = Object.freeze(['small', 'normal', 'large']);
   var PLATFORM_ORDER = Object.freeze(['ios', 'android', 'macos', 'windows', 'linux']);
   var PLATFORM_LABELS = Object.freeze({ ios: 'iOS', android: 'Android', macos: 'macOS', windows: 'Windows', linux: 'Linux' });
+  // "iOS / Android" — used wherever the chips have to explain what the current level keeps.
+  function platformLabelsOf(platforms) {
+    var out = [];
+    PLATFORM_ORDER.forEach(function (p) {
+      if (platforms && typeof platforms.has === 'function' ? platforms.has(p) : (platforms || []).indexOf(p) !== -1) {
+        out.push(PLATFORM_LABELS[p]);
+      }
+    });
+    return out.join(' / ') || '该平台';
+  }
   var APPLE_ICON = '<svg class="st-apple-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M17.05 12.54c-.03-2.88 2.35-4.26 2.46-4.33-1.34-1.96-3.42-2.23-4.15-2.26-1.76-.18-3.44 1.06-4.33 1.06-.89 0-2.27-1.03-3.74-1.0-1.92.03-3.69 1.12-4.68 2.84-2 3.46-.51 8.59 1.44 11.41.95 1.37 2.08 2.91 3.56 2.85 1.43-.06 1.97-.92 3.69-.92 1.72 0 2.21.92 3.71.89 1.54-.03 2.51-1.39 3.45-2.76 1.08-1.58 1.52-3.11 1.55-3.19-.03-.01-2.96-1.13-2.99-4.45ZM14.2 4.42c.78-.95 1.31-2.27 1.16-3.58-1.12.05-2.48.75-3.29 1.7-.72.83-1.35 2.16-1.18 3.45 1.25.1 2.53-.64 3.31-1.57Z"/></svg>';
   var CODE_ICON = '<i class="st-source-ico" aria-hidden="true"></i>';
   var PLATFORM_ICONS = Object.freeze({
@@ -1531,14 +1541,26 @@
   }
 
   /** Return ios/android/macos/windows/linux or null for an asset filename. */
-  function platformOfAsset(filename) {
+  // Filtering by platform may only be driven by a real installer file. A name such as
+  // "last30days-core-darwin-arm64" is a CLI binary inside a source archive, and
+  // "ventoy-linux.tar.gz" is a source bundle — neither is an install package, so neither
+  // may ever satisfy the iOS / Android / macOS / Windows / Linux chips.
+  function installerPlatformOfAsset(filename) {
     var lower = String(filename || '').trim().toLowerCase();
     if (!lower) return null;
     if (/\.(ipa|tipa)$/.test(lower)) return 'ios';
     if (/\.(apk|apks|aab)$/.test(lower)) return 'android';
     if (/\.(dmg|pkg)$/.test(lower)) return 'macos';
-    if (/\.(exe|msi|msix|msixbundle|appx)$/.test(lower)) return 'windows';
+    if (/\.(exe|msi|msix|msixbundle|appx|appxbundle)$/.test(lower)) return 'windows';
     if (/\.(appimage|deb|rpm|flatpak|snap)$/.test(lower)) return 'linux';
+    return null;
+  }
+
+  function platformOfAsset(filename) {
+    var lower = String(filename || '').trim().toLowerCase();
+    if (!lower) return null;
+    var installer = installerPlatformOfAsset(lower);
+    if (installer) return installer;
     if (hasWord(lower, 'android')) return 'android';
     if (hasWord(lower, 'ios') || hasWord(lower, 'iphone') || hasWord(lower, 'ipad')) return 'ios';
     if (hasWord(lower, 'macos') || hasWord(lower, 'osx') || hasWord(lower, 'darwin') || hasWord(lower, 'mac') || hasWord(lower, 'apple')) return 'macos';
@@ -1730,7 +1752,10 @@
     var tags = maybe(raw[STORAGE_KEYS.tags], {});
     var ipa = maybe(raw[STORAGE_KEYS.ipaResults], {});
     var counts = maybe(raw[STORAGE_KEYS.releaseCounts], {});
-    var plats = maybe(raw[STORAGE_KEYS.platformResults], {});
+    // Older builds accepted "claw-macos-arm64" (a bare binary) as a macOS package. Any cache
+    // written under the loose rule is dropped here, so 1.0.7 starts from installer facts only.
+    var rawPlats = maybe(raw[STORAGE_KEYS.platformResults], {});
+    var plats = (rawPlats && rawPlats.__rule === 2 && plain(rawPlats.results)) ? rawPlats.results : {};
     var releases = maybe(raw[STORAGE_KEYS.releasesCache], {});
     var readmes = maybe(raw[STORAGE_KEYS.readmeCache], {});
     var stats = maybe(raw[STORAGE_KEYS.searchStats], { total: 0, items: [] });
@@ -2330,16 +2355,23 @@
     return Number(days) >= 7 ? 'created' : 'pushed';
   }
 
-  // A platform board is "the app stores of open source": no keyword, only platform chips.
-  function platformOnlyBoard(box) {
-    var s = box || runtime.search;
-    return !!(s && s.platforms && s.platforms.size > 0 && !String(s.query || '').trim());
+  // Filters are levels, not separate boards: 类型 → 时间 → 星标 → 平台 each narrow the set
+  // produced by the level above, and 平台 only keeps rows with a real installer. The verified
+  // index below is therefore a *cache for the release check*, never a result list of its own.
+  var platformSeedIndex = null;
+  function platformSeedPlatformsOf(id) {
+    if (!platformSeedIndex) {
+      platformSeedIndex = {};
+      var seed = Catalog.PLATFORM_SEED;
+      ((seed && seed.items) || []).forEach(function (item) {
+        if (!item || !item.full) return;
+        platformSeedIndex[item.full] = (item.platforms || []).slice();
+      });
+    }
+    return platformSeedIndex[id] || null;
   }
 
-  // GitHub's public API cannot search by release asset, and exact per-repo release checks are
-  // capped at 60 requests per hour, so a live page alone answers "Windows" with an empty list.
-  // This index is the verified floor: every repo below was checked against its real release
-  // assets, and live checks keep appending to it.
+  // Kept so a verified repo opened from a result list still resolves without a request.
   var platformSeedCache = null;
   function platformSeedRecords() {
     if (platformSeedCache) return platformSeedCache;
@@ -2364,44 +2396,17 @@
         app.verifiedPlatforms = (item.platforms || []).slice();
         app.seedVerified = true;
         out.push(app);
-        try { runtime.known.set(app.id, app); } catch (e) { /* known is best-effort */ }
+        if (!runtime.known.has(app.id)) { try { runtime.known.set(app.id, app); } catch (e) { /* best-effort */ } }
       });
     }
     platformSeedCache = out;
     return out;
   }
 
-  function platformSeedCountOf(platform) {
-    var n = 0;
-    platformSeedRecords().forEach(function (app) {
-      if ((app.verifiedPlatforms || []).indexOf(platform) > -1) n += 1;
-    });
-    return n;
-  }
-
-  // Seed rows never went through GitHub, so a time window or a star floor has to be applied
-  // here too — otherwise "天" would show a repo last pushed eight days ago.
-  function seededRowsForBoard(box) {
-    var s = box || runtime.search;
-    var rows = platformSeedRecords();
-    var winDays = Number(s.timeWindowDays) || 0;
-    var minStars = Number(s.starMin) || 0;
-    if (!winDays && !minStars) return rows;
-    var now = Date.now();
-    return rows.filter(function (app) {
-      if (minStars > 0 && Number(app.stars || 0) < minStars) return false;
-      if (!winDays) return true;
-      // 周 / 月 / 年 mean "born inside the window", exactly like the live query does.
-      if (winDays >= 7) return Number(app.createdAt || 0) > 0 && (now - Number(app.createdAt)) <= winDays * 86400000;
-      return Number(app.updatedHours || 0) <= 24;
-    });
-  }
-
   function currentSearchResults() {
     var s = runtime.search;
     var isLive = s.pool !== null;
     var pool = isLive ? s.pool : [];
-    if (platformOnlyBoard(s)) pool = dedupeRecords(pool.concat(seededRowsForBoard(s)));
     return filterSearchPool(pool, {
       // A live pool is already GitHub's answer to the query: re-matching the typed
       // Chinese word against English repo names would throw the concept results away.
@@ -2511,16 +2516,15 @@
     if (platMount) {
       platMount.innerHTML = PLATFORM_ORDER.map(function (p) {
         var on = s.platforms.has(p);
-        var count = platformSeedCountOf(p);
         return '<button type="button" class="st-chip' + (on ? ' is-on' : '') + '" data-act="search-platform" data-platform="' + p + '" aria-pressed="' + on + '">' +
-          escapeHtml(PLATFORM_LABELS[p]) + (count ? '<span class="st-chip-num">' + count + '</span>' : '') + '</button>';
+          escapeHtml(PLATFORM_LABELS[p]) + '</button>';
       }).join('');
     }
     var platHint = byId('platformHint');
     if (platHint) {
-      if (!s.platforms.size) platHint.textContent = '需有安装包';
-      else if (s.platformChecking) platHint.textContent = '正在核对…';
-      else platHint.textContent = '只留真有安装包的';
+      if (!s.platforms.size) platHint.textContent = '选平台＝只看有该平台安装包的';
+      else if (s.platformChecking) platHint.textContent = '正在核对上一级结果…';
+      else platHint.textContent = '已只保留带' + platformLabelsOf(s.platforms) + '安装包的';
     }
     var sortBtn = byId('sortBtn');
     if (sortBtn) {
@@ -2530,7 +2534,10 @@
     var suggestMount = byId('suggestMount');
     if (suggestMount) suggestMount.innerHTML = suggestionHtml();
 
-    var results = (s.pool !== null || platformOnlyBoard(s)) ? currentSearchResults() : [];
+    // Levels narrow each other: whatever the chips above already produced is the "上一级" set,
+    // and the platform chips can only take rows out of it — never add a board of their own.
+    var results = s.pool !== null ? currentSearchResults() : [];
+    var baseCount = Array.isArray(s.pool) ? s.pool.length : 0;
     var hasQuery = s.query.trim() !== '';
     var hasFilter = !searchFiltersAreDefault(s);
     var toolsRow = document.querySelector('.st-search-tools');
@@ -2540,19 +2547,16 @@
     if (meta) {
       var text;
       if (s.loading) text = '<span class="st-mini-spin"></span>正在搜索 GitHub…';
-      else if (s.pool === null && !platformOnlyBoard(s)) text = '';
-      else {
-        var seedHits = 0;
-        var liveHits = 0;
-        results.forEach(function (app) {
-          if (!(app.verifiedPlatforms && app.verifiedPlatforms.length)) return;
-          if (app.seedVerified) seedHits += 1; else liveHits += 1;
-        });
-        var seedDate = (Catalog.PLATFORM_SEED && Catalog.PLATFORM_SEED.verifiedAt) || '';
+      else if (s.pool === null) text = '';
+      else if (s.platforms.size) {
+        // Say the arithmetic out loud, so "点了 iOS 只剩几个" reads as narrowing, not as a bug.
+        text = 'GitHub 实时 · 上一级 ' + baseCount + ' 个 → 带' + platformLabelsOf(s.platforms) +
+          '安装包 ' + results.length + ' 个' +
+          (s.platformChecking ? ' · 正在逐个核对…' : '') +
+          (s.partial ? ' · 部分结果（GitHub 限流）' : '');
+      } else {
         text = 'GitHub 实时 · 已加载 ' + results.length + ' 个' +
           (hasFilter ? '（已筛选）' : '') +
-          (seedHits ? ' · 内置已验证 ' + seedHits + ' 个' + (seedDate ? '（' + seedDate + ' 核对）' : '') : '') +
-          (liveHits ? ' · 本次新核 ' + liveHits + ' 个' : '') +
           (s.partial ? ' · 部分结果（GitHub 限流）' : '');
       }
       meta.innerHTML = '<span class="st-meta-text">' + text + '</span>';
@@ -2563,24 +2567,22 @@
     if (moreHost) moreHost.innerHTML = '';
     if (s.loading) { mount.innerHTML = skeletonCardsHtml(2); return; }
     if (!hasQuery && !hasFilter) { mount.innerHTML = ''; return; }
-    if (!results.length && s.platforms.size && Array.isArray(s.pool) && s.pool.length) {
+    if (!results.length && s.platforms.size && baseCount) {
       // Platform filtering is asset-verified only, so a fresh result set starts out empty
       // while the release checks run. Say that instead of "nothing found".
       var rawPending = s.pool.filter(function (app) { return !(app.verifiedPlatforms && app.verifiedPlatforms.length); }).length;
       if (rawPending) {
-        var clearBtn = hasQuery
-          ? '<button type="button" class="st-empty-suggest" data-act="search-clear-query">去掉关键词，看平台榜</button>'
-          : '';
         if (s.platformChecking) {
-          mount.innerHTML = emptyStateHtml('🧩', '正在核对安装包', '逐个读取 release 资产，只留下真有该平台安装包的仓库。');
+          mount.innerHTML = emptyStateHtml('🧩', '正在核对这 ' + baseCount + ' 个结果的安装包',
+            '逐个读取 release，只留下真有' + platformLabelsOf(s.platforms) + '安装包的仓库。');
           if (moreHost) moreHost.innerHTML = '<button type="button" class="st-more-btn" disabled>正在核对…</button>';
         } else if (s.verifyLimited) {
           mount.innerHTML = emptyStateHtml('⏳', 'GitHub 接口额度用完了',
-            '匿名接口每小时只有 60 次，现在已经用完。等十几分钟再核，或去掉关键词直接看内置已验证的平台榜。') + clearBtn;
-          if (moreHost) moreHost.innerHTML = '<button type="button" class="st-more-btn" data-act="verify-platforms">再试一次 · 待查 ' + rawPending + ' 个</button>';
+            '匿名接口每小时只有 60 次，这轮核对被挡住了。等十几分钟再点「继续核对」，已核对的仓库会记住。');
+          if (moreHost) moreHost.innerHTML = '<button type="button" class="st-more-btn" data-act="verify-platforms">继续核对 · 还剩 ' + rawPending + ' 个</button>';
         } else {
-          mount.innerHTML = emptyStateHtml('🧩', '这批还没核对安装包',
-            '点下面的按钮逐个读 release 资产；只有真有该平台安装包的仓库会被留下。') + clearBtn;
+          mount.innerHTML = emptyStateHtml('🧩', '还有 ' + rawPending + ' 个结果没核对安装包',
+            '点下面的按钮逐个读 release；只有真有' + platformLabelsOf(s.platforms) + '安装包的仓库才会留下。');
           if (moreHost) moreHost.innerHTML = '<button type="button" class="st-more-btn" data-act="verify-platforms">核对安装包 · ' + rawPending + ' 个待查</button>';
         }
         return;
@@ -2588,20 +2590,14 @@
     }
     if (!results.length) {
       if (s.platforms.size) {
-        // Verified rows only, so an answer after checking can honestly be "none of these
-        // ship it" — and the way forward is a fresh batch, not a relaxed rule.
-        if (hasQuery) {
-          // A keyword narrows the pool to a handful of repos, which usually ship nothing.
-          mount.innerHTML = emptyStateHtml('🧩', '这个关键词下没有该平台的安装包',
-            '平台筛选只认真实的 release 安装包。去掉关键词可以直接看该平台的完整榜单。') +
-            '<button type="button" class="st-empty-suggest" data-act="search-clear-query">去掉关键词，看平台榜</button>';
-          return;
-        }
-        mount.innerHTML = emptyStateHtml('🧩', '这批结果没有该平台的安装包', '已核对的仓库都不带该平台安装包，加载更多换一批继续核。');
+        // Everything above was checked and none of it ships the platform: that is a real
+        // answer, and the way forward is a bigger 上一级 set, not a relaxed rule.
+        mount.innerHTML = emptyStateHtml('🧩', '这 ' + baseCount + ' 个结果里没有带' + platformLabelsOf(s.platforms) + '安装包的',
+          '平台这一级只做减法：只从上面几级的结果里挑，不会另外找一批。想看更多就把上面几级放宽，或加载更多结果再核。');
         if (moreHost && s.hasMore) {
           moreHost.innerHTML = s.moreLoading
             ? '<button type="button" class="st-more-btn" disabled>正在加载…</button>'
-            : '<button type="button" class="st-more-btn" data-act="search-more">加载更多 · 换一批</button>';
+            : '<button type="button" class="st-more-btn" data-act="search-more">加载更多结果 · 继续核</button>';
         }
         return;
       }
@@ -2874,10 +2870,20 @@
   function platformsOfRelease(rel) {
     var out = [];
     ((rel && rel.assets) || []).forEach(function (asset) {
-      var p = platformOfAsset(asset && (asset.name || asset.browser_download_url || ''));
+      // Installer files only: a darwin/linux binary inside a source archive proves nothing
+      // about "this app ships for macOS", which is what the chip promises.
+      var p = installerPlatformOfAsset(asset && (asset.name || asset.browser_download_url || ''));
       if (p && out.indexOf(p) === -1) out.push(p);
     });
     return out;
+  }
+
+  // Platform results are only ever installer facts, so they carry the rule version that
+  // produced them; a stale cache from an older rule is ignored on read (see restoreMemory).
+  function savePlatformResults() {
+    try {
+      writeJson(STORAGE_KEYS.platformResults, { __rule: 2, results: runtime.platformResults || {} });
+    } catch (err) { /* storage full */ }
   }
 
   function verifyPlatforms(limit) {
@@ -2886,12 +2892,32 @@
     // Candidates come from the raw pool: in exact mode the filtered list would already have
     // dropped every row it has not judged yet, which is exactly what needs checking.
     var results = Array.isArray(s.pool) && s.pool.length ? s.pool : currentSearchResults();
+    // Rows already in the verified index cost no request at all.
+    results.forEach(function (app) {
+      if (app.verifiedPlatforms && app.verifiedPlatforms.length) {
+        if (!runtime.platformResults) runtime.platformResults = {};
+        if (!runtime.platformResults[app.id]) {
+          var seeded = {};
+          app.verifiedPlatforms.forEach(function (p) { seeded[p] = 1; });
+          runtime.platformResults[app.id] = seeded;
+        }
+        return;
+      }
+      var fromIndex = platformSeedPlatformsOf(app.id);
+      if (!fromIndex || !fromIndex.length) return;
+      app.verifiedPlatforms = fromIndex.slice();
+      app.seedVerified = true;
+      if (!runtime.platformResults) runtime.platformResults = {};
+      var counts = {};
+      fromIndex.forEach(function (p) { counts[p] = 1; });
+      runtime.platformResults[app.id] = counts;
+    });
     var pending = results.filter(function (app) {
       var cached = runtime.platformResults || {};
       if (cached[app.id]) { app.verifiedPlatforms = Object.keys(cached[app.id]); return false; }
       return !(app.verifiedPlatforms && app.verifiedPlatforms.length);
     }).slice(0, Math.max(1, Number(limit) || 10));
-    if (!pending.length) { showToast('已加载的结果都核对过了'); return; }
+    if (!pending.length) { refreshSearch(); return; }
     s.platformChecking = true;
     s.verifyLimited = false;
     refreshSearch();
@@ -2919,7 +2945,7 @@
     });
     chain.then(function () {
       s.platformChecking = false;
-      try { writeJson(STORAGE_KEYS.platformResults, runtime.platformResults || {}); } catch (err) { /* storage full */ }
+      savePlatformResults();
       if (!done && failed) {
         // An exhausted anonymous quota is the normal end state, not a mystery: say so and
         // stop pretending a check is still running.
@@ -2930,16 +2956,14 @@
         showToast('已核对 ' + done + ' 个仓库的安装包');
       }
       refreshSearch();
-      // A platform-only board can come back empty simply because the first batch happened
-      // to ship nothing. Keep going for a couple of batches before telling the user "none",
-      // so one tap is enough to get an answer instead of tap-verify-tap-verify.
+      // The platform level should answer for the whole 上一级 set, not just the first batch,
+      // so keep checking (up to the quota wall) instead of making the user tap again.
       var poolRows = Array.isArray(s.pool) ? s.pool : [];
       var pendingLeft = poolRows.filter(function (app) {
         return !(app.verifiedPlatforms && app.verifiedPlatforms.length);
       }).length;
-      var matchedNow = s.platforms.size ? currentSearchResults().length : 0;
       var batches = Number(s.autoVerifyBatches) || 0;
-      if (done && matchedNow < 8 && pendingLeft && batches < 3) {
+      if (done && pendingLeft && batches < 3) {
         s.autoVerifyBatches = batches + 1;
         window.setTimeout(function () { verifyPlatforms(12); }, 700);
       }
@@ -3157,7 +3181,7 @@
     PLATFORM_ORDER.forEach(function (p) { platformCounts[p] = report.platforms[p].length; });
     runtime.platformResults[d.app.id] = platformCounts;
     writeJson(STORAGE_KEYS.ipaResults, runtime.ipaResults);
-    writeJson(STORAGE_KEYS.platformResults, runtime.platformResults);
+    savePlatformResults();
     refreshInstallArea();
   }
 
@@ -3690,7 +3714,7 @@
     writeJson(STORAGE_KEYS.tags, runtime.tags);
     writeJson(STORAGE_KEYS.ipaResults, runtime.ipaResults);
     writeJson(STORAGE_KEYS.releaseCounts, runtime.releaseCounts);
-    writeJson(STORAGE_KEYS.platformResults, runtime.platformResults);
+    savePlatformResults();
     writeJson(STORAGE_KEYS.trCache, {});
     showToast('已清理浏览缓存与译文缓存');
     if (runtime.view === 'discover') paintDiscover();
