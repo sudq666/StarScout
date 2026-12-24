@@ -1,0 +1,45 @@
+name: Attach IPA 1.1.3
+
+# Codemagic 产物需登录态，CI 拉不到；把已下载的 1.1.3 IPA 传到 CDN 后由这里挂上。
+on:
+  push:
+    paths:
+      - '.ci/ipa-113.trigger'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  attach:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download IPA
+        run: |
+          set -e
+          SRC=$(head -n1 .ci/ipa-113-url.txt)
+          echo "source: $SRC"
+          curl -fL --retry 3 --connect-timeout 30 --max-time 300 -o StarScout-iOS-1.1.3-unsigned.ipa "$SRC"
+          ls -l StarScout-iOS-1.1.3-unsigned.ipa
+          unzip -l StarScout-iOS-1.1.3-unsigned.ipa | head -8
+          unzip -p StarScout-iOS-1.1.3-unsigned.ipa 'Payload/StarScout.app/Web/data.js' | grep -m1 "1.1.3"
+
+      - name: Upload to v1.1.3
+        run: |
+          set -e
+          gh release upload v1.1.3 StarScout-iOS-1.1.3-unsigned.ipa --clobber
+
+      - name: Refresh SHA256SUMS
+        run: |
+          set -e
+          mkdir -p dist
+          gh release download v1.1.3 -p '*.apk' -p '*.ipa' -D dist --clobber
+          (cd dist && sha256sum * > ../SHA256SUMS.txt)
+          cat SHA256SUMS.txt
+          gh release upload v1.1.3 SHA256SUMS.txt --clobber
+          gh release view v1.1.3 --json assets -q '.assets[].name'
