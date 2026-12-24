@@ -30,7 +30,7 @@ jobs:
           SDKMANAGER=$(ls "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager 2>/dev/null | head -1)
           yes | "$SDKMANAGER" "platforms;android-35" "build-tools;35.0.1"
 
-      # 网页层用 .ci/phone-src.txt 指向的云端打包版本，覆盖仓库里的旧文件
+      # 网页层用 .ci/phone-src.txt 指向的源码包，覆盖仓库里的旧文件
       - name: Apply web sources
         run: |
           SRC=$(head -n1 .ci/phone-src.txt)
@@ -38,6 +38,7 @@ jobs:
           curl -fL "$SRC" -o /tmp/web.zip
           unzip -o /tmp/web.zip -d .
           grep -c "createSearchStream" StarScout/Web/app.js
+          grep -q "version: '1.1.2', build: 11" StarScout/Web/data.js
           ls -l StarScout/Web/app.js StarScout/Web/styles.css
 
       - name: Install python deps
@@ -75,11 +76,17 @@ jobs:
       - name: Rename artifact
         run: |
           mkdir -p out
-          cp android/app/build/outputs/apk/release/app-release.apk out/StarScout-Android-1.1.1-universal.apk
+          cp android/app/build/outputs/apk/release/app-release.apk out/StarScout-Android-1.1.2-universal.apk
           sha256sum out/*.apk
           ls -lh out
 
-      - name: Publish to v1.1.1
+      - name: Publish to v1.1.2
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh release upload v1.1.1 out/StarScout-Android-1.1.1-universal.apk --clobber
+        run: |
+          set -e
+          if gh release view v1.1.2 > /dev/null 2>&1; then
+            gh release upload v1.1.2 out/StarScout-Android-1.1.2-universal.apk --clobber
+          else
+            echo 'v1.1.2 尚未创建，交给 Release 1.1.2 流水线发布'
+          fi
