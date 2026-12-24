@@ -58,7 +58,7 @@ calls.length = 0;
 await Core.apiSearch('game pushed:>=2026-11-24', { perPage: 100, page: 1, sort: 'best' });
 ok(calls.some((u) => u.includes('per_page=100')), '列表单页请求 per_page=100');
 
-// ── 5. 请求网关：只改写 GitHub 白名单域名 ──────────────────────
+// ── 5. 请求网关：只改写 GitHub 白名单域名 ───────────────────────────
 ok(Core.net.viaGateway('https://api.github.com/repos/a/b') === 'https://api.github.com/repos/a/b', '未设置网关时直连');
 Core.net.setGateway('https://proxy.example.com/');
 ok(Core.net.viaGateway('https://api.github.com/repos/a/b') === 'https://proxy.example.com/https://api.github.com/repos/a/b', '设置网关后改写 GitHub API 请求');
@@ -66,9 +66,9 @@ ok(Core.net.viaGateway('https://raw.githubusercontent.com/a/b/main/README.md').s
 ok(Core.net.viaGateway('https://api.mymemory.translated.net/get?q=x') === 'https://api.mymemory.translated.net/get?q=x', '翻译接口不被网关改写');
 Core.net.setGateway('');
 
-// ── 7. 双端版本号一致 ────────────────────────────────────
+// ── 6. 双端版本号一致 ───────────────────────────────────────────────
 const data = readFileSync(new URL('data.js', root), 'utf8');
-ok(/version: '1\.1\.1', build: 10/.test(data), 'data.js 版本 1.1.1 build 10');
+ok(/version: '1\.1\.3', build: 12/.test(data), 'data.js 版本 1.1.3 build 12');
 
 console.log(`\n${pass} passed, ${fail} failed, ${pass + fail} total`);
 process.exit(fail ? 1 : 0);

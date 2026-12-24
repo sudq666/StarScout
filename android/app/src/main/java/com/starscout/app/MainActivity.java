@@ -43,6 +43,7 @@ public class MainActivity extends AppCompatActivity {
 
     private WebView webView;
     private WebBridge bridge;
+    private ShellBridge shellBridge;
     private WebViewAssetLoader assetLoader;
     private FrameLayout root;
 
@@ -119,6 +120,8 @@ public class MainActivity extends AppCompatActivity {
 
         bridge = new WebBridge(this, ((StarScoutApp) getApplication()).translation());
         webView.addJavascriptInterface(bridge, "StarScoutHost");
+        shellBridge = new ShellBridge(this);
+        webView.addJavascriptInterface(shellBridge, "StarScoutShell");
 
         if (BuildConfig.DEBUG) {
             WebView.setWebContentsDebuggingEnabled(true);

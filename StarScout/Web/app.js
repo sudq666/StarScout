@@ -13,6 +13,12 @@
   var Catalog = globalScope.StarScoutData;
   if (!Catalog) throw new Error('StarScoutData must be loaded before app.js');
 
+  // 原生能力（应用内下载/安装、已装识别）。纯网页环境里是 null，所有调用点都要能没有它。
+  function shellNative() {
+    var api = globalScope.StarScoutNative;
+    return api && typeof api.page === 'function' ? api : null;
+  }
+
   // ─────────────────────────────────────────────────────────────────────────────────────────────
   // 0. Storage contract and constants
   // ─────────────────────────────────────────────────────────────────────────────────────────────
@@ -1147,6 +1153,101 @@
       }
       return Core.rankSearchRecords(merged, terms, rawText);
     });
+  };
+
+  // Search is pulled one GitHub page at a time (50 rows per request), never 5 queries x 100
+  // up front: the first page paints after roughly one round-trip, and the next page is only
+  // asked for when the reader actually reaches the bottom of the list.
+  Core.SEARCH_BATCH = 50;
+  Core.SEARCH_MAX_PAGE = 10;       // GitHub stops paging at 1000 rows per query
+  Core.SEARCH_PREFETCH_LANES = 1;  // 首屏只等一条请求，第二条在后台补上来
+  Core.createSearchStream = function (requests, language, terms, rawText, sort) {
+    var list = Array.isArray(requests) && requests.length ? requests.slice() : [String(rawText || '')];
+    var order = sort && sort !== 'best' ? sort : 'best';
+    var queue = list.map(function (expr) { return { expr: expr, page: 1 }; });
+    var acc = [];
+    var visible = [];
+    var seenIds = {};
+    var failures = 0;
+    var stopped = false;
+
+    function fetchPage(expr, pageNo, attempt) {
+      return Core.searchRepositories(expr, language, { perPage: Core.SEARCH_BATCH, page: pageNo, sort: order, order: 'desc' }).then(function (records) {
+        return records;
+      }, function (err) {
+        if (attempt < 2 && err && err.kind === 'ratelimit') {
+          return new Promise(function (resolve) { setTimeout(resolve, 2200); }).then(function () {
+            return fetchPage(expr, pageNo, attempt + 1);
+          });
+        }
+        failures += 1;
+        return [];
+      });
+    }
+
+    function merge() {
+      var merged = dedupeRecords(acc);
+      var ranked;
+      if (order !== 'best') {
+        var key = order === 'velocity' ? 'velocity' : order;
+        ranked = merged.slice().sort(compareApplications({ sortKey: key }));
+      } else {
+        ranked = Core.rankSearchRecords(merged, terms, rawText);
+      }
+      // Append-only: rows already on screen keep their slot, a new page lands below them.
+      var fresh = [];
+      ranked.forEach(function (app) {
+        var id = app && app.id ? String(app.id) : '';
+        if (!id || seenIds[id]) return;
+        seenIds[id] = true;
+        fresh.push(app);
+      });
+      if (fresh.length) visible = visible.concat(fresh);
+    }
+
+    function hasMore() {
+      return !stopped && queue.length > 0 && visible.length < SEARCH_RESULT_CAP;
+    }
+
+    function snapshot(appended) {
+      return { appended: appended || 0, visible: visible.slice(), hasMore: hasMore() };
+    }
+
+    function pump(count) {
+      var take = Math.min(Math.max(1, count || 1), queue.length);
+      if (stopped || !take || visible.length >= SEARCH_RESULT_CAP) {
+        queue.length = 0;
+        return Promise.resolve(snapshot(0));
+      }
+      var jobs = queue.splice(0, take);
+      return Promise.all(jobs.map(function (job) {
+        return fetchPage(job.expr, job.page, 0).then(function (records) {
+          if (stopped) return 0;
+          if (records && records.length) {
+            acc = acc.concat(records);
+            // A full page means there is plausibly another one behind it: queue it at the tail
+            // so every query's page 1 is served before anyone's page 2.
+            if (records.length >= Core.SEARCH_BATCH && job.page < Core.SEARCH_MAX_PAGE) {
+              queue.push({ expr: job.expr, page: job.page + 1 });
+            }
+          }
+          return records ? records.length : 0;
+        });
+      })).then(function () {
+        if (stopped) return snapshot(0);
+        var before = visible.length;
+        merge();
+        return snapshot(visible.length - before);
+      });
+    }
+
+    return {
+      pump: pump,
+      hasMore: hasMore,
+      visible: function () { return visible.slice(); },
+      partial: function () { return failures > 0; },
+      stop: function () { stopped = true; queue.length = 0; }
+    };
   };
 
   /**
@@ -2762,6 +2863,7 @@
     var fav = runtime.favorites.has(app.id);
     var fresh = runtime.favoriteUpdates.has(app.id) && runtime.favorites.has(app.id);
     var updateBadge = fresh ? '<span class="st-new-tag">有新版本</span>' : '';
+    var installedBadge = shellNative() && shellNative().canInstall() ? shellNative().badgeHtml(app.id) : '';
     var externalLabel = '在 GitHub 打开';
     return '<article class="st-app" data-card-id="' + safeIdAttr(app.id) + '">' +
       '<div class="st-app-head">' + avatarHtml(app, 54) +
@@ -2776,7 +2878,7 @@
         languageHtml(app) +
       '</div>' +
       platformBadgesHtml(app) +
-      '<div class="st-app-time"><span>' + escapeHtml(Catalog.relativeUpdate(app.updatedHours)) + '</span>' + updateBadge + '</div>' +
+      '<div class="st-app-time"><span>' + escapeHtml(Catalog.relativeUpdate(app.updatedHours)) + '</span>' + updateBadge + installedBadge + '</div>' +
       '<div class="st-app-actions">' +
         '<button type="button" class="st-btn st-btn-tint st-btn-grow" data-act="open-detail" data-id="' + safeIdAttr(app.id) + '">查看详情</button>' +
         '<button type="button" class="st-btn st-btn-square" data-act="open-url" data-url="' + escapeAttr(githubUrlFor(app)) + '" aria-label="' + externalLabel + '">' + ICONS.external + '</button>' +
@@ -2930,8 +3032,18 @@
       };
     }
 
+    // 首装没有本地副本时先读包里那份 index.json：同目录、零网络，首屏不必等 raw.githubusercontent。
+    function bootstrap() {
+      if (state.ready) return Promise.resolve(true);
+      return fetchWithTimeout('index.json', { method: 'GET', cache: 'force-cache' }, 2500)
+        .then(function (res) { return responseIsOk(res) ? readJsonResponse(res) : null; })
+        .then(function (payload) { return !!(payload && apply(payload)); },
+          function () { return false; });
+    }
+
     return {
       restore: restore,
+      bootstrap: bootstrap,
       load: load,
       ready: function () { return state.ready; },
       count: function () {
@@ -3437,7 +3549,7 @@
   // Time window semantics: a single day means "still active today", while week /
   // month / year mean "born inside the window", which is what a growth board needs.
   // 一次搜索最多花 5 条查询、每条 100 条（GitHub 单页上限），所以 500 就是单次能拿到的上限。
-  var SEARCH_RESULT_CAP = 500;
+  var SEARCH_RESULT_CAP = 1000;
 
   function windowModeFor(days) {
     // 每一个时间档都是“还有发版”，只是窗口长短不同：24 小时 ⊂ 7 天 ⊂ 30 天 ⊂ 1 年。
@@ -3575,6 +3687,10 @@
   // Search results are installed apps, so the useful star floors sit higher than on the feed.
   var SEARCH_STAR_TIERS = Catalog.STAR_TIERS.concat([{ key: '10000', label: '10k+', min: 10000 }]);
 
+  // 语言筛选（与 TV 版同一份常用语言清单，顺序按移动端项目分布）
+  var SEARCH_LANGUAGES = ['Kotlin', 'Swift', 'Java', 'Dart', 'TypeScript', 'JavaScript', 'Python', 'Go',
+    'Rust', 'C#', 'C++', 'C', 'HTML', 'CSS', 'Shell', 'Vue', 'Ruby', 'PHP', 'Lua'];
+
   function renderSearch() {
     var s = runtime.search;
     var typeMount = byId('searchTypes');
@@ -3587,6 +3703,18 @@
     }
     var typeHint = byId('typeHint');
     if (typeHint) typeHint.textContent = s.types.size ? '已选 ' + s.types.size + ' / 3' : '最多 3 个';
+    var langMount = byId('searchLangs');
+    if (langMount) {
+      var activeLang = String(s.language || 'all');
+      langMount.innerHTML = [{ key: 'all', label: '全部' }].concat(SEARCH_LANGUAGES.map(function (name) { return { key: name, label: name }; }))
+        .map(function (item) {
+          var on = activeLang === item.key;
+          return '<button type="button" class="st-chip' + (on ? ' is-on' : '') + '" data-act="search-language" data-lang="' + escapeAttr(item.key) + '" aria-pressed="' + on + '">' +
+            escapeHtml(item.label) + '</button>';
+        }).join('');
+    }
+    var langHint = byId('langHint');
+    if (langHint) langHint.textContent = (!s.language || s.language === 'all') ? '全部' : String(s.language);
     var timeMount = byId('searchTime');
     if (timeMount) timeMount.innerHTML = timeChipsHtml(s.timeWindowDays, 'search-time', s.counts);
     var timeHint = byId('timeHint');
@@ -3627,7 +3755,10 @@
     var meta = byId('queryMeta');
     if (meta) {
       var text;
-      if (s.loading) text = '<span class="st-mini-spin"></span>正在搜索 GitHub…';
+      if (s.loading) {
+        text = '<span class="st-mini-spin"></span>正在搜索 GitHub…' +
+          (s.pool && s.pool.length ? ' 已加载 ' + results.length + ' 个，继续补充…' : '');
+      }
       else if (s.pool === null) text = '';
       else if (s.platforms.size) {
         // Say the arithmetic out loud, so "点了 iOS 只剩几个" reads as narrowing, not as a bug.
@@ -3640,10 +3771,9 @@
         text = hitText + (runtime.source === 'index' ? '已收录' : 'GitHub 实时') + ' · 已加载 ' + results.length + ' 个' +
           (hasFilter ? '（已筛选）' : '') +
           (s.partial ? ' · 部分结果（GitHub 限流）' : '') +
-          // A single search spends at most 5 queries x 30 rows, so a broad window can sit
-          // on exactly 150. Say so, otherwise "不限 150 / 24 小时 150" reads like the
-          // time filter did nothing.
-          (results.length >= SEARCH_RESULT_CAP ? ' · 已达单次上限，下拉加载更多' : '');
+          // Paging is explicit now: the list holds what has actually been pulled, and the
+          // cap is the only ceiling worth naming.
+          (results.length >= SEARCH_RESULT_CAP ? ' · 已达单次上限 ' + SEARCH_RESULT_CAP + ' 个' : '');
       }
       meta.innerHTML = '<span class="st-meta-text">' + text + '</span>';
     }
@@ -3651,7 +3781,7 @@
     if (!mount) return;
     var moreHost = byId('searchMore');
     if (moreHost) moreHost.innerHTML = '';
-    if (s.loading) { mount.innerHTML = skeletonCardsHtml(2); return; }
+    if (s.loading && s.pool === null) { mount.innerHTML = skeletonCardsHtml(2); return; }
     if (!hasQuery && !hasFilter) { mount.innerHTML = ''; return; }
     if (!results.length && s.platforms.size && baseCount) {
       // The index already knows the platform facts, so an empty narrowed set is a real
@@ -3683,8 +3813,9 @@
       var moreHtml = '';
       if (s.hasMore) {
         moreHtml = s.moreLoading
-          ? '<button type="button" class="st-more-btn" disabled>正在加载…</button>'
-          : '<button type="button" class="st-more-btn" data-act="search-more">加载更多</button>';
+          ? '<button type="button" class="st-more-btn" disabled>正在加载下一批…</button>'
+          : '<button type="button" class="st-more-btn" data-act="search-more">继续加载 · 每次 ' + Core.SEARCH_BATCH + ' 个</button>' +
+            '<p class="st-more-hint">下拉到底也会自动加载</p>';
       }
       moreHost.innerHTML = moreHtml;
     }
@@ -3729,14 +3860,38 @@
     if (searchDrawerOpen()) renderSearch();
   }
 
-  function searchSortParam() {
-    var key = runtime.search.sortKey;
+  function sortParamFor(key) {
     if (key === 'updated') return 'updated';
     // "星标最多" and "星速最高" both ask GitHub for the most-starred repos of the query,
     // because the star *delta* of a window is never published: velocity then reorders
     // that same candidate set locally. Only relevance keeps GitHub's best-match order.
     if (key === 'stars' || key === 'velocity') return 'stars';
     return 'best';
+  }
+
+  function searchSortParam() {
+    return sortParamFor(runtime.search.sortKey);
+  }
+
+  // GitHub can only sort relevance / stars / updated, so those three mean "ask again at page 1"
+  // (one round-trip, not a re-download of everything). 名称 is alphabetical over what is already
+  // loaded, so it never leaves the device.
+  function sortNeedsRefetch(prevKey, nextKey) {
+    if (nextKey === 'name') return false;
+    if (nextKey === 'velocity') return sortParamFor(prevKey) !== 'stars';
+    return sortParamFor(prevKey) !== sortParamFor(nextKey);
+  }
+
+  function applySearchSort(nextKey) {
+    var s = runtime.search;
+    if (s.sortKey === nextKey) return;
+    var refetch = sortNeedsRefetch(s.sortKey, nextKey);
+    s.sortKey = nextKey;
+    if (!refetch) { renderSearch(); return; }
+    // Restart the stream at page 1 in the new server order; the already-loaded tail is stale.
+    if (String(s.onlineQuery || '').trim()) executeOnlineSearch(s.onlineQuery, s.onlineLanguage, false);
+    else if (!searchFiltersAreDefault(s)) searchByFiltersOnly();
+    else renderSearch();
   }
 
   async function executeOnlineSearch(query, language, shouldRecord) {
@@ -3770,26 +3925,34 @@
     }
     s.loading = true;
     s.pool = null;
+    s.streaming = true;
+    resetSearchStream();
     refreshSearch();
+    var stream = Core.createSearchStream(s.pageQueries, s.onlineLanguage, s.searchTerms, q, searchSortParam());
+    s.stream = stream;
     try {
-      var records = await Core.searchMany(s.pageQueries, s.onlineLanguage, 1, 100, s.searchTerms, q, searchSortParam());
-      if (s.ticket !== ticket) return;
-      s.pool = records;
+      // Fastest possible first paint: wait for ONE request only, then top up in the background.
+      var first = await stream.pump(Core.SEARCH_PREFETCH_LANES);
+      if (s.ticket !== ticket) { stream.stop(); return; }
+      s.pool = first.visible;
       s.loading = false;
-      s.partial = Core.lastSearchPartial === true;
+      s.streaming = false;
+      s.partial = stream.partial();
       s.page = 1;
-      s.total = records.length;
-      s.hasMore = records.length >= 100;
+      s.total = first.visible.length;
+      s.hasMore = first.hasMore;
       runtime.source = 'live';
-      records.forEach(function (app) { runtime.known.set(app.id, app); });
+      first.visible.forEach(function (app) { runtime.known.set(app.id, app); });
       paintSourceBadge();
       refreshSearch();
       loadSearchCounts(searchCountBase(s.onlineQuery || ''));
       s.autoVerifyBatches = 0; s.verifyLimited = false;
-      maybeAutoVerifyPlatforms(records);
+      maybeAutoVerifyPlatforms(first.visible);
+      topUpSearch(ticket, stream);
     } catch (err) {
       if (s.ticket !== ticket) return;
       s.loading = false;
+      s.streaming = false;
       s.pool = null;
       s.hasMore = false;
       showToast('GitHub 搜索失败，请检查网络后重试');
@@ -3799,6 +3962,14 @@
 
   // Filters such as time/star/type always hit GitHub live: with no keyword they become a
   // qualifier-only query (e.g. "created:>=2026-12-16 stars:>=1000"), never a local scan.
+  function resetSearchStream() {
+    var s = runtime.search;
+    if (s.stream && typeof s.stream.stop === 'function') {
+      try { s.stream.stop(); } catch (ignored) { /* nothing to unwind */ }
+    }
+    s.stream = null;
+  }
+
   function searchByFiltersOnly() {
     var s = runtime.search;
     if (String(s.query || '').trim()) { executeOnlineSearch(s.query, s.language, false); return; }
@@ -3810,6 +3981,7 @@
     });
     if (!built.requests.length) {
       s.ticket += 1;
+      resetSearchStream();
       s.pool = null; s.onlineQuery = ''; s.pageQuery = ''; s.loading = false;
       s.page = 0; s.total = 0; s.hasMore = false; s.moreLoading = false;
       refreshSearch();
@@ -3825,25 +3997,32 @@
     s.page = 0; s.total = 0; s.hasMore = false; s.moreLoading = false;
     s.loading = true;
     s.pool = null;
+    s.streaming = true;
+    resetSearchStream();
     refreshSearch();
-    Core.searchMany(s.pageQueries, s.onlineLanguage, 1, 100, s.searchTerms, '', searchSortParam()).then(function (records) {
-      if (s.ticket !== ticket) return;
-      s.pool = records;
+    var stream = Core.createSearchStream(s.pageQueries, s.onlineLanguage, s.searchTerms, '', searchSortParam());
+    s.stream = stream;
+    stream.pump(Core.SEARCH_PREFETCH_LANES).then(function (first) {
+      if (s.ticket !== ticket) { stream.stop(); return; }
+      s.pool = first.visible;
       s.loading = false;
-      s.partial = Core.lastSearchPartial === true;
+      s.streaming = false;
+      s.partial = stream.partial();
       s.page = 1;
-      s.total = records.length;
-      s.hasMore = records.length >= 100;
+      s.total = first.visible.length;
+      s.hasMore = first.hasMore;
       runtime.source = 'live';
-      records.forEach(function (app) { runtime.known.set(app.id, app); });
+      first.visible.forEach(function (app) { runtime.known.set(app.id, app); });
       paintSourceBadge();
       refreshSearch();
       loadSearchCounts(searchCountBase(''));
       s.autoVerifyBatches = 0; s.verifyLimited = false;
-      maybeAutoVerifyPlatforms(records);
+      maybeAutoVerifyPlatforms(first.visible);
+      topUpSearch(ticket, stream);
     }, function () {
       if (s.ticket !== ticket) return;
       s.loading = false;
+      s.streaming = false;
       s.pool = null;
       s.hasMore = false;
       showToast('GitHub 搜索失败，请检查网络后重试');
@@ -3851,22 +4030,38 @@
     });
   }
 
-  function loadMoreSearch() {
+  // After the first page is on screen, quietly fetch one more so the list is already ~100 deep
+  // by the time the reader scrolls. Never toasts, never blocks: it is a bonus page.
+  function topUpSearch(ticket, stream) {
     var s = runtime.search;
-    var queries = s.pageQueries && s.pageQueries.length ? s.pageQueries.slice() : (s.pageQuery ? [s.pageQuery] : []);
-    if (s.moreLoading || !s.hasMore || !queries.length) return;
+    if (!stream || !stream.hasMore() || s.stream !== stream) return;
+    stream.pump(1).then(function (res) {
+      if (s.ticket !== ticket || s.stream !== stream) return;
+      s.pool = res.visible;
+      s.total = res.visible.length;
+      s.hasMore = res.hasMore;
+      s.partial = stream.partial();
+      res.visible.forEach(function (app) { runtime.known.set(app.id, app); });
+      refreshSearch();
+    }, function () { /* a failed top-up is not worth interrupting the reader */ });
+  }
+
+  // Both the scroll sentinel and the "加载更多" button land here: pull the next page only.
+  function pumpSearchMore() {
+    var s = runtime.search;
+    var stream = s.stream;
+    if (!stream || s.loading || s.moreLoading) return;
+    if (!stream.hasMore()) { s.hasMore = false; refreshSearch(); return; }
     s.moreLoading = true;
+    s.hasMore = true;
     refreshSearch();
-    var nextPage = (Number(s.page) || 1) + 1;
-    Core.searchMany(queries, s.onlineLanguage, nextPage, 100, s.searchTerms || [], s.onlineQuery || '', searchSortParam()).then(function (records) {
-      var existing = s.pool || [];
-      var merged = dedupeRecords(existing.concat(records));
-      s.pool = merged;
-      s.page = nextPage;
-      s.total = merged.length;
-      s.hasMore = records.length >= Math.min(100, queries.length * 20) && nextPage < 5;
+    stream.pump(1).then(function (res) {
+      s.pool = res.visible;
+      s.total = res.visible.length;
+      s.hasMore = res.hasMore;
       s.moreLoading = false;
-      records.forEach(function (app) { runtime.known.set(app.id, app); });
+      s.partial = stream.partial();
+      res.visible.forEach(function (app) { runtime.known.set(app.id, app); });
       refreshSearch();
     }, function () {
       s.moreLoading = false;
@@ -3874,6 +4069,10 @@
       showToast('加载更多失败，稍后再试');
       refreshSearch();
     });
+  }
+
+  function loadMoreSearch() {
+    pumpSearchMore();
   }
 
   function onSearchInput(value) {
@@ -4323,7 +4522,8 @@
       tiles.push('<div class="st-platform-tile"><div class="st-tile-head"><span class="st-tile-title">' + platformIconHtml(platform) + '<strong>' + escapeHtml(PLATFORM_LABELS[platform]) + '</strong></span>' +
         '<span>' + escapeHtml(latest.tag_name || latest.name || '') + ' · ' + escapeHtml(Catalog.readableBytes(total)) + '</span></div>' +
         '<div class="st-tile-actions"><button type="button" class="st-outline" data-act="open-url" data-url="' + escapeAttr(primary.url) + '">原链接</button>' +
-        '<button type="button" class="st-outline st-outline-accent" data-act="mirror-url" data-url="' + escapeAttr(primary.url) + '">镜像</button></div></div>');
+        '<button type="button" class="st-outline st-outline-accent" data-act="mirror-url" data-url="' + escapeAttr(primary.url) + '">镜像</button>' +
+        (shellNative() ? shellNative().installButtonHtml(primary, runtime.detailId || '') : '') + '</div></div>');
     });
     mount.innerHTML = tiles.join('');
   }
@@ -4640,10 +4840,14 @@
     if (!assets.length) assetsHtml = '<p class="st-no-assets">该版本暂无可下载文件</p>';
     else assetsHtml = '<div class="st-asset-list">' + assets.map(function (asset) {
       var url = asset.browser_download_url || '';
+      var nativeInstall = shellNative() ? shellNative().installButtonHtml({
+        name: asset.name, size: Number(asset.size) || 0, url: url
+      }, app.id) : '';
       return '<div class="st-asset-row"><div class="st-asset-meta"><span class="st-asset-name">' + escapeHtml(asset.name || '未命名文件') + '</span>' +
         '<span class="st-asset-size">' + escapeHtml(Catalog.readableBytes(Number(asset.size) || 0)) + '</span></div>' +
         '<div class="st-asset-btns"><button type="button" class="st-outline" data-act="open-url" data-url="' + escapeAttr(url) + '">原链接</button>' +
-        '<button type="button" class="st-outline st-outline-accent" data-act="mirror-url" data-url="' + escapeAttr(url) + '">镜像</button></div></div>';
+        '<button type="button" class="st-outline st-outline-accent" data-act="mirror-url" data-url="' + escapeAttr(url) + '">镜像</button>' +
+        nativeInstall + '</div></div>';
     }).join('') + '</div>';
     var releaseUrl = release.html_url || ('https://github.com/' + app.id + '/releases/tag/' + encodeURIComponent(release.tag_name || ''));
     var open = index === 0;
@@ -5049,6 +5253,7 @@
       '</div>' +
       '<h4 class="st-group-label">数据</h4>' +
       '<div class="st-settings-card">' +
+      (shellNative() && shellNative().canInstall() ? installedRowsHtml() : '') +
         '<div class="st-setting-row"><div class="st-setting-info"><strong>清理浏览缓存</strong><span>清除 README、版本信息与译文等可重新加载缓存 · 已占用 ' + escapeHtml(Catalog.readableBytes(browseCacheSizeBytes())) + '</span></div><button type="button" class="st-btn st-btn-pill" data-act="clear-browse-cache">清理</button></div>' +
         '<div class="st-setting-row"><div class="st-setting-info"><strong>清空最近查看</strong><span>清除「最近查看」记录</span></div><button type="button" class="st-btn st-btn-pill" data-act="clear-recent">清空</button></div>' +
         '<div class="st-setting-row"><div class="st-setting-info"><strong>清空搜索记录</strong><span>清除搜索统计与历史词</span></div><button type="button" class="st-btn st-btn-pill" data-act="clear-search-history">清空</button></div>' +
@@ -5064,6 +5269,18 @@
         '<div class="st-about-copy"><strong>StarScout</strong><em>' + escapeHtml(Catalog.RELEASE.label) + '</em>' +
         '<p>一款只读的开源应用浏览工具，帮你发现 GitHub 上的优质开源项目。</p><small>Clean-Room 全新实现 · MIT License</small></div>' +
       '</div>';
+  }
+
+  // 设置页里唯一一条讲「这台设备上装了什么」的行：只在安卓壳里出现。
+  function installedRowsHtml() {
+    var api = shellNative();
+    if (!api || !api.canInstall()) return '';
+    var info = api.summary ? api.summary() : { installed: 0, mapped: 0, updatable: 0 };
+    var detail = info.installed
+      ? '本机已装 ' + info.installed + ' 个应用 · 已绑定 ' + info.mapped + ' 个 · ' + (info.updatable ? info.updatable + ' 个可更新' : '暂无更新')
+      : '还没读到已装应用列表';
+    return '<div class="st-setting-row"><div class="st-setting-info"><strong>已装应用与更新</strong><span>' + escapeHtml(detail) + '</span></div>' +
+      '<button type="button" class="st-btn st-btn-pill" data-act="check-updates">检查更新</button></div>';
   }
 
   function renderSettings() {
@@ -5447,6 +5664,18 @@
       case 'open-url': launchOutsideBrowser(hit.getAttribute('data-url')); break;
       case 'mirror-url': fetchViaSelectedMirror(hit.getAttribute('data-url')); break;
       case 'clear-browse-cache': clearBrowseCache(); break;
+      case 'check-updates': {
+        var shellApi = shellNative();
+        if (!shellApi || !shellApi.canInstall()) break;
+        showToast('正在检查已装应用的新版本…');
+        shellApi.checkUpdates({ force: true, releases: function (id) { return Core.apiReleases(id); } }).then(function () {
+          renderSettings();
+          paintDiscover();
+          var info = shellApi.summary();
+          showToast(info.updatable ? info.updatable + ' 个应用可更新' : '已装应用都是最新版本');
+        });
+        break;
+      }
       case 'save-gateway': {
         var gi = byId('gatewayInput');
         var gv = gi ? String(gi.value || '').trim() : '';
@@ -5469,14 +5698,12 @@
       case 'cycle-sort': {
         var order = ['relevance', 'velocity', 'stars', 'updated', 'name'];
         var at = order.indexOf(s.sortKey);
-        s.sortKey = order[(at + 1) % order.length];
-        renderSearch();
+        applySearchSort(order[(at + 1) % order.length]);
         showToast('排序：' + sortLabelOf(s.sortKey));
         break;
       }
       case 'search-sort':
-        s.sortKey = nextSortKey(s.sortKey, hit.getAttribute('data-sort'));
-        renderSearch();
+        applySearchSort(nextSortKey(s.sortKey, hit.getAttribute('data-sort')));
         break;
       case 'search-flag':
         var flag = hit.getAttribute('data-flag');
@@ -5674,6 +5901,16 @@
       if (fab) fab.classList.toggle('is-visible', currentScrollTop() > 320);
     }
     globalScope.addEventListener('scroll', syncFab, {passive:true});
+    // Search pages on demand: reaching the bottom of the drawer pulls the next 50.
+    var searchScrollEl = byId('searchScroll');
+    if (searchScrollEl) {
+      searchScrollEl.addEventListener('scroll', function () {
+        var s = runtime.search;
+        if (!s.stream || s.loading || s.moreLoading) return;
+        var remaining = searchScrollEl.scrollHeight - searchScrollEl.scrollTop - searchScrollEl.clientHeight;
+        if (remaining < 480) pumpSearchMore();
+      }, { passive: true });
+    }
     var stageEl = byId('stage');
     if (stageEl) stageEl.addEventListener('scroll', syncFab, {passive:true});
     var sheets = document.querySelectorAll('.st-sheet');
@@ -5704,9 +5941,23 @@
     syncSearchInput();
     renderSearch();
     loadDiscovery('hot', false);
-    // The index is refreshed once per launch in the background; when it lands the feed is
-    // rebuilt from it, so the first paint does not wait on the network.
-    IndexStore.load().then(function (ok) {
+    // 原生壳能力：装完之后立刻能回报包名，下次打开就有「已安装 / 可更新」。
+    if (shellNative()) {
+      shellNative().bind({
+        releases: function (id) { return Core.apiReleases(id); },
+        onInstalled: function () { renderSettings(); paintDiscover(); }
+      });
+      shellNative().syncInstalled();
+    }
+    // 首屏三条路：内存里已恢复的索引 → 包里那份 index.json → 后台刷新。
+    IndexStore.bootstrap().then(function (ok) {
+      if (ok && runtime.view === 'discover') { loadDiscovery(runtime.feedKind || 'hot', false); paintDiscover(); }
+      if (!ok) return null;
+      paintSourceBadge();
+      return null;
+    }).then(function () {
+      return IndexStore.load();
+    }).then(function (ok) {
       if (!ok) return;
       paintSourceBadge();
       runtime.feedSource = {};

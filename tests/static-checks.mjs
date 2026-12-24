@@ -50,7 +50,7 @@ check('CSS covers dark/light and four accents', ['dark', 'light', 'blue', 'teal'
 // 4. Only local assets are referenced: no third-party scripts/styles/CDNs.
 const scriptSrcs = Array.from(index.matchAll(/<script[^>]+src="([^"]+)"/g), m => m[1]);
 const styleHrefs = Array.from(index.matchAll(/<link[^>]+rel="stylesheet"[^>]+href="([^"]+)"/g), m => m[1]);
-check('only local scripts are loaded', scriptSrcs.length === 2 && /^data\.js(\?v=\d+)?$/.test(scriptSrcs[0]) && /^app\.js(\?v=\d+)?$/.test(scriptSrcs[1]), scriptSrcs.join(', '));
+check('only local scripts are loaded', scriptSrcs.length === 3 && /^data\.js(\?v=\d+)?$/.test(scriptSrcs[0]) && /^native\.js(\?v=\d+)?$/.test(scriptSrcs[1]) && /^app\.js(\?v=\d+)?$/.test(scriptSrcs[2]), scriptSrcs.join(', '));
 check('only local stylesheet is loaded', styleHrefs.length === 1 && /^styles\.css(\?v=\d+)?$/.test(styleHrefs[0]), styleHrefs.join(', '));
 check('no remote CDN or @import in CSS', !/@import|https?:\/\/[^)\s]*\.(js|css)/i.test(css));
 for (const relative of ['index.html', 'styles.css', 'data.js', 'app.js', 'manifest.json', 'icons/icon-152.png', 'icons/icon-167.png', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png']) {
@@ -59,7 +59,7 @@ for (const relative of ['index.html', 'styles.css', 'data.js', 'app.js', 'manife
 check('all manifest icons exist on disk', manifest.icons.every(icon => fs.existsSync(path.join(web, icon.src))));
 
 // 5. Version + feature hooks required by the brief.
-check('release label is 版本 1.1.1', data.includes("label: '版本 1.1.1'"));
+check('release label is 版本 1.1.3', data.includes("label: '版本 1.1.3'"));
 check('no old 1.1.7 version string remains in web code', !['index.html', 'styles.css', 'data.js', 'app.js', 'manifest.json'].some(file => fs.readFileSync(path.join(web, file), 'utf8').includes('1.1.7')));
 const featureHooks = ['ipaCheck', 'translate-detail', 'open-releases', 'mirror-url', 'toggle-fav', 'fav-export', 'fav-import-open', 'recentList', 'settingsMount', 'readme-load', 'toggle-readme', 'raw.githubusercontent.com', 'gh-proxy.com', 'gh.llkk.cc', 'x-safari-https://', 'doubao://', '__STAR_NATIVE__', '__STAR_BRIDGE__', 'starTranslate', 'tr-prepare', 'tr-pack-download', 'tr-pack-dismiss', 'descPackPrompt', '__STAR_NATIVE_TRANSLATION__', 'ss-tr-cache', 'clear-browse-cache', 'clear-recent', 'clear-search-history', 'check-update', 'update-open', 'update-mirror', 'update-dismiss', 'updateSheet'];
 const missingHooks = featureHooks.filter(token => !(js.includes(token) || index.includes(token)));
