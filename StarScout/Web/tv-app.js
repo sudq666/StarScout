@@ -1493,7 +1493,7 @@
     var push = !(opts && opts.noPush);
     if (push && state.view !== name && state.navStack.indexOf(name) === -1) state.navStack.push(name);
     state.view = name;
-    ['discover', 'search', 'favorites', 'recent', 'settings'].forEach(function (n) {
+    ['discover', 'favorites', 'recent', 'settings'].forEach(function (n) {
       var sec = byId('view' + n[0].toUpperCase() + n.slice(1));
       if (sec) sec.classList.toggle('is-on', n === name);
     });
@@ -1511,6 +1511,31 @@
     var navBtn = document.querySelector('.st-side-nav-btn[data-nav="' + name + '"]');
     if (navBtn) focus.apply(navBtn);
     else focus.resetToFirst();
+    syncState();
+  }
+
+  /* ── 搜索浮层（对齐手机版：发现页右上入口 + 浮层，不再是独立页面） ─────── */
+  function searchLayerEl() { return byId('searchLayer'); }
+  function searchOpen() {
+    var l = searchLayerEl();
+    return !!(l && !l.classList.contains('hidden'));
+  }
+  function openSearch() {
+    var l = searchLayerEl(); if (!l) return;
+    l.classList.remove('hidden');
+    l.setAttribute('aria-hidden', 'false');
+    renderSearch();
+    // 焦点先落到搜索输入框（视觉高亮，不抢原生焦点、不弹键盘），确认键再进输入
+    var qi = byId('qInput');
+    if (qi) focus.apply(qi); else focus.resetToFirst();
+    syncState();
+  }
+  function closeSearch() {
+    var l = searchLayerEl(); if (!l) return;
+    l.classList.add('hidden');
+    l.setAttribute('aria-hidden', 'true');
+    var back = byId('searchOpen');
+    if (back) focus.apply(back); else focus.refresh();
     syncState();
   }
 
@@ -2079,11 +2104,23 @@
       inputTimer = setTimeout(runSearch, 250);
     });
     byId('qInput').addEventListener('keydown', function (e) {
-      if (e.key === 'Enter' || e.key === 'NumpadEnter' || e.keyCode === 13 || e.keyCode === 10) { e.preventDefault(); doSearch(); }
+      if (e.key === 'Enter' || e.key === 'NumpadEnter' || e.keyCode === 13 || e.keyCode === 10) { e.preventDefault(); doSearch(); return; }
+      // 遥控器：输入框里按「下」/「右」直接跳到结果区，避免方向键只在光标里打转
+      if (e.key === 'ArrowDown' || e.key === 'ArrowRight') {
+        var firstCard = document.querySelector('#searchResults .tv-card');
+        var firstChip = document.querySelector('#viewSearch .st-rail .st-chip');
+        if (firstCard || firstChip) { e.preventDefault(); focus.apply(firstCard || firstChip); }
+      }
     });
 
     // 详情：卡片点击
     document.addEventListener('click', function (e) {
+      // 搜索浮层：发现页右上入口打开，浮层内「关闭」或返回键收起
+      var sBtn = e.target.closest ? e.target.closest('#searchOpen, #searchClose') : null;
+      if (sBtn) {
+        if (sBtn.id === 'searchClose') closeSearch(); else openSearch();
+        return;
+      }
       // 建议词回填：最近搜索 / 热搜词
       var sug = e.target.closest ? e.target.closest('[data-act="use-suggestion"]') : null;
       if (sug) {
@@ -2325,7 +2362,7 @@
     }
 
     function openLayer() {
-      var layers = ['proxyLayer', 'detailLayer', 'ghLayer'].filter(function (id) {
+      var layers = ['searchLayer', 'proxyLayer', 'detailLayer', 'ghLayer'].filter(function (id) {
         var l = byId(id); return l && !l.classList.contains('hidden');
       });
       return layers.length ? byId(layers[layers.length - 1]) : null;
@@ -2530,7 +2567,11 @@
       var layer = openLayer();
       if (layer && !wasOpen) {
         if (current) stack.push(current);
-        var items = collect(); if (items.length) apply(items[0]);
+        var items = collect();
+        // 搜索浮层打开时焦点先落搜索框（与手机版一致），其余浮层落第一个可操作项
+        var first = (layer.id === 'searchLayer' && byId('qInput')) ? byId('qInput') : null;
+        if (first && items.indexOf(first) !== -1) apply(first);
+        else if (items.length) apply(items[0]);
       } else if (!layer && wasOpen) {
         var back = stack.pop();
         if (back && document.body.contains(back)) apply(back);
@@ -2594,13 +2635,14 @@
 
   /* ── 逐层返回：弹窗优先关闭，二级页回发现，发现页才退出 ─────────────────── */
   function closeOpenLayer() {
+    if (searchOpen()) { closeSearch(); return true; }
     if (byId('ghLayer') && !byId('ghLayer').classList.contains('hidden')) { closeGh(); return true; }
     if (!byId('proxyLayer').classList.contains('hidden')) { closeProxy(); return true; }
     if (!byId('detailLayer').classList.contains('hidden')) { closeDetail(); return true; }
     return false;
   }
   function hasOpenLayer() {
-    return (!!byId('ghLayer') && !byId('ghLayer').classList.contains('hidden')) ||
+    return searchOpen() || (!!byId('ghLayer') && !byId('ghLayer').classList.contains('hidden')) ||
       !byId('proxyLayer').classList.contains('hidden') || !byId('detailLayer').classList.contains('hidden');
   }
   // 焦点是否落在侧栏底部工具按钮（主题/配色）上：这类是操作按钮，不属于导航层级
@@ -2710,14 +2752,12 @@
     // 2. 列表型二级页（搜索/发现/收藏/最近）：归顶 + 重置偏离筛选 + 焦点回本页侧栏，一步完成
     if (focus.getZone() === 'content' && state.view !== 'settings') {
       resetListTop();
-      if (state.view === 'search' && searchDirty()) resetSearchFilters();
-      else if (state.view === 'discover' && discoverDirty()) resetDiscoverFilters();
+      if (state.view === 'discover' && discoverDirty()) resetDiscoverFilters();
       focusBackToNav();
       syncState();
       return true;
     }
     // 3. 导航层：兜底清掉本页残留的筛选条件（理论上第 2 步已清）
-    if (state.view === 'search' && searchDirty()) { resetSearchFilters(); focusBackToNav(); syncState(); return true; }
     if (state.view === 'discover' && discoverDirty()) { resetDiscoverFilters(); focusBackToNav(); syncState(); return true; }
     // 4. 其余二级主页（含设置页）回到发现首页；发现首页再返回才退出
     if (state.view !== 'discover') { showView('discover', { noPush: true }); return true; }

@@ -19,9 +19,6 @@
         <button type="button" class="st-side-nav-btn is-on" data-nav="discover" aria-current="page">
           <span class="st-tab-ico"><svg viewBox="0 0 24 24"><path d="M3.5 11.2 12 4l8.5 7.2v8.3a1 1 0 0 1-1 1h-4.4V14H8.9v6.5H4.5a1 1 0 0 1-1-1z"/></svg></span><span class="st-tab-label">发现</span>
         </button>
-        <button type="button" class="st-side-nav-btn" data-nav="search" aria-current="false">
-          <span class="st-tab-ico"><svg viewBox="0 0 24 24"><circle cx="10.8" cy="10.8" r="6.8"/><path d="m16 16 4.6 4.6"/></svg></span><span class="st-tab-label">搜索</span>
-        </button>
         <button type="button" class="st-side-nav-btn" data-nav="favorites" aria-current="false">
           <span class="st-tab-ico"><svg viewBox="0 0 24 24"><path d="M20.6 5.8a5.1 5.1 0 0 0-7.2 0L12 7.2l-1.4-1.4a5.1 5.1 0 0 0-7.2 7.2L12 21.5l8.6-8.5a5.1 5.1 0 0 0 0-7.2Z"/></svg></span><span class="st-tab-label">收藏</span>
         </button>
@@ -53,41 +50,11 @@
               <button type="button" data-kind="updated" aria-pressed="false">最近更新</button>
               <button type="button" data-kind="star" aria-pressed="false" id="starSegment" hidden>我的 Star</button>
             </div>
+            <button type="button" class="st-square-btn" id="searchOpen" data-act="open-search" aria-label="搜索应用" title="搜索"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.8"/><path d="m16 16 4.6 4.6"/></svg></button>
             <button type="button" class="st-square-btn" id="layoutToggle" aria-label="切换列表或网格视图" title="网格视图"></button>
           </div>
           <div class="st-rail st-cat-rail" id="discoverCategories" role="group" aria-label="应用分类"></div>
           <div class="st-feed is-grid" id="feedSlot"></div>
-        </section>
-
-        <!-- 搜索 -->
-        <section class="st-view" id="viewSearch" data-view="search">
-          <form class="st-searchbox" id="searchForm" autocomplete="off" onsubmit="return false">
-            <span class="st-search-glyph"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.8"/><path d="m16 16 4.6 4.6"/></svg></span>
-            <input id="qInput" type="text" inputmode="search" enterkeyhint="search" placeholder="搜索应用、作者、标签…" aria-label="搜索应用" autocapitalize="off" autocorrect="off" spellcheck="false">
-            <button type="button" class="st-clear-q" id="qClear" aria-label="清除">✕</button>
-            <button type="button" class="st-search-submit" id="qSubmit">搜索</button>
-          </form>
-          <div class="st-filters" aria-label="搜索筛选">
-            <div class="st-rail" id="searchCategories" role="group" aria-label="分类筛选"></div>
-            <div class="st-rail" id="searchLanguages" role="group" aria-label="语言筛选"></div>
-            <div class="st-rail" id="searchSorts" role="group" aria-label="排序">
-              <button type="button" class="st-chip is-on" data-sort="stars">星标最多</button>
-              <button type="button" class="st-chip" data-sort="updated">最近更新</button>
-              <button type="button" class="st-chip" data-sort="name">按名称</button>
-            </div>
-            <div class="st-rail st-flag-rail" id="searchFlags" role="group" aria-label="平台筛选">
-              <button type="button" class="st-chip" data-flag="windows">Windows</button>
-              <button type="button" class="st-chip" data-flag="macos">macOS</button>
-              <button type="button" class="st-chip" data-flag="android">Android</button>
-              <button type="button" class="st-chip" data-flag="ios">iOS</button>
-              <button type="button" class="st-chip" data-flag="linux">Linux</button>
-              <button type="button" class="st-chip" data-flag="source">源码</button>
-            </div>
-          </div>
-          <div class="st-query-meta">
-            <div id="queryMeta" class="st-meta-left"><span class="st-meta-text"></span></div>
-          </div>
-          <div class="st-feed is-grid" id="searchResults"></div>
         </section>
 
         <!-- 收藏 -->
@@ -224,6 +191,45 @@
           </div>
         </section>
       </main>
+    </div>
+
+    <!-- 搜索浮层：与手机版一致 —— 搜索不再是独立页面，改为发现页右上入口 + 浮层 -->
+    <div class="tv-overlay hidden" id="searchLayer" aria-hidden="true">
+      <div class="tv-sheet search-sheet" role="dialog" aria-modal="true" aria-label="搜索应用">
+        <div class="search-sheet-head">
+          <h3>搜索应用</h3>
+          <button type="button" class="st-btn st-btn-pill" id="searchClose">关闭 · 返回键</button>
+        </div>
+        <section class="st-view is-on" id="viewSearch" data-view="search">
+          <form class="st-searchbox" id="searchForm" autocomplete="off" onsubmit="return false">
+            <span class="st-search-glyph"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.8"/><path d="m16 16 4.6 4.6"/></svg></span>
+            <input id="qInput" type="text" inputmode="search" enterkeyhint="search" placeholder="搜索应用、作者、标签…" aria-label="搜索应用" autocapitalize="off" autocorrect="off" spellcheck="false">
+            <button type="button" class="st-clear-q" id="qClear" aria-label="清除">✕</button>
+            <button type="button" class="st-search-submit" id="qSubmit">搜索</button>
+          </form>
+          <div class="st-filters" aria-label="搜索筛选">
+            <div class="st-rail" id="searchCategories" role="group" aria-label="分类筛选"></div>
+            <div class="st-rail" id="searchLanguages" role="group" aria-label="语言筛选"></div>
+            <div class="st-rail" id="searchSorts" role="group" aria-label="排序">
+              <button type="button" class="st-chip is-on" data-sort="stars">星标最多</button>
+              <button type="button" class="st-chip" data-sort="updated">最近更新</button>
+              <button type="button" class="st-chip" data-sort="name">按名称</button>
+            </div>
+            <div class="st-rail st-flag-rail" id="searchFlags" role="group" aria-label="平台筛选">
+              <button type="button" class="st-chip" data-flag="windows">Windows</button>
+              <button type="button" class="st-chip" data-flag="macos">macOS</button>
+              <button type="button" class="st-chip" data-flag="android">Android</button>
+              <button type="button" class="st-chip" data-flag="ios">iOS</button>
+              <button type="button" class="st-chip" data-flag="linux">Linux</button>
+              <button type="button" class="st-chip" data-flag="source">源码</button>
+            </div>
+          </div>
+          <div class="st-query-meta">
+            <div id="queryMeta" class="st-meta-left"><span class="st-meta-text"></span></div>
+          </div>
+          <div class="st-feed is-grid" id="searchResults"></div>
+        </section>
+      </div>
     </div>
 
     <!-- 详情浮层 -->

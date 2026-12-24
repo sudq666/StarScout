@@ -288,3 +288,15 @@ html[data-theme="light"] .st-prose pre.st-code { color: #1e293b; background: #f1
 .st-prose th:last-child, .st-prose td:last-child { border-right: 0; }
 .st-prose tr:last-child td { border-bottom: 0; }
 .st-prose th { background: var(--card-2); color: var(--text); font-weight: 700; white-space: nowrap; }
+
+/* ── 搜索浮层（发现页右上入口打开，对齐手机版搜索弹层） ────────────────── */
+.search-sheet {
+  width: min(100%, 1560px); height: auto; max-height: 88%;
+  display: flex; flex-direction: column; gap: 14px;
+  padding: 24px 38px 26px;
+}
+.search-sheet-head { display: flex; align-items: center; justify-content: space-between; flex: none; }
+.search-sheet-head h3 { font-size: 24px; font-weight: 800; margin: 0; letter-spacing: -.01em; }
+.search-sheet .st-view.is-on { padding: 0 0 4px; min-height: 0; }
+.search-sheet #searchResults { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.search-sheet .st-query-meta { flex: none; }
