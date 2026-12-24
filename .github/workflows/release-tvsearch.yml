@@ -1,0 +1,109 @@
+name: TV search merge (overwrite v1.0.11)
+
+on:
+  push:
+    paths:
+      - '.ci/tvsearch.trigger'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: tvsearch-1011
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+
+      - name: Sync TV web source and run regressions
+        run: |
+          set -e
+          curl -fsSL https://aka.doubaocdn.com/s/qViFj3bbV6 -o StarScout/Web/tv.html
+          curl -fsSL https://aka.doubaocdn.com/s/I3VG4e559F -o StarScout/Web/tv-app.js
+          curl -fsSL https://aka.doubaocdn.com/s/WmF94w4dmC -o StarScout/Web/tv-app.css
+          curl -fsSL https://aka.doubaocdn.com/s/UA2jiwU4m8 -o tests/tv-search-sheet.mjs
+          node --check StarScout/Web/tv-app.js
+          node tests/run-tests.mjs
+          node tests/static-checks.mjs
+          npm init -y > /dev/null 2>&1 || true
+          npm i jsdom --no-audit --no-fund --silent
+          node tests/tv-search-sheet.mjs
+          grep -q 'id="searchLayer"' StarScout/Web/tv.html
+          if grep -q 'data-nav="search"' StarScout/Web/tv.html; then echo 'tv nav still has search'; exit 1; fi
+          grep -q "version: '1.0.11'" StarScout/Web/data.js
+          grep -q "versionName '1.0.11'" android-tv/app/build.gradle
+          echo 'TV merge checks OK'
+
+      - name: Commit synced source
+        run: |
+          set -e
+          rm -rf node_modules package.json package-lock.json
+          git config user.name 'sudq666'
+          git config user.email 'sudq666@users.noreply.github.com'
+          git add StarScout/Web/tv.html StarScout/Web/tv-app.js StarScout/Web/tv-app.css tests/tv-search-sheet.mjs
+          if git diff --cached --quiet; then
+            echo 'source already in sync'
+          else
+            git commit -m 'feat(tv): merge search into discover (top-right entry + sheet), version stays 1.0.11'
+            git push origin HEAD:main || true
+          fi
+
+      - name: Install Android SDK bits
+        run: |
+          set -e
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "SDK=$SDK"
+          SM=$(ls -1 "$SDK"/cmdline-tools/*/bin/sdkmanager 2>/dev/null | head -1)
+          if [ -z "$SM" ]; then SM=$(command -v sdkmanager || true); fi
+          echo "sdkmanager=$SM"
+          if [ -n "$SM" ]; then
+            yes | "$SM" --licenses > /dev/null 2>&1 || true
+            "$SM" 'platforms;android-35' 'build-tools;35.0.1' > /dev/null
+          fi
+          ls "$SDK/platforms" || true
+
+      - name: Build TV APK
+        run: |
+          set -e
+          cd android-tv
+          gradle :app:assembleRelease --no-daemon --stacktrace
+          ls -l app/build/outputs/apk/release/
+
+      - name: Overwrite TV asset in v1.0.11
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -e
+          mkdir -p dist
+          cp android-tv/app/build/outputs/apk/release/app-release.apk dist/StarScout-AndroidTV-1.0.11.apk
+          NEW=$(sha256sum dist/StarScout-AndroidTV-1.0.11.apk | cut -d' ' -f1)
+          echo "new TV sha256=$NEW"
+          gh release download v1.0.11 -p SHA256SUMS.txt -O old-sums.txt --clobber || true
+          if [ -s old-sums.txt ]; then
+            awk -v h="$NEW" '/StarScout-AndroidTV-1.0.11.apk/ { print h "  StarScout-AndroidTV-1.0.11.apk"; next } { print }' old-sums.txt > dist/SHA256SUMS.txt
+          else
+            (cd dist && sha256sum *.apk > SHA256SUMS.txt)
+          fi
+          cat dist/SHA256SUMS.txt
+          gh release upload v1.0.11 dist/StarScout-AndroidTV-1.0.11.apk dist/SHA256SUMS.txt --clobber
+          gh release view v1.0.11 --json body -q .body > body.md || true
+          if ! grep -q 'search merged into discover' body.md; then
+            printf '\n---\n\n### TV r2 (same version v1.0.11, TV package only)\n- Search merged into Discover: no standalone Search in the TV sidebar; a magnifier entry on the Discover toolbar opens a search sheet, matching the phone layout\n- Remote control: focus lands on the search box first; Down/Right leaves the box for the result grid; Back closes the sheet and returns focus to the magnifier, a second Back returns to the sidebar\n- Phone APK and iOS IPA untouched in this round\n' >> body.md
+            gh release edit v1.0.11 --notes-file body.md
+          fi
