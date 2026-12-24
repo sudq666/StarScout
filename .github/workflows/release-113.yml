@@ -54,4 +54,17 @@ jobs:
           ls -l .ci/run-release.sh
 
       - name: Build and publish
-        run: bash .ci/run-release.sh
+        run: |
+          set +e
+          bash -x .ci/run-release.sh 2>&1 | tee /tmp/build.log
+          code=${PIPESTATUS[0]}
+          if [ "$code" -ne 0 ]; then
+            echo "build failed with $code"
+            tail -c 60000 /tmp/build.log > .ci/last-failure.log
+            git config user.name sudq666
+            git config user.email sudq666@users.noreply.github.com
+            git add -f .ci/last-failure.log
+            git commit -m "ci: 记录 1.1.3 构建失败日志" || true
+            git push origin HEAD:main || true
+          fi
+          exit "$code"
