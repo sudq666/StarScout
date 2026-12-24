@@ -1,0 +1,25 @@
+ M StarScout/Web/app.js
+ M StarScout/Web/data.js
+ M StarScout/Web/index.html
+ M StarScout/Web/native.js
+ M android/app/build.gradle
+ M tests/counts-gateway.mjs
+ M tests/last-results.json
+ M tests/run-tests.mjs
+ M tests/static-checks.mjs
+ M tests/static-results.json
+1fd37a0 ci: 重新触发 1.1.5 流水线（单行 patch 已修正）
+c46997b ci: 修正 v116 patch 分片（单行 base64）
+e36b911 ci: 触发 1.1.5 回退+版本号升级流水线
+ StarScout/Web/app.js      | 280 +++++++---------------------------------------
+ StarScout/Web/data.js     |   2 +-
+ StarScout/Web/index.html  |   4 +-
+ StarScout/Web/native.js   |   2 +-
+ android/app/build.gradle  |   4 +-
+ tests/counts-gateway.mjs  |   2 +-
+ tests/last-results.json   |   4 +-
+ tests/run-tests.mjs       |   6 +-
+ tests/static-checks.mjs   |   2 +-
+ tests/static-results.json |   6 +-
+ 10 files changed, 56 insertions(+), 256 deletions(-)
+--- push log ---
