@@ -1,0 +1,35 @@
+name: Attach IPA 1.1.2
+
+# Codemagic 产物需要登录态，CI 拉不到；把已下载的 IPA 传到 CDN 后由这里挂到 Release 上。
+on:
+  push:
+    paths:
+      - '.ci/ipa-url.txt'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  attach:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download IPA
+        run: |
+          set -e
+          SRC=$(head -n1 .ci/ipa-url.txt)
+          echo "source: $SRC"
+          curl -fL "$SRC" -o StarScout-iOS-1.1.2-unsigned.ipa
+          ls -l StarScout-iOS-1.1.2-unsigned.ipa
+          unzip -l StarScout-iOS-1.1.2-unsigned.ipa | head -20
+          unzip -p StarScout-iOS-1.1.2-unsigned.ipa 'Payload/StarScout.app/Web/data.js' | grep -m1 "version: '1.1.2'"
+
+      - name: Upload to v1.1.2
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -e
+          gh release upload v1.1.2 StarScout-iOS-1.1.2-unsigned.ipa --clobber
+          gh release view v1.1.2 --json assets -q '.assets[].name'
