@@ -1148,101 +1148,6 @@
     });
   };
 
-  // Search is pulled one GitHub page at a time (50 rows per request), never 5 queries x 100
-  // up front: the first page paints after roughly one round-trip, and the next page is only
-  // asked for when the reader actually reaches the bottom of the list.
-  Core.SEARCH_BATCH = 50;
-  Core.SEARCH_MAX_PAGE = 10;       // GitHub stops paging at 1000 rows per query
-  Core.SEARCH_PREFETCH_LANES = 1;  // 首屏只等一条请求，第二条在后台补上来
-  Core.createSearchStream = function (requests, terms, rawText, sort) {
-    var list = Array.isArray(requests) && requests.length ? requests.slice() : [String(rawText || '')];
-    var order = sort && sort !== 'best' ? sort : 'best';
-    var queue = list.map(function (expr) { return { expr: expr, page: 1 }; });
-    var acc = [];
-    var visible = [];
-    var seenIds = {};
-    var failures = 0;
-    var stopped = false;
-
-    function fetchPage(expr, pageNo, attempt) {
-      return Core.searchRepositories(expr, { perPage: Core.SEARCH_BATCH, page: pageNo, sort: order, order: 'desc' }).then(function (records) {
-        return records;
-      }, function (err) {
-        if (attempt < 2 && err && err.kind === 'ratelimit') {
-          return new Promise(function (resolve) { setTimeout(resolve, 2200); }).then(function () {
-            return fetchPage(expr, pageNo, attempt + 1);
-          });
-        }
-        failures += 1;
-        return [];
-      });
-    }
-
-    function merge() {
-      var merged = dedupeRecords(acc);
-      var ranked;
-      if (order !== 'best') {
-        var key = order === 'velocity' ? 'velocity' : order;
-        ranked = merged.slice().sort(compareApplications({ sortKey: key }));
-      } else {
-        ranked = Core.rankSearchRecords(merged, terms, rawText);
-      }
-      // Append-only: rows already on screen keep their slot, a new page lands below them.
-      var fresh = [];
-      ranked.forEach(function (app) {
-        var id = app && app.id ? String(app.id) : '';
-        if (!id || seenIds[id]) return;
-        seenIds[id] = true;
-        fresh.push(app);
-      });
-      if (fresh.length) visible = visible.concat(fresh);
-    }
-
-    function hasMore() {
-      return !stopped && queue.length > 0 && visible.length < SEARCH_RESULT_CAP;
-    }
-
-    function snapshot(appended) {
-      return { appended: appended || 0, visible: visible.slice(), hasMore: hasMore() };
-    }
-
-    function pump(count) {
-      var take = Math.min(Math.max(1, count || 1), queue.length);
-      if (stopped || !take || visible.length >= SEARCH_RESULT_CAP) {
-        queue.length = 0;
-        return Promise.resolve(snapshot(0));
-      }
-      var jobs = queue.splice(0, take);
-      return Promise.all(jobs.map(function (job) {
-        return fetchPage(job.expr, job.page, 0).then(function (records) {
-          if (stopped) return 0;
-          if (records && records.length) {
-            acc = acc.concat(records);
-            // A full page means there is plausibly another one behind it: queue it at the tail
-            // so every query's page 1 is served before anyone's page 2.
-            if (records.length >= Core.SEARCH_BATCH && job.page < Core.SEARCH_MAX_PAGE) {
-              queue.push({ expr: job.expr, page: job.page + 1 });
-            }
-          }
-          return records ? records.length : 0;
-        });
-      })).then(function () {
-        if (stopped) return snapshot(0);
-        var before = visible.length;
-        merge();
-        return snapshot(visible.length - before);
-      });
-    }
-
-    return {
-      pump: pump,
-      hasMore: hasMore,
-      visible: function () { return visible.slice(); },
-      partial: function () { return failures > 0; },
-      stop: function () { stopped = true; queue.length = 0; }
-    };
-  };
-
   /**
    * Live GitHub search that behaves like a search engine rather than a local filter:
    * 1. the typed text is always sent to /search/repositories;
@@ -3025,18 +2930,8 @@
       };
     }
 
-    // 首装没有本地副本时先读包里那份 index.json：同目录、零网络，首屏不必等 raw.githubusercontent。
-    function bootstrap() {
-      if (state.ready) return Promise.resolve(true);
-      return fetchWithTimeout('index.json', { method: 'GET', cache: 'force-cache' }, 2500)
-        .then(function (res) { return responseIsOk(res) ? readJsonResponse(res) : null; })
-        .then(function (payload) { return !!(payload && apply(payload)); },
-          function () { return false; });
-    }
-
     return {
       restore: restore,
-      bootstrap: bootstrap,
       load: load,
       ready: function () { return state.ready; },
       count: function () {
@@ -3717,8 +3612,7 @@
     if (meta) {
       var text;
       if (s.loading) {
-        text = '<span class="st-mini-spin"></span>正在搜索 GitHub…' +
-          (s.pool && s.pool.length ? ' 已加载 ' + results.length + ' 个，继续补充…' : '');
+        text = '<span class="st-mini-spin"></span>正在搜索 GitHub…';
       }
       else if (s.pool === null) text = '';
       else if (s.platforms.size) {
@@ -3774,9 +3668,8 @@
       var moreHtml = '';
       if (s.hasMore) {
         moreHtml = s.moreLoading
-          ? '<button type="button" class="st-more-btn" disabled>正在加载下一批…</button>'
-          : '<button type="button" class="st-more-btn" data-act="search-more">继续加载 · 每次 ' + Core.SEARCH_BATCH + ' 个</button>' +
-            '<p class="st-more-hint">下拉到底也会自动加载</p>';
+          ? '<button type="button" class="st-more-btn" disabled>正在加载…</button>'
+          : '<button type="button" class="st-more-btn" data-act="search-more">加载更多</button>';
       }
       moreHost.innerHTML = moreHtml;
     }
@@ -3821,38 +3714,11 @@
     if (searchDrawerOpen()) renderSearch();
   }
 
-  function sortParamFor(key) {
+  function searchSortParam() {
+    var key = runtime.search.sortKey;
     if (key === 'updated') return 'updated';
-    // "星标最多" and "星速最高" both ask GitHub for the most-starred repos of the query,
-    // because the star *delta* of a window is never published: velocity then reorders
-    // that same candidate set locally. Only relevance keeps GitHub's best-match order.
     if (key === 'stars' || key === 'velocity') return 'stars';
     return 'best';
-  }
-
-  function searchSortParam() {
-    return sortParamFor(runtime.search.sortKey);
-  }
-
-  // GitHub can only sort relevance / stars / updated, so those three mean "ask again at page 1"
-  // (one round-trip, not a re-download of everything). 名称 is alphabetical over what is already
-  // loaded, so it never leaves the device.
-  function sortNeedsRefetch(prevKey, nextKey) {
-    if (nextKey === 'name') return false;
-    if (nextKey === 'velocity') return sortParamFor(prevKey) !== 'stars';
-    return sortParamFor(prevKey) !== sortParamFor(nextKey);
-  }
-
-  function applySearchSort(nextKey) {
-    var s = runtime.search;
-    if (s.sortKey === nextKey) return;
-    var refetch = sortNeedsRefetch(s.sortKey, nextKey);
-    s.sortKey = nextKey;
-    if (!refetch) { renderSearch(); return; }
-    // Restart the stream at page 1 in the new server order; the already-loaded tail is stale.
-    if (String(s.onlineQuery || '').trim()) executeOnlineSearch(s.onlineQuery, false);
-    else if (!searchFiltersAreDefault(s)) searchByFiltersOnly();
-    else renderSearch();
   }
 
   async function executeOnlineSearch(query, shouldRecord) {
@@ -3885,34 +3751,26 @@
     }
     s.loading = true;
     s.pool = null;
-    s.streaming = true;
-    resetSearchStream();
     refreshSearch();
-    var stream = Core.createSearchStream(s.pageQueries, s.searchTerms, q, searchSortParam());
-    s.stream = stream;
     try {
-      // Fastest possible first paint: wait for ONE request only, then top up in the background.
-      var first = await stream.pump(Core.SEARCH_PREFETCH_LANES);
-      if (s.ticket !== ticket) { stream.stop(); return; }
-      s.pool = first.visible;
+      var records = await Core.searchMany(s.pageQueries, 1, 100, s.searchTerms, q, searchSortParam());
+      if (s.ticket !== ticket) return;
+      s.pool = records;
       s.loading = false;
-      s.streaming = false;
-      s.partial = stream.partial();
+      s.partial = Core.lastSearchPartial === true;
       s.page = 1;
-      s.total = first.visible.length;
-      s.hasMore = first.hasMore;
+      s.total = records.length;
+      s.hasMore = records.length >= 100;
       runtime.source = 'live';
-      first.visible.forEach(function (app) { runtime.known.set(app.id, app); });
+      records.forEach(function (app) { runtime.known.set(app.id, app); });
       paintSourceBadge();
       refreshSearch();
       loadSearchCounts(searchCountBase(s.onlineQuery || ''));
       s.autoVerifyBatches = 0; s.verifyLimited = false;
-      maybeAutoVerifyPlatforms(first.visible);
-      topUpSearch(ticket, stream);
+      maybeAutoVerifyPlatforms(records);
     } catch (err) {
       if (s.ticket !== ticket) return;
       s.loading = false;
-      s.streaming = false;
       s.pool = null;
       s.hasMore = false;
       showToast('GitHub 搜索失败，请检查网络后重试');
@@ -3922,14 +3780,6 @@
 
   // Filters such as time/star/type always hit GitHub live: with no keyword they become a
   // qualifier-only query (e.g. "created:>=2026-12-16 stars:>=1000"), never a local scan.
-  function resetSearchStream() {
-    var s = runtime.search;
-    if (s.stream && typeof s.stream.stop === 'function') {
-      try { s.stream.stop(); } catch (ignored) { /* nothing to unwind */ }
-    }
-    s.stream = null;
-  }
-
   function searchByFiltersOnly() {
     var s = runtime.search;
     if (String(s.query || '').trim()) { executeOnlineSearch(s.query, false); return; }
@@ -3941,7 +3791,6 @@
     });
     if (!built.requests.length) {
       s.ticket += 1;
-      resetSearchStream();
       s.pool = null; s.onlineQuery = ''; s.pageQuery = ''; s.loading = false;
       s.page = 0; s.total = 0; s.hasMore = false; s.moreLoading = false;
       refreshSearch();
@@ -3956,32 +3805,25 @@
     s.page = 0; s.total = 0; s.hasMore = false; s.moreLoading = false;
     s.loading = true;
     s.pool = null;
-    s.streaming = true;
-    resetSearchStream();
     refreshSearch();
-    var stream = Core.createSearchStream(s.pageQueries, s.searchTerms, '', searchSortParam());
-    s.stream = stream;
-    stream.pump(Core.SEARCH_PREFETCH_LANES).then(function (first) {
-      if (s.ticket !== ticket) { stream.stop(); return; }
-      s.pool = first.visible;
+    Core.searchMany(s.pageQueries, 1, 100, s.searchTerms, '', searchSortParam()).then(function (records) {
+      if (s.ticket !== ticket) return;
+      s.pool = records;
       s.loading = false;
-      s.streaming = false;
-      s.partial = stream.partial();
+      s.partial = Core.lastSearchPartial === true;
       s.page = 1;
-      s.total = first.visible.length;
-      s.hasMore = first.hasMore;
+      s.total = records.length;
+      s.hasMore = records.length >= 100;
       runtime.source = 'live';
-      first.visible.forEach(function (app) { runtime.known.set(app.id, app); });
+      records.forEach(function (app) { runtime.known.set(app.id, app); });
       paintSourceBadge();
       refreshSearch();
       loadSearchCounts(searchCountBase(''));
       s.autoVerifyBatches = 0; s.verifyLimited = false;
-      maybeAutoVerifyPlatforms(first.visible);
-      topUpSearch(ticket, stream);
+      maybeAutoVerifyPlatforms(records);
     }, function () {
       if (s.ticket !== ticket) return;
       s.loading = false;
-      s.streaming = false;
       s.pool = null;
       s.hasMore = false;
       showToast('GitHub 搜索失败，请检查网络后重试');
@@ -3989,38 +3831,22 @@
     });
   }
 
-  // After the first page is on screen, quietly fetch one more so the list is already ~100 deep
-  // by the time the reader scrolls. Never toasts, never blocks: it is a bonus page.
-  function topUpSearch(ticket, stream) {
+  function loadMoreSearch() {
     var s = runtime.search;
-    if (!stream || !stream.hasMore() || s.stream !== stream) return;
-    stream.pump(1).then(function (res) {
-      if (s.ticket !== ticket || s.stream !== stream) return;
-      s.pool = res.visible;
-      s.total = res.visible.length;
-      s.hasMore = res.hasMore;
-      s.partial = stream.partial();
-      res.visible.forEach(function (app) { runtime.known.set(app.id, app); });
-      refreshSearch();
-    }, function () { /* a failed top-up is not worth interrupting the reader */ });
-  }
-
-  // Both the scroll sentinel and the "加载更多" button land here: pull the next page only.
-  function pumpSearchMore() {
-    var s = runtime.search;
-    var stream = s.stream;
-    if (!stream || s.loading || s.moreLoading) return;
-    if (!stream.hasMore()) { s.hasMore = false; refreshSearch(); return; }
+    var queries = s.pageQueries && s.pageQueries.length ? s.pageQueries.slice() : (s.pageQuery ? [s.pageQuery] : []);
+    if (s.moreLoading || !s.hasMore || !queries.length) return;
     s.moreLoading = true;
-    s.hasMore = true;
     refreshSearch();
-    stream.pump(1).then(function (res) {
-      s.pool = res.visible;
-      s.total = res.visible.length;
-      s.hasMore = res.hasMore;
+    var nextPage = (Number(s.page) || 1) + 1;
+    Core.searchMany(queries, nextPage, 100, s.searchTerms || [], s.onlineQuery || '', searchSortParam()).then(function (records) {
+      var existing = s.pool || [];
+      var merged = dedupeRecords(existing.concat(records));
+      s.pool = merged;
+      s.page = nextPage;
+      s.total = merged.length;
+      s.hasMore = records.length >= Math.min(100, queries.length * 20) && nextPage < 5;
       s.moreLoading = false;
-      s.partial = stream.partial();
-      res.visible.forEach(function (app) { runtime.known.set(app.id, app); });
+      records.forEach(function (app) { runtime.known.set(app.id, app); });
       refreshSearch();
     }, function () {
       s.moreLoading = false;
@@ -4028,10 +3854,6 @@
       showToast('加载更多失败，稍后再试');
       refreshSearch();
     });
-  }
-
-  function loadMoreSearch() {
-    pumpSearchMore();
   }
 
   function onSearchInput(value) {
@@ -5649,12 +5471,14 @@
       case 'cycle-sort': {
         var order = ['relevance', 'velocity', 'stars', 'updated', 'name'];
         var at = order.indexOf(s.sortKey);
-        applySearchSort(order[(at + 1) % order.length]);
+        s.sortKey = order[(at + 1) % order.length];
+        renderSearch();
         showToast('排序：' + sortLabelOf(s.sortKey));
         break;
       }
       case 'search-sort':
-        applySearchSort(nextSortKey(s.sortKey, hit.getAttribute('data-sort')));
+        s.sortKey = nextSortKey(s.sortKey, hit.getAttribute('data-sort'));
+        renderSearch();
         break;
       case 'search-flag':
         var flag = hit.getAttribute('data-flag');
@@ -5850,16 +5674,6 @@
       if (fab) fab.classList.toggle('is-visible', currentScrollTop() > 320);
     }
     globalScope.addEventListener('scroll', syncFab, {passive:true});
-    // Search pages on demand: reaching the bottom of the drawer pulls the next 50.
-    var searchScrollEl = byId('searchScroll');
-    if (searchScrollEl) {
-      searchScrollEl.addEventListener('scroll', function () {
-        var s = runtime.search;
-        if (!s.stream || s.loading || s.moreLoading) return;
-        var remaining = searchScrollEl.scrollHeight - searchScrollEl.scrollTop - searchScrollEl.clientHeight;
-        if (remaining < 480) pumpSearchMore();
-      }, { passive: true });
-    }
     var stageEl = byId('stage');
     if (stageEl) stageEl.addEventListener('scroll', syncFab, {passive:true});
     var sheets = document.querySelectorAll('.st-sheet');
@@ -5890,23 +5704,9 @@
     syncSearchInput();
     renderSearch();
     loadDiscovery('hot', false);
-    // 原生壳能力：装完之后立刻能回报包名，下次打开就有「已安装 / 可更新」。
-    if (shellNative()) {
-      shellNative().bind({
-        releases: function (id) { return Core.apiReleases(id); },
-        onInstalled: function () { renderSettings(); paintDiscover(); }
-      });
-      shellNative().syncInstalled();
-    }
-    // 首屏三条路：内存里已恢复的索引 → 包里那份 index.json → 后台刷新。
-    IndexStore.bootstrap().then(function (ok) {
-      if (ok && runtime.view === 'discover') { loadDiscovery(runtime.feedKind || 'hot', false); paintDiscover(); }
-      if (!ok) return null;
-      paintSourceBadge();
-      return null;
-    }).then(function () {
-      return IndexStore.load();
-    }).then(function (ok) {
+    // The index is refreshed once per launch in the background; when it lands the feed is
+    // rebuilt from it, so the first paint does not wait on the network.
+    IndexStore.load().then(function (ok) {
       if (!ok) return;
       paintSourceBadge();
       runtime.feedSource = {};

@@ -68,7 +68,7 @@ Core.net.setGateway('');
 
 // ── 6. 双端版本号一致 ───────────────────────────────────────────────
 const data = readFileSync(new URL('data.js', root), 'utf8');
-ok(/version: '1\.1\.4', build: 13/.test(data), 'data.js 版本 1.1.4 build 13');
+ok(/version: '1\.1\.5', build: 14/.test(data), 'data.js 版本 1.1.5 build 14');
 
 console.log(`\n${pass} passed, ${fail} failed, ${pass + fail} total`);
 process.exit(fail ? 1 : 0);

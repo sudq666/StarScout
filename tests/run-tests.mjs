@@ -64,9 +64,9 @@ const POOL = [
 
 // ── Catalog layer ────────────────────────────────────────────────────────────────────────────────
 group('catalog');
-await test('release constant is 1.1.4 build 13', () => {
-  assert.equal(Data.RELEASE.version, '1.1.4'); assert.equal(Data.RELEASE.build, 13);
-  assert.match(Data.RELEASE.label, /1\.1\.4/);
+await test('release constant is 1.1.5 build 14', () => {
+  assert.equal(Data.RELEASE.version, '1.1.5'); assert.equal(Data.RELEASE.build, 14);
+  assert.match(Data.RELEASE.label, /1\.1\.5/);
 });
 await test('14 taxonomy chips: 全部 + 13 categories', () => {
   assert.equal(Data.TAXONOMY.length, 14);
