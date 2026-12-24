@@ -1,0 +1,946 @@
++ set -euo pipefail
++ V=1.1.3
++ TAG=v1.1.3
++ echo '== source sanity =='
+== source sanity ==
++ node --check StarScout/Web/app.js
++ node --check StarScout/Web/native.js
++ node --check StarScout/Web/tv-app.js
++ grep -q 'version: '\''1.1.3'\'', build: 12' StarScout/Web/data.js
++ test -f android/app/src/main/java/com/starscout/app/ShellBridge.java
++ echo '== index snapshot =='
+== index snapshot ==
++ curl -fsSL https://raw.githubusercontent.com/sudq666/starscout-index/main/data/index.json -o StarScout/Web/index.json
++ node -e 'const d=require('\''./StarScout/Web/index.json'\''); const n=d.n||Object.keys(d.r||{}).length; if(!n) throw new Error('\''empty index'\''); console.log('\''index repos:'\'', n)'
+index repos: 9516
++ ls -l StarScout/Web/index.json
+-rw-r--r-- 1 runner runner 818370 Dec 24 08:39 StarScout/Web/index.json
++ echo '== web regressions =='
+== web regressions ==
++ npm init -y
++ npm i jsdom --no-audit --no-fund --silent
++ for t in run-tests static-checks translate-speed translate-ios search-paging phone-language-filter counts-gateway
++ node tests/run-tests.mjs
+  PASS release constant is 1.1.3 build 12
+  PASS 14 taxonomy chips: 全部 + 13 categories
+  PASS every category has an online fallback query
+  PASS built-in catalogue is fresh and covers every category
+  PASS mapRepository produces the compatible app object
+  PASS repository reference parsing
+  PASS compact numbers / bytes / relative time
+  PASS games: playable titles and dedicated console emulators stay games
+  PASS games: generic emulators, porting kits, tools and terminals are not games
+  PASS classifier matches word boundaries, not substrings
+  PASS category multi-select is OR
+  PASS release / IPA / hide-seen flags stack with AND
+  PASS sort: stars default, updated ascending, name alphabetical
+  PASS updated sort: records without a date sink to the bottom
+  PASS exact name match has priority over larger non-exact star counts
+  PASS sort chip toggles off back to default stars
+  PASS platform filter: only a verified release report keeps a row
+  PASS platform filter: keyword guesses never qualify, multi-select is OR
+  PASS star velocity is stars per day since the repo was created
+  PASS every 最近发版 window asks for pushed: and a wider window is a superset
+  PASS time alone is a real query: every window builds a qualifier-only request
+  PASS qualifier-only results are never dropped for lacking a keyword hit
+  PASS platform alone gets candidates from the most-starred repos
+  PASS platform seed index is real, dated and covers every platform
+  PASS platform filter keeps only asset-verified rows, so a plain repo never sneaks in
+  PASS selected types spend their own concept queries within the request budget
+  PASS reset visibility condition only for non-default filters
+  PASS online result pool is reused for local recomputation
+  PASS a Chinese scope word fans out into English concept words
+  PASS concept search turns into several real GitHub requests with qualifiers
+  PASS live concept search merges requests, drops archived, ranks by relevance
+  PASS language switch re-queries GitHub with the new language
+  PASS owner/repo shorthand performs a direct repository lookup
+  PASS search statistics accumulate total/count/timestamp
+  PASS language registry deduplicates and orders by frequency
+  PASS 404 is deterministic: notfound, no mirror retry
+  PASS 403 is classified as rate limit and does not hit the mirror
+  PASS other 4xx are deterministic as well
+  PASS 429 direct falls back to gh-proxy mirror and succeeds
+  PASS 429 on both routes remains ratelimit
+  PASS 500 direct then 200 mirror succeeds
+  PASS 500 on all routes normalises to network
+  PASS network rejection falls back to mirror
+  PASS network failure on all routes is network kind
+  PASS 9s github timeout is enforced and also falls back
+  PASS successful JSON is memoised for the session
+  PASS release failure descriptions split 404 / rate limit / network
+  PASS README filename candidates are tried in the specified order
+  PASS README: direct network failure falls back to mirror
+  PASS release metadata request shape
+  PASS preset candidates and override normalisation
+  PASS serial probe picks first reachable preset in order and caches for 5 minutes
+  PASS first mirror rejects, second reachable mirror wins
+  PASS all probes failing falls back to primary preset
+  PASS a hanging probe times out (3s setting) and the next mirror still wins
+  PASS ss-mirror override forces that mirror without probing
+  PASS plain translation with no bridge returns null after online attempt
+  PASS chunker keeps every piece <= 1000 and preserves exact text
+  PASS README translation: larger chunks, code blocks untouched, progress reported
+  PASS block splitter: rejoining blocks reproduces the source byte for byte
+  PASS glossary lock: GitHub terms collapse into one fixed Chinese form
+  PASS glossary unlock tolerates engine-added spaces and unknown tokens
+  PASS block cache key is content addressed per repository
+  PASS progressive translation: first screen first, code untouched, partials reported
+  PASS repository Chinese README wins without machine translation
+  PASS no Chinese README: probe settles as null and stays cache-friendly
+  PASS blocked raw host is hedged by a mirror instead of costing a full timeout
+  PASS Chinese README probe gives up within its own budget
+  PASS one online failure trips the channel instead of timing out on every block
+  PASS online unreachable falls back to the offline engine
+  PASS online answers directly without touching the offline bridge
+  PASS both channels fail keeps the original text
+  PASS chunk failure keeps the original chunk
+  PASS language-pack download posts a prepare command and reports the state
+  PASS result reply carries the offline pack state into the page
+  PASS needs-download failure flags the pack as missing instead of spinning
+  PASS README translation stops and keeps original text when the pack is missing
+  PASS state probe resolves immediately without a bridge
+  PASS translations persist to ss-tr-cache for the next launch
+  PASS headings, lists, bold, links, inline code, fenced code and tables render
+  PASS raw HTML cannot inject script and common README HTML is softened
+  PASS javascript: and data: links are neutralised
+  PASS platformOfAsset recognises extensions and keyword names
+  PASS asset grouping keeps platform order, caps handled by UI, and archives separate
+  PASS SemVer parses tags and compares higher/equal/lower
+  PASS higher iOS release with IPA is detected and iOS asset matched
+  PASS draft and prerelease releases are skipped
+  PASS same or older version is not reported as an update
+  PASS android TV asset wins for androidtv and generic apk for android
+  PASS runtimePlatform prefers explicit shell marker, then native flag, then UA
+  PASS versioned asset names (platform first) still match by extension and keyword
+  PASS checkForUpdate fetches the latest self release and reports the update
+  PASS install hints detect all listed channels
+  PASS full report: platforms, archive, hints and filtered links
+  PASS no packages and no hints yields empty report
+  PASS iOS archive alone is not counted as an installable IPA
+  PASS favorites export → import round trip
+  PASS favorites import rejects junk and accepts wrapped objects
+  PASS recent list moves duplicates to front and caps length
+  PASS restoreMemory reads a complete legacy 1.0.3 localStorage snapshot
+  PASS restoreMemory defaults and corrupt values are safe
+  PASS launch greeting holds three seconds and the feed page is 30
+  PASS counter and cards come from the same pool: 16 rows in, 7 reachable, no phantom "共 16"
+  PASS category chip narrows the counted universe, not just the painted cards
+  PASS every counted card is reachable: paging ends exactly at total with hasMore=false
+  PASS a second tap after the end changes nothing (no button ⇒ no dead click)
+  PASS duplicate ids differing only in case are counted once
+  PASS fresh sorts by creation date with undated rows sunk to the bottom
+  PASS updated sorts by push time and differs from fresh
+  PASS starMin and windowDays narrow the same list the counter reads
+  PASS anonymous browsing has no token and no Authorization header
+  PASS login rejects a malformed token before any request
+  PASS star helpers refuse to run while logged out
+  PASS logout clears the stored profile
+
+114 passed, 0 failed, 114 total
++ for t in run-tests static-checks translate-speed translate-ios search-paging phone-language-filter counts-gateway
++ node tests/static-checks.mjs
+PASS every byId() reference resolves to an HTML or template id
+PASS dynamic template ids are unique where expected
+PASS search input exists
+PASS required layers exist
+PASS no legacy runtime element IDs were reused
+PASS CSS curly braces are balanced
+PASS CSS parentheses are balanced
+PASS CSS brackets are balanced
+PASS CSS declares --font-scale scaling
+PASS CSS covers dark/light and four accents
+PASS only local scripts are loaded
+PASS only local stylesheet is loaded
+PASS no remote CDN or @import in CSS
+PASS all manifest icons exist on disk
+PASS release label is 版本 1.1.3
+PASS no old 1.1.7 version string remains in web code
+PASS all feature hooks are present
+PASS storage contract includes all ss-* keys
+PASS browser layer contains no old-brand mention in source comments
+PASS platform chips narrow the pool instead of owning a board
+PASS platform verification only accepts installer files
+PASS discover page drops the permanent hero heading
+PASS launch greeting carries the 1.0.1 tagline
+PASS launch greeting folds away on its own after 3s
+PASS launch greeting shows on every cold start
+PASS github login is optional and never blocks browsing
+PASS token is only attached to api.github.com, never to mirrors
+PASS settings exposes login, token page and logout
+PASS my-star board is logged-in only
+PASS detail star action exists for signed-in users
+PASS time chips all mean "still shipping", never created:*
+PASS single-search cap is spelled out in the meta line
+
+32 passed, 0 failed, 32 total
++ for t in run-tests static-checks translate-speed translate-ios search-paging phone-language-filter counts-gateway
++ node tests/translate-speed.mjs
+translate speed (1.0.11)
+  {"concurrency":6,"chunk":480}
+  PASS MyMemory 是首选通道，URL 带 en|zh-CN
+  PASS 429 后 MyMemory 整段冷却，不再逐片白撞
+  PASS 额度告警文案也触发冷却
+  PASS runPool 保序且并发不超过上限
+  PASS 切块上限换成 480（贴近 MyMemory 500 字硬上限）
+  PASS 片缓存走内容哈希，同句跨仓库复用
+  PASS 通道探测结果写进 sessionStorage，30 分钟内复用
+  PASS 探测到 429 会把 MyMemory 直接标成冷却
+  PASS 500 字的长串直接绕过 MyMemory 打 Google
+
+9 passed, 0 failed, 9 total
++ for t in run-tests static-checks translate-speed translate-ios search-paging phone-language-filter counts-gateway
++ node tests/translate-ios.mjs
+ios device-engine routing (1.0.11)
+  PASS 脚本判定：拉丁文才算「设备端适用」
+  PASS 语言包就绪 + 英文：设备端先行，不碰网络
+  PASS 语言包就绪 + 日文：先走在线 auto 检测，不让设备端硬翻
+  PASS 语言包就绪 + 日文 + 在线全挂：仍回落设备端兜底
+
+4 passed, 0 failed, 4 total
++ for t in run-tests static-checks translate-speed translate-ios search-paging phone-language-filter counts-gateway
++ node tests/search-paging.mjs
+PASS 每批 50 个
+PASS 分段流存在
+PASS 首屏一页 ≤50（实际 50）
+PASS 首屏只等 1 个搜索请求（实际 1）
+PASS 还有更多
+PASS 第二页有新增（50 → 100）
+PASS 已显示的头部顺序不变
+PASS 没有重复卡片
+PASS 一批最多 50（实际 50）
+PASS 翻到底后 hasMore=false
+PASS 不超过单次上限 1000（实际 1000）
+PASS 累计拿到多页（1000）
+PASS 先跑完所有子查询的第 1 页，再往深页走
+PASS 全量去重
+
+14 passed, 0 failed, 14 total
++ for t in run-tests static-checks translate-speed translate-ios search-paging phone-language-filter counts-gateway
++ node tests/phone-language-filter.mjs
+PASS 搜索筛选区有语言 rail
+PASS 语言 rail 有当前值提示
+PASS 语言 chips 已渲染（20 项）
+PASS 第一项是「全部」
+PASS 含 Kotlin（移动端主力语言）
+PASS 默认选中「全部」
+
+6 passed, 0 failed, 6 total
++ for t in run-tests static-checks translate-speed translate-ios search-paging phone-language-filter counts-gateway
++ node tests/counts-gateway.mjs
+PASS searchCount 读取 GitHub total_count
+PASS 计数单调：111 ≤ 320 ≤ 1240
+PASS 计数走 per_page=1 轻请求，不占列表预算
+PASS 列表单页请求 per_page=100
+PASS 未设置网关时直连
+PASS 设置网关后改写 GitHub API 请求
+PASS raw 也走网关
+PASS 翻译接口不被网关改写
+PASS TV 请求真的经过网关改写
+PASS TV README 超时 4.5s、只试 3 个文件名
+PASS TV README 并发抢首（不再串行直连→镜像）
+PASS TV 不再接受 host:port 形式的假代理
+PASS data.js 版本 1.1.3 build 12
+
+13 passed, 0 failed, 13 total
++ echo '== tokenizer assets =='
+== tokenizer assets ==
++ '[' '!' -f android/app/src/main/assets/mt/tokenizer.bin ']'
++ echo 分词器资产随源包提供，跳过生成
+分词器资产随源包提供，跳过生成
++ ls -l android/app/src/main/assets/mt
+total 3952
+-rw-r--r-- 1 runner runner  806435 Dec 24 08:34 source.spm
+-rw-r--r-- 1 runner runner  821777 Dec 24 08:34 target_vocab.bin
+-rw-r--r-- 1 runner runner  664655 Dec 24 08:34 tokenizer.bin
+-rw-r--r-- 1 runner runner 1747795 Dec 24 08:34 vocab.json
++ echo '== signing =='
+== signing ==
++ '[' -n '' ']'
++ echo '无签名 secret，debug 签名'
+无签名 secret，debug 签名
++ echo '== assemble =='
+== assemble ==
++ cd android
++ gradle :app:assembleRelease --no-daemon --console=plain
+To honour the JVM settings for this build a single-use Daemon process will be forked. For more on this, please refer to https://docs.gradle.org/8.11.1/userguide/gradle_daemon.html#sec:disabling_the_daemon in the Gradle documentation.
+Daemon will be stopped at the end of the build 
+> Task :app:preBuild UP-TO-DATE
+> Task :app:preReleaseBuild UP-TO-DATE
+> Task :app:generateReleaseBuildConfig FROM-CACHE
+> Task :app:javaPreCompileRelease FROM-CACHE
+> Task :app:generateReleaseResValues FROM-CACHE
+> Task :app:checkReleaseAarMetadata
+> Task :app:mapReleaseSourceSetPaths
+> Task :app:generateReleaseResources FROM-CACHE
+
+> Task :app:syncIosAssets
+[StarScout] 已从 iOS 源同步 Web 资产与图标
+
+> Task :app:mergeReleaseResources FROM-CACHE
+> Task :app:packageReleaseResources FROM-CACHE
+> Task :app:parseReleaseLocalResources FROM-CACHE
+> Task :app:createReleaseCompatibleScreenManifests
+> Task :app:extractDeepLinksRelease FROM-CACHE
+> Task :app:processReleaseMainManifest FROM-CACHE
+> Task :app:processReleaseManifest FROM-CACHE
+> Task :app:processReleaseManifestForPackage FROM-CACHE
+> Task :app:processReleaseResources FROM-CACHE
+> Task :app:compileReleaseJavaWithJavac FROM-CACHE
+> Task :app:extractProguardFiles
+> Task :app:generateReleaseLintVitalReportModel
+> Task :app:lintVitalAnalyzeRelease FROM-CACHE
+> Task :app:mergeReleaseJniLibFolders
+> Task :app:checkReleaseDuplicateClasses
+> Task :app:mergeReleaseArtProfile
+> Task :app:mergeReleaseGeneratedProguardFiles
+> Task :app:expandReleaseArtProfileWildcards FROM-CACHE
+> Task :app:processReleaseJavaRes NO-SOURCE
+> Task :app:mergeReleaseNativeLibs
+> Task :app:mergeReleaseStartupProfile
+> Task :app:mergeReleaseShaders
+> Task :app:compileReleaseShaders NO-SOURCE
+> Task :app:generateReleaseAssets UP-TO-DATE
+> Task :app:mergeReleaseAssets
+
+> Task :app:stripReleaseDebugSymbols
+Unable to strip the following libraries, packaging them as they are: libonnxruntime.so, libonnxruntime4j_jni.so.
+
+> Task :app:compressReleaseAssets FROM-CACHE
+> Task :app:extractReleaseNativeSymbolTables FROM-CACHE
+> Task :app:mergeReleaseNativeDebugMetadata NO-SOURCE
+> Task :app:extractReleaseVersionControlInfo
+> Task :app:convertLinkedResourcesToProtoRelease FROM-CACHE
+> Task :app:mergeReleaseJavaResource
+> Task :app:collectReleaseDependencies
+> Task :app:minifyReleaseWithR8 FROM-CACHE
+> Task :app:compileReleaseArtProfile FROM-CACHE
+> Task :app:shrinkReleaseRes FROM-CACHE
+> Task :app:convertShrunkResourcesToBinaryRelease FROM-CACHE
+> Task :app:optimizeReleaseResources FROM-CACHE
+> Task :app:sdkReleaseDependencyData
+> Task :app:lintVitalReportRelease
+> Task :app:validateSigningRelease
+> Task :app:lintVitalRelease
+> Task :app:writeReleaseAppMetadata
+> Task :app:writeReleaseSigningConfigVersions
+> Task :app:packageRelease
+> Task :app:createReleaseApkListingFileRedirect
+> Task :app:assembleRelease
+gradle/actions: Writing build results to /home/runner/work/_temp/.gradle-actions/build-results/__run_3-1798101559659.json
+
+BUILD SUCCESSFUL in 12s
+49 actionable tasks: 26 executed, 23 from cache
++ cd android-tv
++ gradle :app:assembleRelease --no-daemon --console=plain
+To honour the JVM settings for this build a single-use Daemon process will be forked. For more on this, please refer to https://docs.gradle.org/8.11.1/userguide/gradle_daemon.html#sec:disabling_the_daemon in the Gradle documentation.
+Daemon will be stopped at the end of the build 
+> Task :app:preBuild UP-TO-DATE
+> Task :app:preReleaseBuild UP-TO-DATE
+> Task :app:generateReleaseBuildConfig FROM-CACHE
+> Task :app:javaPreCompileRelease FROM-CACHE
+> Task :app:generateReleaseResValues FROM-CACHE
+> Task :app:checkReleaseAarMetadata
+> Task :app:mapReleaseSourceSetPaths
+> Task :app:generateReleaseResources FROM-CACHE
+
+> Task :app:syncTvAssets
+[StarScoutTV] 已同步 TV 前端资产
+
+> Task :app:mergeReleaseResources FROM-CACHE
+> Task :app:packageReleaseResources FROM-CACHE
+> Task :app:parseReleaseLocalResources FROM-CACHE
+> Task :app:createReleaseCompatibleScreenManifests
+> Task :app:extractDeepLinksRelease FROM-CACHE
+> Task :app:processReleaseMainManifest FROM-CACHE
+> Task :app:processReleaseManifest FROM-CACHE
+> Task :app:processReleaseManifestForPackage FROM-CACHE
+> Task :app:processReleaseResources FROM-CACHE
+
+> Task :app:compileReleaseJavaWithJavac FAILED
+/home/runner/work/StarScout/StarScout/android-tv/app/src/main/java/com/starscout/tv/TranslationService.java:15: error: package ai.onnxruntime does not exist
+import ai.onnxruntime.OnnxTensor;
+                     ^
+/home/runner/work/StarScout/StarScout/android-tv/app/src/main/java/com/starscout/tv/TranslationService.java:16: error: package ai.onnxruntime does not exist
+import ai.onnxruntime.OrtEnvironment;
+                     ^
+/home/runner/work/StarScout/StarScout/android-tv/app/src/main/java/com/starscout/tv/TranslationService.java:17: error: package ai.onnxruntime does not exist
+import ai.onnxruntime.OrtSession;
+                     ^
+/home/runner/work/StarScout/StarScout/android-tv/app/src/main/java/com/starscout/tv/TranslationService.java:52: error: cannot find symbol
+    private OrtEnvironment env;
+            ^
+  symbol:   class OrtEnvironment
+  location: class TranslationService
+/home/runner/work/StarScout/StarScout/android-tv/app/src/main/java/com/starscout/tv/TranslationService.java:53: error: cannot find symbol
+    private OrtSession encoder;
+            ^
+  symbol:   class OrtSession
+  location: class TranslationService
+/home/runner/work/StarScout/StarScout/android-tv/app/src/main/java/com/starscout/tv/TranslationService.java:54: error: cannot find symbol
+    private OrtSession decoder;
+            ^
+  symbol:   class OrtSession
+  location: class TranslationService
+/home/runner/work/StarScout/StarScout/android-tv/app/src/main/java/com/starscout/tv/TranslationService.java:55: error: cannot find symbol
+    private OrtSession decoderPast;
+            ^
+  symbol:   class OrtSession
+  location: class TranslationService
+/home/runner/work/StarScout/StarScout/android-tv/app/src/main/java/com/starscout/tv/TranslationService.java:242: error: cannot find symbol
+    private String decodeLoop(OnnxTensor maskTensor, OnnxTensor hiddenTensor, long budgetMs)
+                              ^
+  symbol:   class OnnxTensor
+  location: class TranslationService
+/home/runner/work/StarScout/StarScout/android-tv/app/src/main/java/com/starscout/tv/TranslationService.java:242: error: cannot find symbol
+    private String decodeLoop(OnnxTensor maskTensor, OnnxTensor hiddenTensor, long budgetMs)
+                                                     ^
+  symbol:   class OnnxTensor
+  location: class TranslationService
+/home/runner/work/StarScout/StarScout/android-tv/app/src/main/java/com/starscout/tv/TranslationService.java:258: error: cannot find symbol
+    private String decodeWithCache(OnnxTensor maskTensor, OnnxTensor hiddenTensor, long budgetMs)
+                                   ^
+  symbol:   class OnnxTensor
+  location: class TranslationService
+/home/runner/work/StarScout/StarScout/android-tv/app/src/main/java/com/starscout/tv/TranslationService.java:258: error: cannot find symbol
+    private String decodeWithCache(OnnxTensor maskTensor, OnnxTensor hiddenTensor, long budgetMs)
+                                                          ^
+  symbol:   class OnnxTensor
+  location: class TranslationService
+/home/runner/work/StarScout/StarScout/android-tv/app/src/main/java/com/starscout/tv/TranslationService.java:359: error: package OrtSession does not exist
+    private int argmaxLast(OrtSession.Result res, int padId) throws Exception {
+                                     ^
+/home/runner/work/StarScout/StarScout/android-tv/app/src/main/java/com/starscout/tv/TranslationService.java:377: error: cannot find symbol
+    private OnnxTensor cloneTensor(OnnxTensor src) throws Exception {
+                                   ^
+  symbol:   class OnnxTensor
+  location: class TranslationService
+/home/runner/work/StarScout/StarScout/android-tv/app/src/main/java/com/starscout/tv/TranslationService.java:377: error: cannot find symbol
+    private OnnxTensor cloneTensor(OnnxTensor src) throws Exception {
+            ^
+  symbol:   class OnnxTensor
+  location: class TranslationService
+/home/runner/work/StarScout/StarScout/android-tv/app/src/main/java/com/starscout/tv/TranslationService.java:388: error: cannot find symbol
+    private String decodeNoCache(OnnxTensor maskTensor, OnnxTensor hiddenTensor, long budgetMs)
+                                 ^
+  symbol:   class OnnxTensor
+  location: class TranslationService
+/home/runner/work/StarScout/StarScout/android-tv/app/src/main/java/com/starscout/tv/TranslationService.java:388: error: cannot find symbol
+    private String decodeNoCache(OnnxTensor maskTensor, OnnxTensor hiddenTensor, long budgetMs)
+                                                        ^
+  symbol:   class OnnxTensor
+  location: class TranslationService
+/home/runner/work/StarScout/StarScout/android-tv/app/src/main/java/com/starscout/tv/WebBridge.java:76: error: cannot find symbol
+        host.notifyLayerState(layerOpen == 1, view);
+            ^
+  symbol:   method notifyLayerState(boolean,String)
+  location: variable host of type MainActivity
+/home/runner/work/StarScout/StarScout/android-tv/app/src/main/java/com/starscout/tv/WebBridge.java:82: error: cannot find symbol
+        host.nativeShare(title, text, url);
+            ^
+  symbol:   method nativeShare(String,String,String)
+  location: variable host of type MainActivity
+/home/runner/work/StarScout/StarScout/android-tv/app/src/main/java/com/starscout/tv/WebBridge.java:177: error: cannot find symbol
+            WebView w = host.webView();
+                            ^
+  symbol:   method webView()
+  location: variable host of type MainActivity
+/home/runner/work/StarScout/StarScout/android-tv/app/src/main/java/com/starscout/tv/WebBridge.java:269: error: cannot find symbol
+            WebView w = host.webView();
+                            ^
+  symbol:   method webView()
+  location: variable host of type MainActivity
+/home/runner/work/StarScout/StarScout/android-tv/app/src/main/java/com/starscout/tv/TranslationService.java:142: error: cannot find symbol
+                env = OrtEnvironment.getEnvironment();
+                      ^
+  symbol:   variable OrtEnvironment
+  location: class TranslationService
+/home/runner/work/StarScout/StarScout/android-tv/app/src/main/java/com/starscout/tv/TranslationService.java:147: error: package OrtSession does not exist
+                OrtSession.SessionOptions opts = new OrtSession.SessionOptions();
+                          ^
+/home/runner/work/StarScout/StarScout/android-tv/app/src/main/java/com/starscout/tv/TranslationService.java:147: error: package OrtSession does not exist
+                OrtSession.SessionOptions opts = new OrtSession.SessionOptions();
+                                                               ^
+/home/runner/work/StarScout/StarScout/android-tv/app/src/main/java/com/starscout/tv/TranslationService.java:150: error: package OrtSession.SessionOptions does not exist
+                opts.setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT);
+                                                                   ^
+/home/runner/work/StarScout/StarScout/android-tv/app/src/main/java/com/starscout/tv/TranslationService.java:208: error: cannot find symbol
+        OnnxTensor idsTensor = null;
+        ^
+  symbol:   class OnnxTensor
+  location: class TranslationService
+/home/runner/work/StarScout/StarScout/android-tv/app/src/main/java/com/starscout/tv/TranslationService.java:209: error: cannot find symbol
+        OnnxTensor maskTensor = null;
+        ^
+  symbol:   class OnnxTensor
+  location: class TranslationService
+/home/runner/work/StarScout/StarScout/android-tv/app/src/main/java/com/starscout/tv/TranslationService.java:210: error: cannot find symbol
+        OnnxTensor hiddenTensor = null;
+        ^
+  symbol:   class OnnxTensor
+  location: class TranslationService
+/home/runner/work/StarScout/StarScout/android-tv/app/src/main/java/com/starscout/tv/TranslationService.java:211: error: package OrtSession does not exist
+        OrtSession.Result encResult = null;
+                  ^
+/home/runner/work/StarScout/StarScout/android-tv/app/src/main/java/com/starscout/tv/TranslationService.java:213: error: cannot find symbol
+            idsTensor = OnnxTensor.createTensor(env, LongBuffer.wrap(ids), new long[]{1, n});
+                        ^
+  symbol:   variable OnnxTensor
+  location: class TranslationService
+/home/runner/work/StarScout/StarScout/android-tv/app/src/main/java/com/starscout/tv/TranslationService.java:214: error: cannot find symbol
+            maskTensor = OnnxTensor.createTensor(env, LongBuffer.wrap(mask), new long[]{1, n});
+                         ^
+  symbol:   variable OnnxTensor
+  location: class TranslationService
+/home/runner/work/StarScout/StarScout/android-tv/app/src/main/java/com/starscout/tv/TranslationService.java:216: error: cannot find symbol
+            Map<String, OnnxTensor> encIn = new HashMap<>();
+                        ^
+  symbol:   class OnnxTensor
+  location: class TranslationService
+/home/runner/work/StarScout/StarScout/android-tv/app/src/main/java/com/starscout/tv/TranslationService.java:223: error: cannot find symbol
+            OnnxTensor encTensor = (OnnxTensor) encResult.get(0);
+            ^
+  symbol:   class OnnxTensor
+  location: class TranslationService
+/home/runner/work/StarScout/StarScout/android-tv/app/src/main/java/com/starscout/tv/TranslationService.java:223: error: cannot find symbol
+            OnnxTensor encTensor = (OnnxTensor) encResult.get(0);
+                                    ^
+  symbol:   class OnnxTensor
+  location: class TranslationService
+/home/runner/work/StarScout/StarScout/android-tv/app/src/main/java/com/starscout/tv/TranslationService.java:231: error: cannot find symbol
+            hiddenTensor = OnnxTensor.createTensor(env, FloatBuffer.wrap(flat), new long[]{1, n, 512});
+                           ^
+  symbol:   variable OnnxTensor
+  location: class TranslationService
+/home/runner/work/StarScout/StarScout/android-tv/app/src/main/java/com/starscout/tv/TranslationService.java:277: error: cannot find symbol
+        OnnxTensor[] past = new OnnxTensor[LAYERS * 4];
+        ^
+  symbol:   class OnnxTensor
+  location: class TranslationService
+/home/runner/work/StarScout/StarScout/android-tv/app/src/main/java/com/starscout/tv/TranslationService.java:277: error: cannot find symbol
+        OnnxTensor[] past = new OnnxTensor[LAYERS * 4];
+                                ^
+  symbol:   class OnnxTensor
+  location: class TranslationService
+/home/runner/work/StarScout/StarScout/android-tv/app/src/main/java/com/starscout/tv/TranslationService.java:279: error: cannot find symbol
+        OnnxTensor firstTensor = null;
+        ^
+  symbol:   class OnnxTensor
+  location: class TranslationService
+/home/runner/work/StarScout/StarScout/android-tv/app/src/main/java/com/starscout/tv/TranslationService.java:280: error: package OrtSession does not exist
+        OrtSession.Result r0 = null;
+                  ^
+/home/runner/work/StarScout/StarScout/android-tv/app/src/main/java/com/starscout/tv/TranslationService.java:283: error: cannot find symbol
+            firstTensor = OnnxTensor.createTensor(env, LongBuffer.wrap(first), new long[]{1, 1});
+                          ^
+  symbol:   variable OnnxTensor
+  location: class TranslationService
+/home/runner/work/StarScout/StarScout/android-tv/app/src/main/java/com/starscout/tv/TranslationService.java:284: error: cannot find symbol
+            Map<String, OnnxTensor> in0 = new HashMap<>();
+                        ^
+  symbol:   class OnnxTensor
+  location: class TranslationService
+/home/runner/work/StarScout/StarScout/android-tv/app/src/main/java/com/starscout/tv/TranslationService.java:296: error: cannot find symbol
+                past[l * 4] = cloneTensor((OnnxTensor) r0.get(base));
+                                           ^
+  symbol:   class OnnxTensor
+  location: class TranslationService
+/home/runner/work/StarScout/StarScout/android-tv/app/src/main/java/com/starscout/tv/TranslationService.java:297: error: cannot find symbol
+                past[l * 4 + 1] = cloneTensor((OnnxTensor) r0.get(base + 1));
+                                               ^
+  symbol:   class OnnxTensor
+  location: class TranslationService
+/home/runner/work/StarScout/StarScout/android-tv/app/src/main/java/com/starscout/tv/TranslationService.java:298: error: cannot find symbol
+                past[l * 4 + 2] = cloneTensor((OnnxTensor) r0.get(base + 2));
+                                               ^
+  symbol:   class OnnxTensor
+  location: class TranslationService
+/home/runner/work/StarScout/StarScout/android-tv/app/src/main/java/com/starscout/tv/TranslationService.java:299: error: cannot find symbol
+                past[l * 4 + 3] = cloneTensor((OnnxTensor) r0.get(base + 3));
+                                               ^
+  symbol:   class OnnxTensor
+  location: class TranslationService
+/home/runner/work/StarScout/StarScout/android-tv/app/src/main/java/com/starscout/tv/TranslationService.java:311: error: cannot find symbol
+                OnnxTensor curTensor = null;
+                ^
+  symbol:   class OnnxTensor
+  location: class TranslationService
+/home/runner/work/StarScout/StarScout/android-tv/app/src/main/java/com/starscout/tv/TranslationService.java:312: error: package OrtSession does not exist
+                OrtSession.Result res = null;
+                          ^
+/home/runner/work/StarScout/StarScout/android-tv/app/src/main/java/com/starscout/tv/TranslationService.java:314: error: cannot find symbol
+                    curTensor = OnnxTensor.createTensor(env, LongBuffer.wrap(cur), new long[]{1, 1});
+                                ^
+  symbol:   variable OnnxTensor
+  location: class TranslationService
+/home/runner/work/StarScout/StarScout/android-tv/app/src/main/java/com/starscout/tv/TranslationService.java:315: error: cannot find symbol
+                    Map<String, OnnxTensor> feed = new HashMap<>();
+                                ^
+  symbol:   class OnnxTensor
+  location: class TranslationService
+/home/runner/work/StarScout/StarScout/android-tv/app/src/main/java/com/starscout/tv/TranslationService.java:324: error: cannot find symbol
+                    OnnxTensor[] nextPast = new OnnxTensor[LAYERS * 4];
+                    ^
+  symbol:   class OnnxTensor
+  location: class TranslationService
+/home/runner/work/StarScout/StarScout/android-tv/app/src/main/java/com/starscout/tv/TranslationService.java:324: error: cannot find symbol
+                    OnnxTensor[] nextPast = new OnnxTensor[LAYERS * 4];
+                                                ^
+  symbol:   class OnnxTensor
+  location: class TranslationService
+/home/runner/work/StarScout/StarScout/android-tv/app/src/main/java/com/starscout/tv/TranslationService.java:327: error: cannot find symbol
+                        nextPast[l * 4] = cloneTensor((OnnxTensor) res.get(1 + l * 2));
+                                                       ^
+  symbol:   class OnnxTensor
+  location: class TranslationService
+/home/runner/work/StarScout/StarScout/android-tv/app/src/main/java/com/starscout/tv/TranslationService.java:328: error: cannot find symbol
+                        nextPast[l * 4 + 1] = cloneTensor((OnnxTensor) res.get(2 + l * 2));
+                                                           ^
+  symbol:   class OnnxTensor
+  location: class TranslationService
+/home/runner/work/StarScout/StarScout/android-tv/app/src/main/java/com/starscout/tv/TranslationService.java:346: error: cannot find symbol
+            for (OnnxTensor t : past) closeQuietly(t);
+                 ^
+  symbol:   class OnnxTensor
+  location: class TranslationService
+/home/runner/work/StarScout/StarScout/android-tv/app/src/main/java/com/starscout/tv/TranslationService.java:360: error: cannot find symbol
+        OnnxTensor logits = (OnnxTensor) res.get(0);
+        ^
+  symbol:   class OnnxTensor
+  location: class TranslationService
+/home/runner/work/StarScout/StarScout/android-tv/app/src/main/java/com/starscout/tv/TranslationService.java:360: error: cannot find symbol
+        OnnxTensor logits = (OnnxTensor) res.get(0);
+                             ^
+  symbol:   class OnnxTensor
+  location: class TranslationService
+/home/runner/work/StarScout/StarScout/android-tv/app/src/main/java/com/starscout/tv/TranslationService.java:383: error: cannot find symbol
+        return OnnxTensor.createTensor(env, copy, shape);
+               ^
+  symbol:   variable OnnxTensor
+  location: class TranslationService
+/home/runner/work/StarScout/StarScout/android-tv/app/src/main/java/com/starscout/tv/TranslationService.java:408: error: cannot find symbol
+            OnnxTensor curTensor = null;
+            ^
+  symbol:   class OnnxTensor
+  location: class TranslationService
+/home/runner/work/StarScout/StarScout/android-tv/app/src/main/java/com/starscout/tv/TranslationService.java:409: error: package OrtSession does not exist
+            OrtSession.Result res = null;
+                      ^
+/home/runner/work/StarScout/StarScout/android-tv/app/src/main/java/com/starscout/tv/TranslationService.java:411: error: cannot find symbol
+                curTensor = OnnxTensor.createTensor(env, LongBuffer.wrap(cur), new long[]{1, len});
+                            ^
+  symbol:   variable OnnxTensor
+  location: class TranslationService
+/home/runner/work/StarScout/StarScout/android-tv/app/src/main/java/com/starscout/tv/TranslationService.java:412: error: cannot find symbol
+                Map<String, OnnxTensor> in = new HashMap<>();
+                            ^
+  symbol:   class OnnxTensor
+  location: class TranslationService
+/home/runner/work/StarScout/StarScout/android-tv/app/src/main/java/com/starscout/tv/ShellBridge.java:337: error: cannot find symbol
+            WebView w = host.webView();
+                            ^
+  symbol:   method webView()
+  location: variable host of type MainActivity
+Note: Some input files use or override a deprecated API.
+Note: Recompile with -Xlint:deprecation for details.
+61 errors
+gradle/actions: Writing build results to /home/runner/work/_temp/.gradle-actions/build-results/__run_3-1798101572312.json
+[Incubating] Problems report is available at: file:///home/runner/work/StarScout/StarScout/android-tv/build/reports/problems/problems-report.html
+
+FAILURE: Build failed with an exception.
+
+* What went wrong:
+Execution failed for task ':app:compileReleaseJavaWithJavac'.
+> Compilation failed; see the compiler output below.
+  /home/runner/work/StarScout/StarScout/android-tv/app/src/main/java/com/starscout/tv/TranslationService.java:15: error: package ai.onnxruntime does not exist
+  import ai.onnxruntime.OnnxTensor;
+                       ^
+  /home/runner/work/StarScout/StarScout/android-tv/app/src/main/java/com/starscout/tv/TranslationService.java:16: error: package ai.onnxruntime does not exist
+  import ai.onnxruntime.OrtEnvironment;
+                       ^
+  /home/runner/work/StarScout/StarScout/android-tv/app/src/main/java/com/starscout/tv/TranslationService.java:17: error: package ai.onnxruntime does not exist
+  import ai.onnxruntime.OrtSession;
+                       ^
+  /home/runner/work/StarScout/StarScout/android-tv/app/src/main/java/com/starscout/tv/TranslationService.java:359: error: package OrtSession does not exist
+      private int argmaxLast(OrtSession.Result res, int padId) throws Exception {
+                                       ^
+  /home/runner/work/StarScout/StarScout/android-tv/app/src/main/java/com/starscout/tv/TranslationService.java:147: error: package OrtSession does not exist
+                  OrtSession.SessionOptions opts = new OrtSession.SessionOptions();
+                            ^
+  /home/runner/work/StarScout/StarScout/android-tv/app/src/main/java/com/starscout/tv/TranslationService.java:147: error: package OrtSession does not exist
+                  OrtSession.SessionOptions opts = new OrtSession.SessionOptions();
+                                                                 ^
+  /home/runner/work/StarScout/StarScout/android-tv/app/src/main/java/com/starscout/tv/TranslationService.java:150: error: package OrtSession.SessionOptions does not exist
+                  opts.setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT);
+                                                                     ^
+  /home/runner/work/StarScout/StarScout/android-tv/app/src/main/java/com/starscout/tv/TranslationService.java:211: error: package OrtSession does not exist
+          OrtSession.Result encResult = null;
+                    ^
+  /home/runner/work/StarScout/StarScout/android-tv/app/src/main/java/com/starscout/tv/TranslationService.java:280: error: package OrtSession does not exist
+          OrtSession.Result r0 = null;
+                    ^
+  /home/runner/work/StarScout/StarScout/android-tv/app/src/main/java/com/starscout/tv/TranslationService.java:312: error: package OrtSession does not exist
+                  OrtSession.Result res = null;
+                            ^
+  /home/runner/work/StarScout/StarScout/android-tv/app/src/main/java/com/starscout/tv/TranslationService.java:409: error: package OrtSession does not exist
+              OrtSession.Result res = null;
+                        ^
+  Note: Recompile with -Xlint:deprecation for details.
+  Note: Some input files use or override a deprecated API.
+  /home/runner/work/StarScout/StarScout/android-tv/app/src/main/java/com/starscout/tv/WebBridge.java:76: error: cannot find symbol
+          host.notifyLayerState(layerOpen == 1, view);
+              ^
+    symbol:   method notifyLayerState(boolean,String)
+    location: variable host of type MainActivity
+  /home/runner/work/StarScout/StarScout/android-tv/app/src/main/java/com/starscout/tv/WebBridge.java:82: error: cannot find symbol
+          host.nativeShare(title, text, url);
+              ^
+    symbol:   method nativeShare(String,String,String)
+    location: variable host of type MainActivity
+  /home/runner/work/StarScout/StarScout/android-tv/app/src/main/java/com/starscout/tv/WebBridge.java:177: error: cannot find symbol
+              WebView w = host.webView();
+                              ^
+    symbol:   method webView()
+    location: variable host of type MainActivity
+  /home/runner/work/StarScout/StarScout/android-tv/app/src/main/java/com/starscout/tv/WebBridge.java:269: error: cannot find symbol
+              WebView w = host.webView();
+                              ^
+    symbol:   method webView()
+    location: variable host of type MainActivity
+  /home/runner/work/StarScout/StarScout/android-tv/app/src/main/java/com/starscout/tv/ShellBridge.java:337: error: cannot find symbol
+              WebView w = host.webView();
+                              ^
+    symbol:   method webView()
+    location: variable host of type MainActivity
+  /home/runner/work/StarScout/StarScout/android-tv/app/src/main/java/com/starscout/tv/TranslationService.java:52: error: cannot find symbol
+      private OrtEnvironment env;
+              ^
+    symbol:   class OrtEnvironment
+    location: class TranslationService
+  /home/runner/work/StarScout/StarScout/android-tv/app/src/main/java/com/starscout/tv/TranslationService.java:53: error: cannot find symbol
+      private OrtSession encoder;
+              ^
+    symbol:   class OrtSession
+    location: class TranslationService
+  /home/runner/work/StarScout/StarScout/android-tv/app/src/main/java/com/starscout/tv/TranslationService.java:54: error: cannot find symbol
+      private OrtSession decoder;
+              ^
+    symbol:   class OrtSession
+    location: class TranslationService
+  /home/runner/work/StarScout/StarScout/android-tv/app/src/main/java/com/starscout/tv/TranslationService.java:55: error: cannot find symbol
+      private OrtSession decoderPast;
+              ^
+    symbol:   class OrtSession
+    location: class TranslationService
+  /home/runner/work/StarScout/StarScout/android-tv/app/src/main/java/com/starscout/tv/TranslationService.java:242: error: cannot find symbol
+      private String decodeLoop(OnnxTensor maskTensor, OnnxTensor hiddenTensor, long budgetMs)
+                                ^
+    symbol:   class OnnxTensor
+    location: class TranslationService
+  /home/runner/work/StarScout/StarScout/android-tv/app/src/main/java/com/starscout/tv/TranslationService.java:242: error: cannot find symbol
+      private String decodeLoop(OnnxTensor maskTensor, OnnxTensor hiddenTensor, long budgetMs)
+                                                       ^
+    symbol:   class OnnxTensor
+    location: class TranslationService
+  /home/runner/work/StarScout/StarScout/android-tv/app/src/main/java/com/starscout/tv/TranslationService.java:258: error: cannot find symbol
+      private String decodeWithCache(OnnxTensor maskTensor, OnnxTensor hiddenTensor, long budgetMs)
+                                     ^
+    symbol:   class OnnxTensor
+    location: class TranslationService
+  /home/runner/work/StarScout/StarScout/android-tv/app/src/main/java/com/starscout/tv/TranslationService.java:258: error: cannot find symbol
+      private String decodeWithCache(OnnxTensor maskTensor, OnnxTensor hiddenTensor, long budgetMs)
+                                                            ^
+    symbol:   class OnnxTensor
+    location: class TranslationService
+  /home/runner/work/StarScout/StarScout/android-tv/app/src/main/java/com/starscout/tv/TranslationService.java:377: error: cannot find symbol
+      private OnnxTensor cloneTensor(OnnxTensor src) throws Exception {
+                                     ^
+    symbol:   class OnnxTensor
+    location: class TranslationService
+  /home/runner/work/StarScout/StarScout/android-tv/app/src/main/java/com/starscout/tv/TranslationService.java:377: error: cannot find symbol
+      private OnnxTensor cloneTensor(OnnxTensor src) throws Exception {
+              ^
+    symbol:   class OnnxTensor
+    location: class TranslationService
+  /home/runner/work/StarScout/StarScout/android-tv/app/src/main/java/com/starscout/tv/TranslationService.java:388: error: cannot find symbol
+      private String decodeNoCache(OnnxTensor maskTensor, OnnxTensor hiddenTensor, long budgetMs)
+                                   ^
+    symbol:   class OnnxTensor
+    location: class TranslationService
+  /home/runner/work/StarScout/StarScout/android-tv/app/src/main/java/com/starscout/tv/TranslationService.java:388: error: cannot find symbol
+      private String decodeNoCache(OnnxTensor maskTensor, OnnxTensor hiddenTensor, long budgetMs)
+                                                          ^
+    symbol:   class OnnxTensor
+    location: class TranslationService
+  /home/runner/work/StarScout/StarScout/android-tv/app/src/main/java/com/starscout/tv/TranslationService.java:142: error: cannot find symbol
+                  env = OrtEnvironment.getEnvironment();
+                        ^
+    symbol:   variable OrtEnvironment
+    location: class TranslationService
+  /home/runner/work/StarScout/StarScout/android-tv/app/src/main/java/com/starscout/tv/TranslationService.java:208: error: cannot find symbol
+          OnnxTensor idsTensor = null;
+          ^
+    symbol:   class OnnxTensor
+    location: class TranslationService
+  /home/runner/work/StarScout/StarScout/android-tv/app/src/main/java/com/starscout/tv/TranslationService.java:209: error: cannot find symbol
+          OnnxTensor maskTensor = null;
+          ^
+    symbol:   class OnnxTensor
+    location: class TranslationService
+  /home/runner/work/StarScout/StarScout/android-tv/app/src/main/java/com/starscout/tv/TranslationService.java:210: error: cannot find symbol
+          OnnxTensor hiddenTensor = null;
+          ^
+    symbol:   class OnnxTensor
+    location: class TranslationService
+  /home/runner/work/StarScout/StarScout/android-tv/app/src/main/java/com/starscout/tv/TranslationService.java:213: error: cannot find symbol
+              idsTensor = OnnxTensor.createTensor(env, LongBuffer.wrap(ids), new long[]{1, n});
+                          ^
+    symbol:   variable OnnxTensor
+    location: class TranslationService
+  /home/runner/work/StarScout/StarScout/android-tv/app/src/main/java/com/starscout/tv/TranslationService.java:214: error: cannot find symbol
+              maskTensor = OnnxTensor.createTensor(env, LongBuffer.wrap(mask), new long[]{1, n});
+                           ^
+    symbol:   variable OnnxTensor
+    location: class TranslationService
+  /home/runner/work/StarScout/StarScout/android-tv/app/src/main/java/com/starscout/tv/TranslationService.java:216: error: cannot find symbol
+              Map<String, OnnxTensor> encIn = new HashMap<>();
+                          ^
+    symbol:   class OnnxTensor
+    location: class TranslationService
+  /home/runner/work/StarScout/StarScout/android-tv/app/src/main/java/com/starscout/tv/TranslationService.java:223: error: cannot find symbol
+              OnnxTensor encTensor = (OnnxTensor) encResult.get(0);
+              ^
+    symbol:   class OnnxTensor
+    location: class TranslationService
+  /home/runner/work/StarScout/StarScout/android-tv/app/src/main/java/com/starscout/tv/TranslationService.java:223: error: cannot find symbol
+              OnnxTensor encTensor = (OnnxTensor) encResult.get(0);
+                                      ^
+    symbol:   class OnnxTensor
+    location: class TranslationService
+  /home/runner/work/StarScout/StarScout/android-tv/app/src/main/java/com/starscout/tv/TranslationService.java:231: error: cannot find symbol
+              hiddenTensor = OnnxTensor.createTensor(env, FloatBuffer.wrap(flat), new long[]{1, n, 512});
+                             ^
+    symbol:   variable OnnxTensor
+    location: class TranslationService
+  /home/runner/work/StarScout/StarScout/android-tv/app/src/main/java/com/starscout/tv/TranslationService.java:277: error: cannot find symbol
+          OnnxTensor[] past = new OnnxTensor[LAYERS * 4];
+          ^
+    symbol:   class OnnxTensor
+    location: class TranslationService
+  /home/runner/work/StarScout/StarScout/android-tv/app/src/main/java/com/starscout/tv/TranslationService.java:277: error: cannot find symbol
+          OnnxTensor[] past = new OnnxTensor[LAYERS * 4];
+                                  ^
+    symbol:   class OnnxTensor
+    location: class TranslationService
+  /home/runner/work/StarScout/StarScout/android-tv/app/src/main/java/com/starscout/tv/TranslationService.java:279: error: cannot find symbol
+          OnnxTensor firstTensor = null;
+          ^
+    symbol:   class OnnxTensor
+    location: class TranslationService
+  /home/runner/work/StarScout/StarScout/android-tv/app/src/main/java/com/starscout/tv/TranslationService.java:283: error: cannot find symbol
+              firstTensor = OnnxTensor.createTensor(env, LongBuffer.wrap(first), new long[]{1, 1});
+                            ^
+    symbol:   variable OnnxTensor
+    location: class TranslationService
+  /home/runner/work/StarScout/StarScout/android-tv/app/src/main/java/com/starscout/tv/TranslationService.java:284: error: cannot find symbol
+              Map<String, OnnxTensor> in0 = new HashMap<>();
+                          ^
+    symbol:   class OnnxTensor
+    location: class TranslationService
+  /home/runner/work/StarScout/StarScout/android-tv/app/src/main/java/com/starscout/tv/TranslationService.java:296: error: cannot find symbol
+                  past[l * 4] = cloneTensor((OnnxTensor) r0.get(base));
+                                             ^
+    symbol:   class OnnxTensor
+    location: class TranslationService
+  /home/runner/work/StarScout/StarScout/android-tv/app/src/main/java/com/starscout/tv/TranslationService.java:297: error: cannot find symbol
+                  past[l * 4 + 1] = cloneTensor((OnnxTensor) r0.get(base + 1));
+                                                 ^
+    symbol:   class OnnxTensor
+    location: class TranslationService
+  /home/runner/work/StarScout/StarScout/android-tv/app/src/main/java/com/starscout/tv/TranslationService.java:298: error: cannot find symbol
+                  past[l * 4 + 2] = cloneTensor((OnnxTensor) r0.get(base + 2));
+                                                 ^
+    symbol:   class OnnxTensor
+    location: class TranslationService
+  /home/runner/work/StarScout/StarScout/android-tv/app/src/main/java/com/starscout/tv/TranslationService.java:299: error: cannot find symbol
+                  past[l * 4 + 3] = cloneTensor((OnnxTensor) r0.get(base + 3));
+                                                 ^
+    symbol:   class OnnxTensor
+    location: class TranslationService
+  /home/runner/work/StarScout/StarScout/android-tv/app/src/main/java/com/starscout/tv/TranslationService.java:311: error: cannot find symbol
+                  OnnxTensor curTensor = null;
+                  ^
+    symbol:   class OnnxTensor
+    location: class TranslationService
+  /home/runner/work/StarScout/StarScout/android-tv/app/src/main/java/com/starscout/tv/TranslationService.java:314: error: cannot find symbol
+                      curTensor = OnnxTensor.createTensor(env, LongBuffer.wrap(cur), new long[]{1, 1});
+                                  ^
+    symbol:   variable OnnxTensor
+    location: class TranslationService
+  /home/runner/work/StarScout/StarScout/android-tv/app/src/main/java/com/starscout/tv/TranslationService.java:315: error: cannot find symbol
+                      Map<String, OnnxTensor> feed = new HashMap<>();
+                                  ^
+    symbol:   class OnnxTensor
+    location: class TranslationService
+  /home/runner/work/StarScout/StarScout/android-tv/app/src/main/java/com/starscout/tv/TranslationService.java:324: error: cannot find symbol
+                      OnnxTensor[] nextPast = new OnnxTensor[LAYERS * 4];
+                      ^
+    symbol:   class OnnxTensor
+    location: class TranslationService
+  /home/runner/work/StarScout/StarScout/android-tv/app/src/main/java/com/starscout/tv/TranslationService.java:324: error: cannot find symbol
+                      OnnxTensor[] nextPast = new OnnxTensor[LAYERS * 4];
+                                                  ^
+    symbol:   class OnnxTensor
+    location: class TranslationService
+  /home/runner/work/StarScout/StarScout/android-tv/app/src/main/java/com/starscout/tv/TranslationService.java:327: error: cannot find symbol
+                          nextPast[l * 4] = cloneTensor((OnnxTensor) res.get(1 + l * 2));
+                                                         ^
+    symbol:   class OnnxTensor
+    location: class TranslationService
+  /home/runner/work/StarScout/StarScout/android-tv/app/src/main/java/com/starscout/tv/TranslationService.java:328: error: cannot find symbol
+                          nextPast[l * 4 + 1] = cloneTensor((OnnxTensor) res.get(2 + l * 2));
+                                                             ^
+    symbol:   class OnnxTensor
+    location: class TranslationService
+  /home/runner/work/StarScout/StarScout/android-tv/app/src/main/java/com/starscout/tv/TranslationService.java:346: error: cannot find symbol
+              for (OnnxTensor t : past) closeQuietly(t);
+                   ^
+    symbol:   class OnnxTensor
+    location: class TranslationService
+  /home/runner/work/StarScout/StarScout/android-tv/app/src/main/java/com/starscout/tv/TranslationService.java:360: error: cannot find symbol
+          OnnxTensor logits = (OnnxTensor) res.get(0);
+          ^
+    symbol:   class OnnxTensor
+    location: class TranslationService
+  /home/runner/work/StarScout/StarScout/android-tv/app/src/main/java/com/starscout/tv/TranslationService.java:360: error: cannot find symbol
+          OnnxTensor logits = (OnnxTensor) res.get(0);
+                               ^
+    symbol:   class OnnxTensor
+    location: class TranslationService
+  /home/runner/work/StarScout/StarScout/android-tv/app/src/main/java/com/starscout/tv/TranslationService.java:383: error: cannot find symbol
+          return OnnxTensor.createTensor(env, copy, shape);
+                 ^
+    symbol:   variable OnnxTensor
+    location: class TranslationService
+  /home/runner/work/StarScout/StarScout/android-tv/app/src/main/java/com/starscout/tv/TranslationService.java:408: error: cannot find symbol
+              OnnxTensor curTensor = null;
+              ^
+    symbol:   class OnnxTensor
+    location: class TranslationService
+  /home/runner/work/StarScout/StarScout/android-tv/app/src/main/java/com/starscout/tv/TranslationService.java:411: error: cannot find symbol
+                  curTensor = OnnxTensor.createTensor(env, LongBuffer.wrap(cur), new long[]{1, len});
+                              ^
+    symbol:   variable OnnxTensor
+    location: class TranslationService
+  /home/runner/work/StarScout/StarScout/android-tv/app/src/main/java/com/starscout/tv/TranslationService.java:412: error: cannot find symbol
+                  Map<String, OnnxTensor> in = new HashMap<>();
+                              ^
+    symbol:   class OnnxTensor
+    location: class TranslationService
+  61 errors
+
+* Try:
+> Check your code and dependencies to fix the compilation error(s)
+> Run with --scan to get full insights.
+
+BUILD FAILED in 8s
+17 actionable tasks: 5 executed, 12 from cache
