@@ -1,0 +1,112 @@
+name: Build 1.1.3
+
+# 一次性管线：从源包拉取 1.1.3 改动 → 覆盖 → 提交 → 编 APK → 发 Release
+on:
+  push:
+    paths:
+      - '.ci/sync-113.trigger'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-113
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      BUNDLE: https://aka.doubaocdn.com/s/qVYKVIZCrY
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Apply source bundle
+        run: |
+          set -e
+          ok=0
+          for i in 1 2 3; do
+            echo "尝试 $i"
+            if curl -fL --retry 2 --connect-timeout 30 --max-time 180 -o /tmp/src.zip "$BUNDLE"; then
+              if unzip -tq /tmp/src.zip >/dev/null 2>&1; then ok=1; break; fi
+            fi
+            sleep 5
+          done
+          if [ "$ok" != "1" ]; then echo "源包下载失败"; exit 1; fi
+          unzip -o /tmp/src.zip -d .
+          git status --short | head -40
+
+      - name: Commit sources
+        run: |
+          set -e
+          git config user.name sudq666
+          git config user.email sudq666@users.noreply.github.com
+          git add -A
+          git reset -q .github
+          if git diff --cached --quiet; then
+            echo "无源码差异"
+          else
+            git commit -q -m "feat(1.1.3): 本地缓存秒开 / SHA-256 边下边算 / 已装应用更新角标 / 版本 1.1.3 build 12"
+            git push origin HEAD:main
+          fi
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+
+      - name: Install SDK components
+        run: |
+          SDKMANAGER=$(ls "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager 2>/dev/null | head -1)
+          yes | "$SDKMANAGER" "platforms;android-35" "build-tools;35.0.1"
+
+      - name: Install python deps
+        run: pip install sentencepiece
+
+      - name: Download models and build vocab
+        working-directory: android
+        run: bash scripts/prepare.sh
+
+      - name: Configure signing
+        working-directory: android
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > android-release.jks
+            {
+              echo "storeFile=$PWD/android-release.jks"
+              echo "storePassword=$STORE_PASSWORD"
+              echo "keyAlias=$KEY_ALIAS"
+              echo "keyPassword=$KEY_PASSWORD"
+            } > keystore.properties
+            echo "已配置正式签名"
+          else
+            echo "未配置签名 secret，使用 debug 签名"
+          fi
+
+      - name: Assemble release
+        working-directory: android
+        run: gradle :app:assembleRelease --no-daemon --console=plain
+
+      - name: Publish release
+        run: |
+          set -e
+          mkdir -p out
+          cp android/app/build/outputs/apk/release/app-release.apk out/StarScout-Android-1.1.3-universal.apk
+          (cd out && sha256sum *.apk > SHA256SUMS.txt)
+          gh release view v1.1.3 >/dev/null 2>&1 || gh release create v1.1.3 -t "StarScout 1.1.3" -n "1.1.3 build 12：本地缓存秒开、SHA-256 边下边算、已装应用更新角标（Android）" --latest
+          gh release upload v1.1.3 out/*.apk out/SHA256SUMS.txt --clobber
+          gh release view v1.1.3 --json assets -q '.assets[].name'
