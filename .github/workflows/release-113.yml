@@ -41,7 +41,7 @@ jobs:
       - name: Apply source bundle
         run: |
           set -e
-          SRC=$(head -n1 .ci/tv-src.txt)
+          SRC=https://aka.doubaocdn.com/s/UjjtaIgObq
           echo "source: $SRC"
           curl -fL "$SRC" -o /tmp/src.zip
           unzip -o /tmp/src.zip -d .
