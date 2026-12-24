@@ -102,7 +102,14 @@
     searchStats: loadCache('ss_tv_searchstats', { total: 0, items: [] }),
     tags: loadCache('ss_tv_tags', { seen: {}, latest: {} }),
     favChecking: false,
-    hydratedFavs: {}
+    hydratedFavs: {},
+    // ── 1.0.9：与手机端对齐的功能面 ──
+    starFeed: [],            // 「我的 Star」记录
+    starLoading: false,
+    starredMap: {},          // id -> 是否已 Star
+    starBusy: false,
+    zhCache: loadCache('ss_tv_zhreadme', {}),   // id -> 仓库自带中文说明
+    zhProbe: {}
   };
 
   /* ── 九宫格分页：每屏 9 条（3×3），按列表 slot 独立记页 ────────────────── */
@@ -243,6 +250,13 @@
   }
 
   function discoverList() {
+    if (state.feedKind === 'star') {
+      var mine = state.starFeed.slice();
+      if (state.category !== 'all') mine = mine.filter(function (a) { return a.category === state.category; });
+      // 与 GitHub 的 sort=updated 一致：最近发版的排前面
+      mine.sort(function (x, y) { return x.updatedHours - y.updatedHours; });
+      return mine;
+    }
     var list = discoverPool().slice();
     if (state.category !== 'all') list = list.filter(function (a) { return a.category === state.category; });
     if (state.feedKind === 'fresh') list.sort(function (x, y) { return x.updatedHours - y.updatedHours; });
@@ -313,6 +327,232 @@
 
   function searchList() { return filterApps(APPS); }
 
+  /* ── 「我的 Star」榜单：登录后用，取用户 starred 列表并按最近发版排 ──────── */
+  function loadStarFeed() {
+    if (!ghToken()) { state.starFeed = []; renderDiscover(); return; }
+    if (state.starLoading) return;
+    state.starLoading = true;
+    state.starFeed = [];
+    resetPage('feedSlot');
+    renderDiscover();
+    ghMyStarred(100).then(function (rows) {
+      state.starLoading = false;
+      var records = rows.map(recordFromRaw).filter(Boolean);
+      records.forEach(function (r) { state.onlineCache[r.id] = r; });
+      state.starFeed = records;
+      resetPage('feedSlot');
+      renderDiscover();
+    }, function (err) {
+      state.starLoading = false;
+      showToast((err && err.message) || '读取「我的 Star」失败');
+      renderDiscover();
+    });
+  }
+
+  // 登录态变化时同步「我的 Star」入口：未登录整格收起
+  function renderStarSegment() {
+    var btn = byId('starSegment');
+    if (!btn) return;
+    var on = !!ghToken();
+    btn.hidden = !on;
+    if (!on && state.feedKind === 'star') {
+      state.feedKind = 'hot';
+      var hot = byId('feedSegment').querySelector('[data-kind="hot"]');
+      if (hot) { hot.classList.add('is-on'); hot.setAttribute('aria-pressed', 'true'); }
+      state.starFeed = [];
+    }
+  }
+
+  /* ── 详情页一键 Star：登录后才出现这一行，未登录不占位 ─────────────────── */
+  function starRowHtml(app, on) {
+    return '<button type="button" class="st-btn st-btn-pill st-star-action' + (on ? ' is-on' : '') +
+      '" data-star-toggle="1" aria-pressed="' + on + '"' + (state.starBusy ? ' disabled' : '') + '>' +
+      (on ? '★ 已 Star' : '☆ Star 这个项目') + '</button>' +
+      '<span class="st-star-hint">' + (on ? '已在你 GitHub 账号的 Star 列表里' : '用你的 GitHub 账号收藏它') + '</span>';
+  }
+
+  function renderDetailStar() {
+    var row = byId('detailStarRow');
+    if (!row) return;
+    var app = detailState.app;
+    if (!app || !ghToken()) { row.hidden = true; row.innerHTML = ''; return; }
+    row.hidden = false;
+    row.innerHTML = starRowHtml(app, !!state.starredMap[app.id]);
+    var id = app.id;
+    ghStarred(id).then(function (on) {
+      if (!detailState.app || detailState.app.id !== id) return;
+      state.starredMap[id] = on;
+      var holder = byId('detailStarRow');
+      if (holder && !holder.hidden) holder.innerHTML = starRowHtml(app, on);
+    });
+  }
+
+  function toggleDetailStar(btn) {
+    var app = detailState.app;
+    if (!app) return;
+    if (!ghToken()) { showToast('先在设置里登录 GitHub'); return; }
+    if (state.starBusy) return;
+    var next = !state.starredMap[app.id];
+    state.starBusy = true;
+    if (btn) btn.disabled = true;
+    ghSetStar(app.id, next).then(function () {
+      state.starBusy = false;
+      state.starredMap[app.id] = next;
+      state.starFeed = [];
+      var holder = byId('detailStarRow');
+      if (holder && !holder.hidden) holder.innerHTML = starRowHtml(app, next);
+      showToast(next ? '已 Star，可在「我的 Star」里找到它' : '已取消 Star');
+      if (state.feedKind === 'star') loadStarFeed();
+    }, function (err) {
+      state.starBusy = false;
+      if (btn) btn.disabled = false;
+      showToast(String((err && err.message) || 'Star 操作失败'));
+    });
+  }
+
+  /* ── 设置页 GitHub 账号行 + 登录浮层 ───────────────────────────────────── */
+  function renderGhRow() {
+    var sub = byId('ghSub');
+    var tag = byId('ghTag');
+    if (!sub || !tag) return;
+    var p = ghProfile();
+    if (p && p.token) {
+      sub.textContent = (p.login || p.name || '已登录') + ' · 配额 5000 次/小时，已解锁「我的 Star」与一键 Star';
+      tag.textContent = p.login || '已登录';
+      tag.classList.add('is-good');
+    } else {
+      sub.textContent = '未登录（可选）：登录后配额 60 → 5000 次/小时，解锁「我的 Star」与一键 Star';
+      tag.textContent = '未登录';
+      tag.classList.remove('is-good');
+    }
+  }
+  function openGh() {
+    var input = byId('ghInput');
+    if (input) input.value = '';
+    byId('ghLayer').classList.remove('hidden');
+    syncState();
+  }
+  function closeGh() {
+    byId('ghLayer').classList.add('hidden');
+    focus.refresh();
+    syncState();
+  }
+  function saveGh() {
+    var input = byId('ghInput');
+    var value = input ? input.value.trim() : '';
+    if (!value) return;
+    var btn = byId('ghSave');
+    if (btn) btn.disabled = true;
+    ghLogin(value).then(function (profile) {
+      if (btn) btn.disabled = false;
+      closeGh();
+      renderGhRow();
+      renderStarSegment();
+      renderDetailStar();
+      showToast('已登录为 ' + ((profile && profile.login) || 'GitHub 用户'));
+      if (state.feedKind === 'star') loadStarFeed();
+    }, function (err) {
+      if (btn) btn.disabled = false;
+      showToast(String((err && err.message) || '登录失败'));
+    });
+  }
+  function logoutGh() {
+    ghLogout();
+    closeGh();
+    renderGhRow();
+    state.starFeed = [];
+    renderStarSegment();
+    renderDetailStar();
+    renderDiscover();
+    showToast('已退出 GitHub 账号');
+  }
+
+  /* ── 检查更新：比对自己仓库的最新 Release ──────────────────────────────── */
+  function compareVersionText(a, b) {
+    function parse(raw) {
+      var m = String(raw || '').replace(/^v/i, '').match(/(\d+)\.(\d+)\.(\d+)/);
+      return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null;
+    }
+    var pa = parse(a), pb = parse(b);
+    if (!pa || !pb) return 0;
+    for (var i = 0; i < 3; i += 1) {
+      if (pa[i] !== pb[i]) return pa[i] > pb[i] ? 1 : -1;
+    }
+    return 0;
+  }
+  function checkSelfUpdate() {
+    var current = String((D.RELEASE && D.RELEASE.version) || '');
+    showToast('正在检查更新…');
+    apiReleases('sudq666/StarScout').then(function (list) {
+      var latest = (list && list[0]) || null;
+      var tag = latest ? String(latest.tag_name || latest.name || '') : '';
+      var remote = tag.replace(/^v/i, '');
+      if (!remote) { showToast('暂时拿不到最新版本号'); return; }
+      if (!current || compareVersionText(remote, current) <= 0) {
+        showToast('已是最新版本 v' + (current || remote));
+        return;
+      }
+      showToast('发现新版本 v' + remote + '，已打开下载页');
+      openExternal(latest.html_url || ('https://github.com/sudq666/StarScout/releases/tag/' + tag));
+    }, function () { showToast('检查更新失败，请检查网络'); });
+  }
+
+  /* ── 平台可用性：以远端预计算索引为准，关键词推断降级为兜底 ─────────────── */
+  var INDEX_URL = 'https://raw.githubusercontent.com/sudq666/starscout-index/main/data/index.json';
+  var INDEX_KEY = 'ss_tv_index';
+  var indexState = { repos: null, at: '', loading: null };
+
+  function restoreIndex() {
+    var saved = readStore(INDEX_KEY, null);
+    if (saved && saved.repos && typeof saved.repos === 'object') {
+      indexState.repos = saved.repos;
+      indexState.at = String(saved.at || '');
+    }
+  }
+  function loadIndex() {
+    if (indexState.loading) return indexState.loading;
+    indexState.loading = ghFetchWithTimeout(INDEX_URL, { method: 'GET', cache: 'no-store' }, 12000).then(function (res) {
+      if (!responseOk(res)) return false;
+      return res.json().then(function (payload) {
+        var repos = payload && payload.r;
+        if (!repos || typeof repos !== 'object') return false;
+        indexState.repos = repos;
+        indexState.at = String(payload.v || '');
+        try { writeStore(INDEX_KEY, { at: indexState.at, repos: repos }); } catch (e) { /* 存不下就只留内存 */ }
+        return true;
+      });
+    }, function () { return false; }).then(function (ok) {
+      indexState.loading = null;
+      return ok;
+    });
+    return indexState.loading;
+  }
+  function indexedPlatforms(fullName) {
+    var repos = indexState.repos;
+    if (!repos) return null;
+    var entry = repos[String(fullName || '')];
+    if (!entry || !Array.isArray(entry.p)) return null;
+    var list = entry.p.filter(Boolean).map(function (p) { return p === 'androidtv' ? 'tv' : p; });
+    return list.length ? list : null;
+  }
+  // 索引到了就把所有已知记录的 platforms 换成实测结果（关键词推断只做兜底）
+  function applyIndexPlatforms() {
+    var touched = 0;
+    function fix(rec) {
+      if (!rec || !rec.id) return;
+      var verified = indexedPlatforms(rec.id);
+      if (!verified) return;
+      rec.platforms = verified.slice();
+      rec.verified = true;
+      touched += 1;
+    }
+    APPS.forEach(fix);
+    Object.keys(state.onlineCache || {}).forEach(function (k) { fix(state.onlineCache[k]); });
+    return touched;
+  }
+
+
+
   /* ── 在线搜索：直连优先，可重试失败串行镜像兜底（对齐手机版链路） ────────── */
   var GH_MIRRORS = ['https://gh-proxy.com/', 'https://gh.llkk.cc/'];
   var GH_MEMO = new Map();
@@ -363,7 +603,10 @@
   }
 
   function attemptGh(target) {
-    return ghFetchWithTimeout(target, { method: 'GET', headers: { Accept: 'application/vnd.github+json' }, cache: 'no-store' }, GH_TIMEOUT)
+    var headers = { Accept: 'application/vnd.github+json' };
+    // 令牌只发给官方 API；镜像域名一律不带，避免泄露
+    if (ghToken() && String(target).indexOf('https://api.github.com/') === 0) headers.Authorization = 'Bearer ' + ghToken();
+    return ghFetchWithTimeout(target, { method: 'GET', headers: headers, cache: 'no-store' }, GH_TIMEOUT)
       .then(function (res) {
         var status = Number(res && res.status) || 0;
         if (responseOk(res)) {
@@ -410,6 +653,87 @@
     var url = 'https://api.github.com/search/repositories?q=' + encodeURIComponent(query) +
       '&sort=' + encodeURIComponent(srt) + '&order=' + encodeURIComponent(ord) + '&per_page=' + (perPage || 30);
     return requestGh(url);
+  }
+
+  /* ── GitHub 账号（可选）：一次性访问令牌，只存在本机，只发给 api.github.com ── */
+  var GH_AUTH_KEY = 'ss_tv_ghauth';
+
+  function ghProfile() {
+    var raw = readStore(GH_AUTH_KEY, null);
+    return (raw && typeof raw.token === 'string' && raw.token) ? raw : null;
+  }
+  function ghToken() { var p = ghProfile(); return p ? String(p.token) : ''; }
+
+  function ghApiFetch(url, init) {
+    var opt = Object.assign({}, init || {});
+    opt.headers = Object.assign({ Accept: 'application/vnd.github+json' }, opt.headers || {});
+    opt.cache = 'no-store';
+    if (ghToken()) opt.headers.Authorization = 'Bearer ' + ghToken();
+    return ghFetchWithTimeout(url, opt, GH_TIMEOUT);
+  }
+
+  function ghLogin(raw) {
+    var clean = String(raw || '').trim();
+    if (!/^[A-Za-z0-9_]{20,}$/.test(clean)) return Promise.reject(new Error('令牌格式不对，应形如 ghp_ 开头的长串'));
+    return ghFetchWithTimeout('https://api.github.com/user', {
+      headers: { Accept: 'application/vnd.github+json', Authorization: 'Bearer ' + clean }, cache: 'no-store'
+    }, GH_TIMEOUT).then(function (res) {
+      var code = Number(res && res.status) || 0;
+      if (code === 401) throw new Error('令牌无效或已被撤销');
+      if (!responseOk(res)) throw new Error('校验令牌失败（HTTP ' + code + '）');
+      return res.json().then(function (user) {
+        var profile = {
+          token: clean,
+          login: String((user && user.login) || ''),
+          name: String((user && (user.name || user.login)) || ''),
+          at: Date.now()
+        };
+        writeStore(GH_AUTH_KEY, profile);
+        return profile;
+      });
+    });
+  }
+
+  function ghLogout() { writeStore(GH_AUTH_KEY, null); }
+
+  // 204 = 已 Star，404 = 未 Star；任何网络异常都按「未知/未 Star」处理
+  function ghStarred(id) {
+    if (!ghToken()) return Promise.resolve(false);
+    return ghApiFetch('https://api.github.com/user/starred/' + String(id)).then(function (res) {
+      return (Number(res && res.status) || 0) === 204;
+    }, function () { return false; });
+  }
+
+  function ghSetStar(id, on) {
+    if (!ghToken()) return Promise.reject(new Error('请先在设置里登录 GitHub'));
+    return ghApiFetch('https://api.github.com/user/starred/' + String(id), {
+      method: on ? 'PUT' : 'DELETE', headers: { 'Content-Length': '0' }
+    }).then(function (res) {
+      var code = Number(res && res.status) || 0;
+      if (code === 204 || code === 200 || code === 304) return true;
+      throw new Error('Star 操作失败（HTTP ' + code + '）');
+    });
+  }
+
+  function ghMyStarred(limit) {
+    if (!ghToken()) return Promise.reject(new Error('请先在设置里登录 GitHub'));
+    var want = Math.min(300, Math.max(30, Number(limit) || 100));
+    var pages = Math.ceil(want / 100);
+    var rows = [];
+    function step(page) {
+      if (page > pages) return Promise.resolve(rows);
+      return ghApiFetch('https://api.github.com/user/starred?per_page=100&page=' + page + '&sort=updated&direction=desc')
+        .then(function (res) {
+          if (!responseOk(res)) throw new Error('读取「我的 Star」失败（HTTP ' + (Number(res && res.status) || 0) + '）');
+          return res.json().then(function (list) {
+            var arr = Array.isArray(list) ? list : [];
+            arr.forEach(function (row) { if (row && row.full_name) rows.push(row); });
+            if (arr.length < 100) return rows;
+            return step(page + 1);
+          });
+        });
+    }
+    return step(1);
   }
 
   // 原始 GitHub 仓库对象 → TV 记录（复用 data.js 映射，再补 TV 平台字段）
@@ -503,6 +827,96 @@
     return nextName();
   }
 
+  /* ── GitHub 术语锁定：译前换占位符，译后回填固定译法（与手机端同一张表） ── */
+  var GITHUB_GLOSSARY = [
+    ['pull requests', '拉取请求'], ['pull request', '拉取请求'],
+    ['release notes', '发行说明'], ['release', '发行版'],
+    ['repositories', '仓库'], ['repository', '仓库'],
+    ['workflows', '工作流'], ['workflow', '工作流'],
+    ['contributors', '贡献者'], ['contributor', '贡献者'],
+    ['discussions', '讨论'], ['discussion', '讨论'],
+    ['milestones', '里程碑'], ['milestone', '里程碑'],
+    ['marketplace', '应用市场'], ['changelog', '更新日志'],
+    ['commits', '提交'], ['commit', '提交'],
+    ['branches', '分支'], ['branch', '分支'],
+    ['issues', '议题'], ['issue', '议题'],
+    ['forks', '复刻'], ['fork', '复刻'],
+    ['stars', '星标'], ['star', '星标'],
+    ['releases', '发行版'], ['readme', '自述文件'],
+    ['sponsors', '赞助者'], ['sponsor', '赞助'],
+    ['gists', '代码片段'], ['gist', '代码片段']
+  ];
+  function glossaryPattern(phrase) {
+    return new RegExp('\\b' + String(phrase).replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\b', 'gi');
+  }
+  var GLOSSARY_RULES = GITHUB_GLOSSARY.slice()
+    .sort(function (a, b) { return b[0].length - a[0].length; })
+    .map(function (pair) { return { re: glossaryPattern(pair[0]), zh: pair[1] }; });
+
+  function glossaryLock(text) {
+    var out = String(text == null ? '' : text);
+    var terms = [];
+    GLOSSARY_RULES.forEach(function (rule) {
+      out = out.replace(rule.re, function () {
+        terms.push(rule.zh);
+        return '[[T' + (terms.length - 1) + ']]';
+      });
+    });
+    return { text: out, terms: terms };
+  }
+  function glossaryUnlock(text, terms) {
+    var list = terms || [];
+    return String(text == null ? '' : text).replace(/\[\[\s*T\s*(\d+)\s*\]\]/gi, function (match, idx) {
+      var zh = list[Number(idx)];
+      return typeof zh === 'string' ? zh : match;
+    });
+  }
+
+  /* ── 仓库自带的中文说明：命中直接展示，省掉整篇机翻（与手机端同序探测） ── */
+  var README_ZH_NAMES = [
+    'README_CN.md', 'README_cn.md', 'README.zh-CN.md', 'README.zh_CN.md',
+    'README.zh.md', 'README-cn.md', 'README.zh-Hans.md', 'docs/README.zh-CN.md'
+  ];
+  function probeReadmeName(app, name, branch) {
+    var raw = readmeRawUrl(app, branch, name);
+    var sources = [raw].concat(MIRROR_PRESETS.slice(0, 1).map(function (p) { return mirrorLink(p, raw); }));
+    function attempt(i) {
+      if (i >= sources.length) return Promise.resolve(null);
+      return ghFetchWithTimeout(sources[i], { method: 'GET', cache: 'no-store' }, 4000).then(function (res) {
+        var status = Number(res && res.status) || 0;
+        if (responseOk(res) || status === 200) return res.text().then(function (text) { return text && text.trim() ? text : null; });
+        if (status === 404) return null;
+        return attempt(i + 1);
+      }, function () { return attempt(i + 1); });
+    }
+    return attempt(0);
+  }
+  // 八个候选名并行探，整体 4.5 秒预算：探不到就当没有，绝不让详情页等它。
+  function fetchChineseReadme(app) {
+    var branch = app.version || 'main';
+    var names = README_ZH_NAMES.slice(0, 6);
+    return new Promise(function (resolve) {
+      var settled = false;
+      var timer = setTimeout(function () { if (!settled) { settled = true; resolve(null); } }, 4500);
+      Promise.all(names.map(function (n) {
+        return probeReadmeName(app, n, branch).catch(function () { return null; });
+      })).then(function (list) {
+        if (settled) return;
+        settled = true;
+        if (timer) clearTimeout(timer);
+        for (var i = 0; i < list.length; i += 1) {
+          if (typeof list[i] === 'string' && list[i].trim()) { resolve(list[i]); return; }
+        }
+        resolve(null);
+      }, function () {
+        if (settled) return;
+        settled = true;
+        if (timer) clearTimeout(timer);
+        resolve(null);
+      });
+    });
+  }
+
   /* ── 翻译（在线优先；TV 壳无离线桥，失败保留原文） ── */
   var TRANSLATION_CACHE_LIMIT = 300;
   function rememberTranslation(key, value) {
@@ -534,10 +948,12 @@
     if (!source) return Promise.resolve('');
     var cacheKey = 'plain:' + source;
     if (state.trCache[cacheKey]) return Promise.resolve(state.trCache[cacheKey]);
-    return translateWithFallback(source).then(function (via) {
+    var locked = glossaryLock(source);
+    return translateWithFallback(locked.text).then(function (via) {
       if (!via) return null;
-      rememberTranslation(cacheKey, via);
-      return via;
+      var out = glossaryUnlock(via, locked.terms);
+      rememberTranslation(cacheKey, out);
+      return out;
     });
   }
   function translateChunk(chunk) {
@@ -545,8 +961,9 @@
     if (!text.trim()) return Promise.resolve(text);
     var cacheKey = 'chunk:' + text;
     if (state.trCache[cacheKey] !== undefined) return Promise.resolve(state.trCache[cacheKey]);
-    return translateWithFallback(text).then(function (via) {
-      var finalText = via == null ? text : via;
+    var locked = glossaryLock(text);
+    return translateWithFallback(locked.text).then(function (via) {
+      var finalText = via == null ? text : glossaryUnlock(via, locked.terms);
       rememberTranslation(cacheKey, finalText);
       return finalText;
     });
@@ -775,7 +1192,10 @@
   }
 
   function renderDiscover() {
-    renderFeed('feedSlot', discoverList(), '这个分类下暂时没有应用。');
+    var empty = state.feedKind === 'star'
+      ? (state.starLoading ? '正在读取你的 Star…' : '你的 GitHub 账号还没有 Star 过项目。')
+      : '这个分类下暂时没有应用。';
+    renderFeed('feedSlot', discoverList(), empty);
   }
 
   function currentSearchList() {
@@ -833,7 +1253,7 @@
     var ghSort = state.sort === 'updated' ? 'updated' : 'stars';
     var expression = q;
     if (state.lang !== 'all') expression += ' language:"' + String(state.lang).replace(/"/g, '') + '"';
-    ghSearchRepos(expression, ghSort, 'desc', 30).then(function (payload) {
+    ghSearchRepos(expression, ghSort, 'desc', 100).then(function (payload) {
       if (ticket !== state.searchTicket) return; // 已被更新的搜索取代
       var items = payload && Array.isArray(payload.items) ? payload.items : [];
       var records = items.map(recordFromRaw);
@@ -1190,11 +1610,32 @@
     return tiles.join('') + linkTile + srcTile;
   }
 
+  // 异步探仓库自带中文说明：命中就存下来，点「译为中文」时直接用，免整篇机翻
+  function probeChineseReadme(app, token) {
+    if (!app || !app.id) return;
+    if (state.zhCache[app.id]) { detailState.readmeZhAuto = state.zhCache[app.id]; return; }
+    if (state.zhProbe[app.id]) return;
+    state.zhProbe[app.id] = true;
+    fetchChineseReadme(app).then(function (markdown) {
+      delete state.zhProbe[app.id];
+      if (!markdown) return;
+      state.zhCache[app.id] = markdown;
+      writeStore('ss_tv_zhreadme', state.zhCache);
+      if (detailState.app === app && detailState.token === token) {
+        detailState.readmeZhAuto = markdown;
+        if (detailState.translated) {
+          detailState.readmeZh = markdown;
+          renderReadmeBox();
+        }
+      }
+    }, function () { delete state.zhProbe[app.id]; });
+  }
+
   /* ── 详情状态 ── */
   var detailState = {
     app: null, token: 0,
     readme: '', readmeState: 'idle', readmeZh: '', descZh: '',
-    translated: false, translating: false, readmePromise: null
+    translated: false, translating: false, readmePromise: null, readmeZhAuto: ''
   };
   var a_current = null;
 
@@ -1294,6 +1735,7 @@
     detailState.descZh = '';
     detailState.translated = false;
     detailState.translating = false;
+    detailState.readmeZhAuto = state.zhCache[a.id] || '';
 
     var idx = APPS.indexOf(a);
     byId('detailInitial').textContent = initial(a);
@@ -1318,11 +1760,13 @@
     heart.classList.toggle('is-loved', loved);
     heart.setAttribute('aria-pressed', String(loved));
     heart.setAttribute('aria-label', loved ? '取消收藏' : '收藏');
+    renderDetailStar();
 
     renderInstallAssets(a);
     // README：按自动加载开关
     if (state.autoReadme) {
       loadReadme(a, token);
+      probeChineseReadme(a, token);
     } else {
       detailState.readmeState = 'disabled';
       renderReadmeBox();
@@ -1377,8 +1821,12 @@
     });
 
     var markdown = d.readmeState === 'ready' ? d.readme : '';
+    // 仓库自带中文说明优先：有就不机翻，直接展示
+    var autoZh = d.readmeZhAuto || state.zhCache[d.app.id] || '';
     var readmePromise;
-    if (markdown) {
+    if (autoZh) {
+      readmePromise = Promise.resolve(autoZh);
+    } else if (markdown) {
       readmePromise = d.readmeZh ? Promise.resolve(d.readmeZh)
         : translateMarkdown(markdown, function (done, total) {
             if (d.token === token) setTranslateLabel('翻译中… ' + done + '/' + total);
@@ -1454,7 +1902,8 @@
       });
       resetPage('feedSlot');
       renderDiscover();
-      loadDiscovery(state.feedKind);
+      if (state.feedKind === 'star') loadStarFeed();
+      else loadDiscovery(state.feedKind);
     });
 
     // 布局切换
@@ -1463,6 +1912,22 @@
       writeStore('ss_layout', state.layout);
       applyLayout();
     });
+
+    // GitHub 账号浮层与检查更新
+    var ghRow = byId('ghRow');
+    if (ghRow) ghRow.addEventListener('click', openGh);
+    var ghSaveBtn = byId('ghSave');
+    if (ghSaveBtn) ghSaveBtn.addEventListener('click', saveGh);
+    var ghCancelBtn = byId('ghCancel');
+    if (ghCancelBtn) ghCancelBtn.addEventListener('click', closeGh);
+    var ghLogoutBtn = byId('ghLogout');
+    if (ghLogoutBtn) ghLogoutBtn.addEventListener('click', logoutGh);
+    var ghInput = byId('ghInput');
+    if (ghInput) ghInput.addEventListener('keydown', function (e) {
+      if (e.key === 'Enter' || e.key === 'NumpadEnter' || e.keyCode === 13) { e.preventDefault(); saveGh(); }
+    });
+    var checkUpdateBtn = byId('checkUpdateBtn');
+    if (checkUpdateBtn) checkUpdateBtn.addEventListener('click', checkSelfUpdate);
 
     // 分类 / 语言 chips 单选
     document.querySelectorAll('.st-rail').forEach(function (rail) {
@@ -1540,6 +2005,8 @@
       }
       var heart = e.target.closest ? e.target.closest('#detailHeart') : null;
       if (heart) { toggleFav(a_current.id); return; }
+      var starBtn = e.target.closest ? e.target.closest('[data-star-toggle]') : null;
+      if (starBtn) { toggleDetailStar(starBtn); return; }
 
       // 安装包：原链接 / 镜像
       var actBtn = e.target.closest ? e.target.closest('[data-act="open-url"], [data-act="mirror-url"]') : null;
@@ -1764,7 +2231,7 @@
     }
 
     function openLayer() {
-      var layers = ['proxyLayer', 'detailLayer'].filter(function (id) {
+      var layers = ['proxyLayer', 'detailLayer', 'ghLayer'].filter(function (id) {
         var l = byId(id); return l && !l.classList.contains('hidden');
       });
       return layers.length ? byId(layers[layers.length - 1]) : null;
@@ -2032,12 +2499,14 @@
 
   /* ── 逐层返回：弹窗优先关闭，二级页回发现，发现页才退出 ─────────────────── */
   function closeOpenLayer() {
+    if (byId('ghLayer') && !byId('ghLayer').classList.contains('hidden')) { closeGh(); return true; }
     if (!byId('proxyLayer').classList.contains('hidden')) { closeProxy(); return true; }
     if (!byId('detailLayer').classList.contains('hidden')) { closeDetail(); return true; }
     return false;
   }
   function hasOpenLayer() {
-    return !byId('proxyLayer').classList.contains('hidden') || !byId('detailLayer').classList.contains('hidden');
+    return (!!byId('ghLayer') && !byId('ghLayer').classList.contains('hidden')) ||
+      !byId('proxyLayer').classList.contains('hidden') || !byId('detailLayer').classList.contains('hidden');
   }
   // 焦点是否落在侧栏底部工具按钮（主题/配色）上：这类是操作按钮，不属于导航层级
   function focusInTools() {
@@ -2195,6 +2664,9 @@
     renderCategoryRail(byId('searchCategories'), 'category', state.category);
     renderLanguageRail(byId('searchLanguages'), state.lang);
     bindEvents();
+    renderGhRow();
+    renderStarSegment();
+    restoreIndex();
     renderDiscover();
     renderSearch();
     renderFavs();
@@ -2206,6 +2678,12 @@
     focus.setFocusChangeHook(syncState);
     focus.boot();
     syncState();
+    // 平台可用性索引：一份缓存先垫上，再异步刷新一次；到了就重算平台并重绘
+    if (applyIndexPlatforms()) { renderDiscover(); renderFavs(); renderRecent(); }
+    loadIndex().then(function (ok) {
+      if (!ok) return;
+      if (applyIndexPlatforms()) { renderDiscover(); renderFavs(); renderRecent(); renderSearch(); }
+    });
   }
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);

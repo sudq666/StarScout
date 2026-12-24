@@ -51,6 +51,7 @@
               <button type="button" class="is-on" data-kind="hot" aria-pressed="true">热门</button>
               <button type="button" data-kind="fresh" aria-pressed="false">最新</button>
               <button type="button" data-kind="updated" aria-pressed="false">最近更新</button>
+              <button type="button" data-kind="star" aria-pressed="false" id="starSegment" hidden>我的 Star</button>
             </div>
             <button type="button" class="st-square-btn" id="layoutToggle" aria-label="切换列表或网格视图" title="网格视图"></button>
           </div>
@@ -127,6 +128,17 @@
             </button>
           </div>
 
+          <h4 class="st-group-label">GitHub</h4>
+          <div class="st-settings-card">
+            <button type="button" class="st-setting-row tv-proxy-row" id="ghRow">
+              <div class="st-setting-info">
+                <strong>GitHub 账号</strong>
+                <span id="ghSub">未登录（可选）：登录后配额 60 → 5000 次/小时，解锁「我的 Star」与一键 Star</span>
+              </div>
+              <span class="st-tag" id="ghTag">未登录</span>
+            </button>
+          </div>
+
           <h4 class="st-group-label">外观</h4>
           <div class="st-settings-card">
             <div class="st-setting-row">
@@ -196,7 +208,7 @@
           <div class="st-settings-card">
             <div class="st-setting-row">
               <div class="st-setting-info"><strong>当前版本</strong><span id="appVersion">v1.0.8</span></div>
-              <button type="button" class="st-btn st-btn-pill">检查更新</button>
+              <button type="button" class="st-btn st-btn-pill" id="checkUpdateBtn">检查更新</button>
             </div>
           </div>
 
@@ -229,6 +241,8 @@
         </div>
 
         <div class="st-detail-stats tv-stat-strip" id="detailStats"></div>
+
+        <div class="st-detail-star-row" id="detailStarRow" hidden></div>
 
         <p class="st-detail-desc" id="detailDesc"></p>
 
@@ -264,6 +278,21 @@
           <span class="spacer"></span>
           <button type="button" class="st-btn st-btn-pill" id="proxyCancel">取消</button>
           <button type="button" class="primary-btn" id="proxySave">保存</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- GitHub 登录浮层 -->
+    <div class="tv-overlay hidden" id="ghLayer" aria-hidden="true">
+      <div class="tv-sheet proxy-sheet" role="dialog" aria-modal="true" aria-label="GitHub 登录">
+        <h3>GitHub 登录（可选）</h3>
+        <p>在 GitHub 生成一次性令牌后粘贴进来（Settings → Developer settings → Personal access tokens，勾选 read:user 与 public_repo）。令牌只存在本机，不登录也能正常浏览。</p>
+        <input id="ghInput" type="text" placeholder="ghp_…" autocomplete="off" spellcheck="false">
+        <div class="tv-sheet-actions">
+          <button type="button" class="st-btn st-btn-pill" id="ghLogout">退出登录</button>
+          <span class="spacer"></span>
+          <button type="button" class="st-btn st-btn-pill" id="ghCancel">取消</button>
+          <button type="button" class="primary-btn" id="ghSave">登录</button>
         </div>
       </div>
     </div>
