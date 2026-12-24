@@ -246,7 +246,8 @@
     var list = discoverPool().slice();
     if (state.category !== 'all') list = list.filter(function (a) { return a.category === state.category; });
     if (state.feedKind === 'fresh') list.sort(function (x, y) { return x.updatedHours - y.updatedHours; });
-    else if (state.feedKind === 'updated') list.sort(function (x, y) { return y.updatedHours - x.updatedHours; });
+    // updatedHours 是「多少小时前更新」，越小越新：最近更新榜单按升序，刚刚发版的排最前
+    else if (state.feedKind === 'updated') list.sort(function (x, y) { return x.updatedHours - y.updatedHours; });
     else list.sort(function (x, y) { return y.stars - x.stars; });
     return list;
   }
@@ -304,7 +305,7 @@
       if (!matchesFlag(a, state.flag)) return false;
       return true;
     });
-    if (state.sort === 'updated') out.sort(function (x, y) { return y.updatedHours - x.updatedHours; });
+    if (state.sort === 'updated') out.sort(function (x, y) { return x.updatedHours - y.updatedHours; });
     else if (state.sort === 'name') out.sort(function (x, y) { return x.name.localeCompare(y.name); });
     else out.sort(function (x, y) { return y.stars - x.stars; });
     return out;
@@ -2179,8 +2180,17 @@
   }
   window.addEventListener('resize', fit);
 
+  /* ── 版本显示：与 data.js 的 RELEASE 同源，三端版本号统一 ───────────────── */
+  function fillVersion() {
+    var rel = D.RELEASE || {};
+    var label = rel.version ? ('v' + rel.version) : 'v1.0.8';
+    var a = byId('appVersion'); if (a) a.textContent = label;
+    var b = byId('appVersionFooter'); if (b) b.textContent = label;
+  }
+
   /* ── 启动 ─────────────────────────────────────────────────────────────── */
   function init() {
+    fillVersion();
     renderCategoryRail(byId('discoverCategories'), 'category', state.category);
     renderCategoryRail(byId('searchCategories'), 'category', state.category);
     renderLanguageRail(byId('searchLanguages'), state.lang);
