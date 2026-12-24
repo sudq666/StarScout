@@ -436,6 +436,38 @@
     }
   };
 
+  // 请求网关：一个 https:// 反代前缀，命中白名单域名时改写成「前缀 + 原地址」。
+  // 网页内核用不了 host:port 的 HTTP 代理，所以这里只认前缀，且必须真能改写请求才算数。
+  var NET_GATEWAY_KEY = 'ss_gateway';
+  var GATEWAY_HOSTS = ['https://api.github.com/', 'https://github.com/', 'https://raw.githubusercontent.com/', 'https://codeload.github.com/', 'https://objects.githubusercontent.com/'];
+  Core.net.gateway = function () {
+    try {
+      var v = globalScope.localStorage ? globalScope.localStorage.getItem(NET_GATEWAY_KEY) : '';
+      return String(v == null ? '' : v).trim();
+    } catch (e) { return ''; }
+  };
+  Core.net.setGateway = function (value) {
+    var v = String(value == null ? '' : value).trim();
+    try {
+      if (globalScope.localStorage) {
+        if (v) globalScope.localStorage.setItem(NET_GATEWAY_KEY, v);
+        else globalScope.localStorage.removeItem(NET_GATEWAY_KEY);
+      }
+    } catch (e) { /* noop */ }
+    return v;
+  };
+  Core.net.viaGateway = function (url) {
+    var g = Core.net.gateway();
+    if (!g) return url;
+    var target = String(url || '');
+    for (var i = 0; i < GATEWAY_HOSTS.length; i += 1) {
+      if (target.indexOf(GATEWAY_HOSTS[i]) === 0) {
+        return g.replace(/\/+$/, '') + '/' + target;
+      }
+    }
+    return target;
+  };
+
   function activeFetch() {
     if (Core.net.fetchImpl) return Core.net.fetchImpl;
     if (typeof globalScope.fetch === 'function') return globalScope.fetch.bind(globalScope);
@@ -460,7 +492,7 @@
         try { if (controller) controller.abort(); } catch (ignored) { /* noop */ }
         reject(new Error('请求超时'));
       }, timeoutMs);
-      Promise.resolve().then(function () { return impl(target, request); }).then(function (response) {
+      Promise.resolve().then(function () { return impl(Core.net.viaGateway(target), request); }).then(function (response) {
         if (finished) return;
         finished = true;
         clearTimeout(timer);
@@ -669,6 +701,19 @@
       (bestMatch ? '' : '&sort=' + encodeURIComponent(sort) + '&order=' + encodeURIComponent(order)) +
       '&per_page=' + perPage + (page > 1 ? '&page=' + page : '');
     return Core.requestGitHub(url);
+  };
+
+  // 计数只问 GitHub 要 total_count：per_page=1 的轻请求，不取列表。
+  // 时间窗本身嵌套（24h ⊂ 7d ⊂ 30d），所以这几个数天然单调，不会再倒挂。
+  Core.searchCount = function (query, language) {
+    var expr = String(query || '').trim();
+    if (!expr) return Promise.resolve(0);
+    if (language && language !== 'all') expr += ' language:' + language;
+    var url = 'https://api.github.com/search/repositories?q=' + encodeURIComponent(expr) + '&per_page=1';
+    return Core.requestGitHub(url).then(function (payload) {
+      var n = payload && Number(payload.total_count);
+      return isFinite(n) && n > 0 ? n : 0;
+    }, function () { return null; });
   };
 
   Core.apiReleases = function (repoId) {
@@ -2466,7 +2511,8 @@
     feedFilter: { windowDays: 0, starMin: 0 },
     categoryFallback: {},
     known: new Map(),
-    search: { query: '', categories: new Set(), types: new Set(), platforms: new Set(), platformMode: 'verified', platformChecking: false, verifyLimited: false, language: 'all', sortKey: 'relevance', platform: 'all', requireRelease: false, requireIpa: false, hideSeen: false, pool: null, onlineQuery: '', onlineLanguage: 'all', loading: false, ticket: 0, timeWindowDays: 0, windowMode: 'pushed', starMin: 0, page: 0, total: 0, hasMore: false, moreLoading: false, spell: '', pageQueries: null, searchTerms: null, partial: false },
+    search: {
+      counts: {}, countsKey: '', countsLoading: false, query: '', categories: new Set(), types: new Set(), platforms: new Set(), platformMode: 'verified', platformChecking: false, verifyLimited: false, language: 'all', sortKey: 'relevance', platform: 'all', requireRelease: false, requireIpa: false, hideSeen: false, pool: null, onlineQuery: '', onlineLanguage: 'all', loading: false, ticket: 0, timeWindowDays: 0, windowMode: 'pushed', starMin: 0, page: 0, total: 0, hasMore: false, moreLoading: false, spell: '', pageQueries: null, searchTerms: null, partial: false },
     favorites: new Set(), favoriteUpdates: new Set(), favChecking: false, hydrated: new Set(),
     recent: [], seen: {}, tags: { seen: {}, latest: {} }, ipaResults: {}, releaseCounts: {}, platformResults: {},
     releasesCache: {}, readmeCache: {}, searchStats: { total: 0, items: [] }, searched: [],
@@ -3197,10 +3243,54 @@
     }, 380);
   }
 
-  function timeChipsHtml(activeDays, act) {
+  // GitHub 命中数：只问 total_count，不占列表预算；10 分钟内同条件复用。
+  var COUNT_TTL_MS = 10 * 60 * 1000;
+  var COUNT_WINDOWS = [1, 7, 30];
+  var countCache = Object.create(null);
+  function countKeyFor(base) {
+    var s = runtime.search;
+    return [base, s.language || 'all', Number(s.starMin) || 0].join('|');
+  }
+  function searchCountBase(text) {
+    var s = runtime.search;
+    var built = Core.buildSearchRequests(String(text || '').trim(), {
+      windowDays: 0, windowMode: 'pushed', starMin: s.starMin, typeWords: searchTypeWords()
+    });
+    return built.requests[0] || '';
+  }
+
+  function loadSearchCounts(base) {
+    var s = runtime.search;
+    var key = countKeyFor(base);
+    s.countsKey = key;
+    var hit = countCache[key];
+    if (hit && Core.net.now() - hit.at < COUNT_TTL_MS) { s.counts = hit.counts; s.countsLoading = false; refreshSearch(); return; }
+    s.countsLoading = true;
+    refreshSearch();
+    Promise.all(COUNT_WINDOWS.map(function (days) {
+      var expr = String(base || '').trim() + Core.searchQualifiers({ windowDays: days, windowMode: 'pushed', starMin: s.starMin });
+      return Core.searchCount(expr.trim(), s.language);
+    })).then(function (list) {
+      if (s.countsKey !== key) return;
+      var counts = {};
+      COUNT_WINDOWS.forEach(function (days, i) { if (list[i] != null) counts[days] = list[i]; });
+      countCache[key] = { at: Core.net.now(), counts: counts };
+      s.counts = counts;
+      s.countsLoading = false;
+      refreshSearch();
+    }, function () {
+      if (s.countsKey !== key) return;
+      s.countsLoading = false;
+      refreshSearch();
+    });
+  }
+
+  function timeChipsHtml(activeDays, act, counts) {
     return Catalog.TIME_WINDOWS.map(function (win) {
       var on = Number(activeDays) === Number(win.days);
-      return '<button type="button" class="st-chip' + (on ? ' is-on' : '') + '" data-act="' + act + '" data-days="' + win.days + '" aria-pressed="' + on + '">' + escapeHtml(win.label) + '</button>';
+      var n = counts && counts[win.days];
+      var suffix = (n == null) ? '' : '<em class="st-chip-count">' + escapeHtml(Catalog.compactNumber(n)) + '</em>';
+      return '<button type="button" class="st-chip' + (on ? ' is-on' : '') + '" data-act="' + act + '" data-days="' + win.days + '" aria-pressed="' + on + '">' + escapeHtml(win.label) + suffix + '</button>';
     }).join('');
   }
 
@@ -3346,8 +3436,8 @@
 
   // Time window semantics: a single day means "still active today", while week /
   // month / year mean "born inside the window", which is what a growth board needs.
-  // 一次搜索最多花 5 条查询、每条 30 条，所以 150 就是单次能拿到的上限。
-  var SEARCH_RESULT_CAP = 150;
+  // 一次搜索最多花 5 条查询、每条 100 条（GitHub 单页上限），所以 500 就是单次能拿到的上限。
+  var SEARCH_RESULT_CAP = 500;
 
   function windowModeFor(days) {
     // 每一个时间档都是“还有发版”，只是窗口长短不同：24 小时 ⊂ 7 天 ⊂ 30 天 ⊂ 1 年。
@@ -3498,7 +3588,7 @@
     var typeHint = byId('typeHint');
     if (typeHint) typeHint.textContent = s.types.size ? '已选 ' + s.types.size + ' / 3' : '最多 3 个';
     var timeMount = byId('searchTime');
-    if (timeMount) timeMount.innerHTML = timeChipsHtml(s.timeWindowDays, 'search-time');
+    if (timeMount) timeMount.innerHTML = timeChipsHtml(s.timeWindowDays, 'search-time', s.counts);
     var timeHint = byId('timeHint');
     if (timeHint) {
       var winDays = Number(s.timeWindowDays) || 0;
@@ -3545,7 +3635,9 @@
           '安装包 ' + results.length + ' 个' +
           (s.partial ? ' · 部分结果（GitHub 限流）' : '');
       } else {
-        text = (runtime.source === 'index' ? '已收录' : 'GitHub 实时') + ' · 已加载 ' + results.length + ' 个' +
+        var hitNum = s.counts && s.counts[Number(s.timeWindowDays) || 0];
+        var hitText = hitNum ? ('GitHub 命中 ' + Catalog.compactNumber(hitNum) + ' 个 · ') : '';
+        text = hitText + (runtime.source === 'index' ? '已收录' : 'GitHub 实时') + ' · 已加载 ' + results.length + ' 个' +
           (hasFilter ? '（已筛选）' : '') +
           (s.partial ? ' · 部分结果（GitHub 限流）' : '') +
           // A single search spends at most 5 queries x 30 rows, so a broad window can sit
@@ -3680,18 +3772,19 @@
     s.pool = null;
     refreshSearch();
     try {
-      var records = await Core.searchMany(s.pageQueries, s.onlineLanguage, 1, 30, s.searchTerms, q, searchSortParam());
+      var records = await Core.searchMany(s.pageQueries, s.onlineLanguage, 1, 100, s.searchTerms, q, searchSortParam());
       if (s.ticket !== ticket) return;
       s.pool = records;
       s.loading = false;
       s.partial = Core.lastSearchPartial === true;
       s.page = 1;
       s.total = records.length;
-      s.hasMore = records.length >= 30;
+      s.hasMore = records.length >= 100;
       runtime.source = 'live';
       records.forEach(function (app) { runtime.known.set(app.id, app); });
       paintSourceBadge();
       refreshSearch();
+      loadSearchCounts(searchCountBase(s.onlineQuery || ''));
       s.autoVerifyBatches = 0; s.verifyLimited = false;
       maybeAutoVerifyPlatforms(records);
     } catch (err) {
@@ -3733,18 +3826,19 @@
     s.loading = true;
     s.pool = null;
     refreshSearch();
-    Core.searchMany(s.pageQueries, s.onlineLanguage, 1, 30, s.searchTerms, '', searchSortParam()).then(function (records) {
+    Core.searchMany(s.pageQueries, s.onlineLanguage, 1, 100, s.searchTerms, '', searchSortParam()).then(function (records) {
       if (s.ticket !== ticket) return;
       s.pool = records;
       s.loading = false;
       s.partial = Core.lastSearchPartial === true;
       s.page = 1;
       s.total = records.length;
-      s.hasMore = records.length >= 30;
+      s.hasMore = records.length >= 100;
       runtime.source = 'live';
       records.forEach(function (app) { runtime.known.set(app.id, app); });
       paintSourceBadge();
       refreshSearch();
+      loadSearchCounts(searchCountBase(''));
       s.autoVerifyBatches = 0; s.verifyLimited = false;
       maybeAutoVerifyPlatforms(records);
     }, function () {
@@ -3764,13 +3858,13 @@
     s.moreLoading = true;
     refreshSearch();
     var nextPage = (Number(s.page) || 1) + 1;
-    Core.searchMany(queries, s.onlineLanguage, nextPage, 30, s.searchTerms || [], s.onlineQuery || '', searchSortParam()).then(function (records) {
+    Core.searchMany(queries, s.onlineLanguage, nextPage, 100, s.searchTerms || [], s.onlineQuery || '', searchSortParam()).then(function (records) {
       var existing = s.pool || [];
       var merged = dedupeRecords(existing.concat(records));
       s.pool = merged;
       s.page = nextPage;
       s.total = merged.length;
-      s.hasMore = records.length >= Math.min(30, queries.length * 10) && nextPage < 5;
+      s.hasMore = records.length >= Math.min(100, queries.length * 20) && nextPage < 5;
       s.moreLoading = false;
       records.forEach(function (app) { runtime.known.set(app.id, app); });
       refreshSearch();
@@ -4930,6 +5024,13 @@
     return '<div class="st-view-heading"><h1>设置</h1><p>偏好设置与关于</p></div>' +
       '<h4 class="st-group-label">GitHub 账号</h4>' +
       githubAccountCard() +
+      '<h4 class="st-group-label">网络</h4>' +
+      '<div class="st-settings-card">' +
+        '<div class="st-setting-row"><div class="st-setting-info"><strong>请求网关（可选）</strong><span>填一个 https:// 反代前缀，GitHub 请求改走它；留空直连。网页内核用不了 host:port 形式的 HTTP 代理，填了也不会生效。</span></div><span class="st-tag' + (Core.net.gateway() ? ' is-good' : '') + '">' + (Core.net.gateway() ? '已设置' : '未设置') + '</span></div>' +
+        '<div class="st-gateway-edit"><input id="gatewayInput" type="text" inputmode="url" placeholder="https://proxy.example.com/" value="' + escapeAttr(Core.net.gateway()) + '" autocomplete="off" spellcheck="false">' +
+        '<button type="button" class="st-btn st-btn-pill" data-act="save-gateway">保存</button>' +
+        '<button type="button" class="st-btn st-btn-pill" data-act="clear-gateway">清除</button></div>' +
+      '</div>' +
       '<h4 class="st-group-label">外观</h4>' +
       '<div class="st-settings-card">' +
         '<div class="st-setting-row"><div class="st-setting-info"><strong>深色模式</strong><span>在深色与浅色主题之间切换</span></div>' + sw('toggle-theme', runtime.theme === 'dark', '深色模式') + '</div>' +
@@ -5346,6 +5447,16 @@
       case 'open-url': launchOutsideBrowser(hit.getAttribute('data-url')); break;
       case 'mirror-url': fetchViaSelectedMirror(hit.getAttribute('data-url')); break;
       case 'clear-browse-cache': clearBrowseCache(); break;
+      case 'save-gateway': {
+        var gi = byId('gatewayInput');
+        var gv = gi ? String(gi.value || '').trim() : '';
+        if (gv && !/^https?:\/\//i.test(gv)) { showToast('网关要填 https:// 开头的地址'); break; }
+        Core.net.setGateway(gv);
+        renderSettings();
+        showToast(gv ? '已保存网关，之后走 ' + gv : '已清除网关，恢复直连');
+        break;
+      }
+      case 'clear-gateway': Core.net.setGateway(''); renderSettings(); showToast('已清除网关，恢复直连'); break;
       case 'clear-recent': clearRecentHistory(); break;
       case 'search-language':
         var lang = hit.getAttribute('data-lang');

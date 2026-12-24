@@ -575,7 +575,7 @@
         try { if (controller) controller.abort(); } catch (ignored) {}
         reject(new Error('请求超时'));
       }, timeoutMs);
-      Promise.resolve().then(function () { return impl(target, request); }).then(function (res) {
+      Promise.resolve().then(function () { return impl(viaGateway(target), request); }).then(function (res) {
         if (finished) return;
         finished = true; clearTimeout(timer); resolve(res);
       }, function (err) {
@@ -791,11 +791,12 @@
     return 'https://raw.githubusercontent.com/' + encodeURIComponent(app.owner) + '/' + encodeURIComponent(app.repo) +
       '/' + encodeURIComponent(branch) + '/' + name;
   }
+  var README_TIMEOUT = 4500;
   function fetchReadmeDocument(app) {
     var branch = app.version || 'main';
-    var names = README_NAMES.slice();
+    var names = README_NAMES.slice(0, 3);
     function attemptUrl(url) {
-      return ghFetchWithTimeout(url, { method: 'GET', cache: 'no-store' }, GH_TIMEOUT)
+      return ghFetchWithTimeout(url, { method: 'GET', cache: 'no-store' }, README_TIMEOUT)
         .then(function (res) {
           var status = Number(res && res.status) || 0;
           if (responseOk(res) || status === 200) {
@@ -812,10 +813,25 @@
         return trySources(sources, i + 1);
       });
     }
+    // 并发抢首：直连 + 各镜像同时发，谁先拿到正文用谁，避免"直连超时 9 秒再试镜像"的串行等待
     function tryName(name) {
       var raw = readmeRawUrl(app, branch, name);
       var sources = [raw].concat(MIRROR_PRESETS.map(function (p) { return mirrorLink(p, raw); }));
-      return trySources(sources, 0);
+      return new Promise(function (resolve) {
+        var left = sources.length;
+        var settled = false;
+        sources.forEach(function (src) {
+          attemptUrl(src).then(function (result) {
+            left -= 1;
+            if (settled) return;
+            if (typeof result === 'string' && result.trim()) { settled = true; resolve(result); return; }
+            if (left <= 0) resolve(null);
+          }, function () {
+            left -= 1;
+            if (!settled && left <= 0) resolve(null);
+          });
+        });
+      });
     }
     var i = 0;
     function nextName() {
@@ -1983,7 +1999,19 @@
   }
 
   /* ── 代理浮层 ──────────────────────────────────────────────────────────── */
+  // 1.1.1：原来的 host:port 「HTTP 代理」只是存了个字符串、从未进过请求；
+  // 现在改成真生效的请求网关（https:// 反代前缀），命中 GitHub 域名时改写地址。
   var PROXY_KEY = 'ss_tv_proxy';
+  var GATEWAY_HOSTS = ['https://api.github.com/', 'https://github.com/', 'https://raw.githubusercontent.com/', 'https://codeload.github.com/', 'https://objects.githubusercontent.com/'];
+  function viaGateway(url) {
+    var g = loadProxy();
+    if (!g) return url;
+    var target = String(url || '');
+    for (var i = 0; i < GATEWAY_HOSTS.length; i += 1) {
+      if (target.indexOf(GATEWAY_HOSTS[i]) === 0) return g.replace(/\/+$/, '') + '/' + target;
+    }
+    return target;
+  }
   function loadProxy() { return readStore(PROXY_KEY, ''); }
   function renderProxySub() {
     var p = loadProxy();
@@ -2000,7 +2028,7 @@
   function closeProxy() { byId('proxyLayer').classList.add('hidden'); focus.refresh(); syncState(); }
   function saveProxy() {
     var v = byId('proxyInput').value.trim();
-    if (v && !/^[^\s:]+:\d{1,5}$/.test(v)) return;
+    if (v && !/^https?:\/\//i.test(v)) { showToast('网关要填 https:// 开头的地址'); return; }
     writeStore(PROXY_KEY, v); closeProxy(); renderProxySub();
   }
   function clearProxy() { writeStore(PROXY_KEY, ''); closeProxy(); renderProxySub(); }

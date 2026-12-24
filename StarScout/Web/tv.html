@@ -88,8 +88,8 @@
           <div class="st-settings-card">
             <button type="button" class="st-setting-row tv-proxy-row" id="proxyRow">
               <div class="st-setting-info">
-                <strong>HTTP 代理</strong>
-                <span id="proxySub">未设置（使用系统网络 / VPN）</span>
+                <strong>请求网关（可选）</strong>
+                <span id="proxySub">未设置（直连 GitHub）</span>
               </div>
               <span class="st-tag" id="proxyTag">未设置</span>
             </button>
@@ -276,9 +276,9 @@
     <!-- 代理浮层 -->
     <div class="tv-overlay hidden" id="proxyLayer" aria-hidden="true">
       <div class="tv-sheet proxy-sheet" role="dialog" aria-modal="true" aria-label="代理设置">
-        <h3>HTTP 代理</h3>
-        <p>仅本应用使用；留空则走系统网络 / VPN。生产包不内置任何地址与端口。</p>
-        <input id="proxyInput" type="text" inputmode="url" placeholder="主机:端口" autocomplete="off" spellcheck="false">
+        <h3>请求网关（可选）</h3>
+        <p>填一个 https:// 反代前缀，GitHub 请求改走它；留空直连。网页内核用不了 host:port 形式的 HTTP 代理。</p>
+        <input id="proxyInput" type="text" inputmode="url" placeholder="https://proxy.example.com/" autocomplete="off" spellcheck="false">
         <div class="tv-sheet-actions">
           <button type="button" class="st-btn st-btn-pill" id="proxyClear">清除</button>
           <span class="spacer"></span>

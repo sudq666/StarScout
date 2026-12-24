@@ -962,3 +962,13 @@ html[data-theme="light"] .st-prose pre.st-code { color: #1e293b; background: #f1
 .st-detail-star-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 12px; }
 .st-star-action.is-on { border-color: var(--accent); color: var(--accent-deep); background: var(--accent-soft); }
 .st-star-hint { color: var(--faint); font-size: .78rem; }
+
+/* 1.1.1 请求网关：设置页里的内联编辑行 */
+.st-gateway-edit { display: flex; gap: 8px; align-items: center; padding: 0 14px 14px; }
+.st-gateway-edit input {
+  flex: 1; min-width: 0; height: 42px; padding: 0 12px; font: inherit; font-size: 14px;
+  color: var(--text); background: var(--card-2); border: 1px solid var(--line); border-radius: 12px; outline: none;
+}
+.st-gateway-edit input:focus { border-color: var(--accent); }
+/* 时间档上的 GitHub 命中数：小一号、不抢标签 */
+.st-chip-count { font-style: normal; font-size: 12px; opacity: .72; margin-left: 6px; }
