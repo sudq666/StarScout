@@ -1,11 +1,11 @@
 name: Phone APK (stream search)
 
-# 手动触发，或更新触发文件。只构建手机 APK，不碰 TV。
+# 手动触发，或更新 .ci/phone-src.txt（内容 = 网页层源码 zip 直链）。只构建手机 APK，不碰 TV。
 on:
   workflow_dispatch:
   push:
     paths:
-      - '.ci/phone-stream'
+      - '.ci/phone-src.txt'
 
 permissions:
   contents: write
@@ -30,9 +30,12 @@ jobs:
           SDKMANAGER=$(ls "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager 2>/dev/null | head -1)
           yes | "$SDKMANAGER" "platforms;android-35" "build-tools;35.0.1"
 
+      # 网页层用 .ci/phone-src.txt 指向的云端打包版本，覆盖仓库里的旧文件
       - name: Apply web sources
         run: |
-          curl -fL "https://aka.doubaocdn.com/s/1hf55AELyB" -o /tmp/web.zip
+          SRC=$(head -n1 .ci/phone-src.txt)
+          echo "source: $SRC"
+          curl -fL "$SRC" -o /tmp/web.zip
           unzip -o /tmp/web.zip -d .
           grep -c "createSearchStream" StarScout/Web/app.js
           ls -l StarScout/Web/app.js StarScout/Web/styles.css
