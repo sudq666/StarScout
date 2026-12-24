@@ -7,17 +7,11 @@
 - **单页 30 → 100**（GitHub 上限），单次搜索上限 150 → 500，同一批请求能装下更多真实结果。
 
 ### 网络
-- **请求网关（两端真实现）**：手机端新增「设置 → 网络 → 请求网关」；TV 版原来的 `host:port` 代理只是存了个字符串、从未进入请求，本次改成同款 `https://` 反代前缀并真正改写 GitHub 请求。
+- **请求网关（真实现）**：手机端新增「设置 → 网络 → 请求网关」，把 `https://` 反代前缀真正接进 GitHub 请求。
 - 只改写 `api.github.com` / `github.com` / `raw.githubusercontent.com` / `codeload.github.com` / `objects.githubusercontent.com`，翻译接口与镜像不受影响。
 
-### TV 版
-- 搜索已按手机版并入发现页（侧栏不再有独立「搜索」，发现页右上放大镜 + 搜索浮层），遥控器上下左右与返回键逻辑同步调好。
-- 详情页 README 由「直连超时 → 镜像1 → 镜像2」串行改为三方并发抢首，超时 9s → 4.5s，文件名只试前 3 个，打开详情明显变快。
-- 翻译链路沿用 1.0.11 的 MyMemory 优先 + Google 兜底 + 六路并发。
-- GitHub 登录（可选）与手机端同源，本轮确认无需改动。
-
 ### 版本
-- 三端统一 **1.1.1 / build 10**（手机 APK、TV APK、iOS IPA）。
+- 双端统一 **1.1.1 / build 10**（手机 APK、iOS IPA）。
 
 ### 回归
-- `run-tests` 114 项、`static-checks` 32 项、`translate-speed` 9 项、`translate-ios` 4 项、`counts-gateway` 13 项、`tv-search-sheet` 23 项，全绿。
+- `run-tests` 114 项、`static-checks` 32 项、`translate-speed` 9 项、`translate-ios` 4 项、`counts-gateway` 13 项，全绿。

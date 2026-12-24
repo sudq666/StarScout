@@ -66,13 +66,6 @@ ok(Core.net.viaGateway('https://raw.githubusercontent.com/a/b/main/README.md').s
 ok(Core.net.viaGateway('https://api.mymemory.translated.net/get?q=x') === 'https://api.mymemory.translated.net/get?q=x', '翻译接口不被网关改写');
 Core.net.setGateway('');
 
-// ── 6. TV 端：真网关 + README 并发抢首 ──────────────────────────────
-const tvJs = readFileSync(new URL('tv-app.js', root), 'utf8');
-ok(tvJs.includes('function viaGateway(url)') && tvJs.includes('impl(viaGateway(target), request)'), 'TV 请求真的经过网关改写');
-ok(tvJs.includes('var README_TIMEOUT = 4500') && tvJs.includes('README_NAMES.slice(0, 3)'), 'TV README 超时 4.5s、只试 3 个文件名');
-ok(tvJs.includes('并发抢首'), 'TV README 并发抢首（不再串行直连→镜像）');
-ok(!/\/\^\[\^\\s:\]\+:\\d\{1,5\}\$\//.test(tvJs), 'TV 不再接受 host:port 形式的假代理');
-
 // ── 7. 三端版本号一致 ───────────────────────────────────────────────
 const data = readFileSync(new URL('data.js', root), 'utf8');
 ok(/version: '1\.1\.1', build: 10/.test(data), 'data.js 版本 1.1.1 build 10');

@@ -4,9 +4,9 @@
 
 ![StarScout 横幅](docs/assets/banner.jpg)
 
-> 一款面向新手的 GitHub 开源应用浏览器：开箱即用地发现、搜索、查看项目详情与版本资产；内置镜像兜底，不必自备代理也能浏览。收藏与最近查看，三端独立适配。
+> 一款面向新手的 GitHub 开源应用浏览器：开箱即用地发现、搜索、查看项目详情与版本资产；内置镜像兜底，不必自备代理也能浏览。收藏与最近查看，双端独立适配。
 
-`v1.0.1` · `MIT License` · `iOS · Android · Android TV`
+`v1.0.1` · `MIT License` · `iOS · Android`
 
 ---
 
@@ -14,13 +14,13 @@
 
 ### 项目简介
 
-StarScout（星探）让第一次接触 GitHub 的新手也能快速上手：无需记忆命令或折腾配置，打开就能发现优质开源项目、搜索筛选、查看详情与版本资产，并管理收藏与最近查看。网络上内置镜像串行兜底，直连不通时自动切换到可用镜像，不必自备代理也能顺畅浏览。一套共用 Web 内核，分别交付为三个独立适配的构建版本 —— **iOS（iPhone / iPad）**、**Android 手机 / 平板**、**Android TV**，各端拥有各自的界面。
+StarScout（星探）让第一次接触 GitHub 的新手也能快速上手：无需记忆命令或折腾配置，打开就能发现优质开源项目、搜索筛选、查看详情与版本资产，并管理收藏与最近查看。网络上内置镜像串行兜底，直连不通时自动切换到可用镜像，不必自备代理也能顺畅浏览。一套共用 Web 内核，分别交付为两个独立适配的构建版本 —— **iOS（iPhone / iPad）**、**Android 手机 / 平板**，各端拥有各自的界面。
 
 ### 界面预览
 
-| 手机 · 发现 | Android TV · 九宫格大屏 |
-|:---:|:---:|
-| ![手机发现页](docs/assets/phone-discover.jpg) | ![TV 九宫格](docs/assets/tv-grid.jpg) |
+| 手机 · 发现 |
+|:---:|
+| ![手机发现页](docs/assets/phone-discover.jpg) |
 
 ### 安装包
 
@@ -28,9 +28,8 @@ StarScout（星探）让第一次接触 GitHub 的新手也能快速上手：无
 |---|---|---|---|
 | iOS（iPhone / iPad） | `StarScout-iOS-1.0.1.ipa` | `app.starscout.ios` | iOS 15.6+，Universal，横竖屏自适应，侧载安装 |
 | Android 手机 / 平板 | `StarScout-Android-1.0.1-universal.apk` | `com.starscout.app` | minSdk 26 / targetSdk 35，armv7 + arm64 |
-| Android TV | `StarScout-AndroidTV-1.0.1.apk` | `com.starscout.tv` | minSdk 26 / targetSdk 35，双 ABI，遥控器操作 |
 
-三端版本号保持一致；后续功能升级三端同步发布，界面各自独立维护。
+iOS 与 Android 版本号保持一致；后续功能升级同步发布，界面各自独立维护。
 
 ### 功能亮点
 
@@ -64,13 +63,12 @@ StarScout（星探）让第一次接触 GitHub 的新手也能快速上手：无
 
 ### 各端界面
 
-| 手机 · 项目详情 | Android TV · 详情弹窗 |
-|:---:|:---:|
-| ![手机项目详情](docs/assets/phone-detail.jpg) | ![TV 详情弹窗](docs/assets/tv-detail.jpg) |
+| 手机 · 项目详情 |
+|:---:|
+| ![手机项目详情](docs/assets/phone-detail.jpg) |
 
 - **iOS（iPhone / iPad）**：Universal 单包兼容 iPhone 与 iPad；横屏采用左菜单 + 右侧浏览区分栏，竖屏沿用手机排版；网格列数随宽度自适应。
 - **Android 手机 / 平板**：WebView 宿主，系统返回键三级（关弹层 → 回发现页 → 退出）；本机离线翻译按需下载模型，一次下载后纯本机推理。
-- **Android TV**：1920×1080 大屏，3×3 九宫格分页展示；遥控器方向键焦点导航；TV 横幅图标；详情弹窗大字号、内部可滚动。
 
 ### 项目结构
 
@@ -86,11 +84,9 @@ StarScout/
     ├── styles.css               # 设计系统（st-* 命名，主题 / 配色变量）
     ├── data.js                  # 内置目录 + 分类 / 格式化纯函数
     ├── app.js                   # StarScoutCore（可单测）+ 浏览器控制器
-    ├── tv.html / tv-app.js / tv-app.css   # Android TV 大屏入口与样式
     ├── manifest.json
     └── icons/                   # 图标集
 android/                         # Android 手机 / 平板 WebView 壳
-android-tv/                      # Android TV 大屏 WebView 壳
 ci/                              # Codemagic 构建脚本（XcodeGen、免签名 IPA 打包）
 tests/                           # Node vm 回归 + 静态校验 + 重合率测量
 docs/                            # 设计稿与界面截图
@@ -107,9 +103,9 @@ project.yml / codemagic.yaml
 3. 配置见 [codemagic.yaml](codemagic.yaml)：`brew install xcodegen` → `xcodegen generate` → `xcodebuild archive`（`CODE_SIGNING_ALLOWED=NO`）→ 组装 Payload 打包 IPA。
 4. 产物为未签名 IPA，用自己惯用的侧载方式覆盖安装即可。
 
-**Android 手机 / 平板 与 TV（JDK 17 + Android SDK 35）**
+**Android 手机 / 平板（JDK 17 + Android SDK 35）**
 
-- 手机壳 `android/`、TV 壳 `android-tv/`；构建前由 Gradle 任务把共用 Web 资产同步进 `assets/web`。
+- 手机壳 `android/`；构建前由 Gradle 任务把共用 Web 资产同步进 `assets/web`。
 - release 无正式密钥时回退 debug 签名，保证产物可直接安装；双 ABI（`armeabi-v7a` + `arm64-v8a`）。
 
 **本地预览 Web 层**
@@ -117,7 +113,7 @@ project.yml / codemagic.yaml
 ```bash
 cd StarScout/Web
 python -m http.server 8080
-# 浏览器打开 http://127.0.0.1:8080/index.html（手机端）/ tv.html（TV 端）
+# 浏览器打开 http://127.0.0.1:8080/index.html（手机端）
 ```
 
 **回归测试**
@@ -150,13 +146,13 @@ License: MIT · Copyright (c) 2026 StarScout contributors · 第三方声明见 
 
 ### Overview
 
-StarScout gets you started with GitHub even if you have never used it before: no commands or configuration to learn — just open it to discover quality open-source projects, search and filter, inspect details and release assets, and keep favorites and recents. A built-in serial mirror fallback automatically switches to an available mirror when the direct connection fails, so it works smoothly without your own proxy. One shared web core ships as three independent, platform-adapted builds — **iOS (iPhone / iPad)**, **Android phone / tablet**, and **Android TV** — each with its own interface.
+StarScout gets you started with GitHub even if you have never used it before: no commands or configuration to learn — just open it to discover quality open-source projects, search and filter, inspect details and release assets, and keep favorites and recents. A built-in serial mirror fallback automatically switches to an available mirror when the direct connection fails, so it works smoothly without your own proxy. One shared web core ships as two independent, platform-adapted builds — **iOS (iPhone / iPad)** and **Android phone / tablet** — each with its own interface.
 
 ### Screenshots
 
-| Phone · Discover | Android TV · 3×3 Grid |
-|:---:|:---:|
-| ![Phone discover](docs/assets/phone-discover.jpg) | ![TV grid](docs/assets/tv-grid.jpg) |
+| Phone · Discover |
+|:---:|
+| ![Phone discover](docs/assets/phone-discover.jpg) |
 
 ### Downloads
 
@@ -164,9 +160,8 @@ StarScout gets you started with GitHub even if you have never used it before: no
 |---|---|---|---|
 | iOS (iPhone / iPad) | `StarScout-iOS-1.0.1.ipa` | `app.starscout.ios` | iOS 15.6+, Universal, portrait & landscape, side-load install |
 | Android phone / tablet | `StarScout-Android-1.0.1-universal.apk` | `com.starscout.app` | minSdk 26 / targetSdk 35, armv7 + arm64 |
-| Android TV | `StarScout-AndroidTV-1.0.1.apk` | `com.starscout.tv` | minSdk 26 / targetSdk 35, dual ABI, D-pad remote |
 
-All three builds share the same version. Future feature upgrades are released across all three in sync; each platform keeps its own UI.
+iOS and Android share the same version. Future feature upgrades ship in sync; each platform keeps its own UI.
 
 ### Highlights
 
@@ -200,13 +195,12 @@ All three builds share the same version. Future feature upgrades are released ac
 
 ### Per-Platform UI
 
-| Phone · Project Detail | Android TV · Detail Sheet |
-|:---:|:---:|
-| ![Phone detail](docs/assets/phone-detail.jpg) | ![TV detail sheet](docs/assets/tv-detail.jpg) |
+| Phone · Project Detail |
+|:---:|
+| ![Phone detail](docs/assets/phone-detail.jpg) |
 
 - **iOS (iPhone / iPad)**: one Universal package for iPhone and iPad; landscape uses a left-menu + right-browser split, portrait keeps the phone layout; grid columns adapt to width.
 - **Android phone / tablet**: WebView host; three-level system back (close sheet → back to discover → exit); on-device offline translation downloads its model on demand and runs purely locally afterward.
-- **Android TV**: 1920×1080 large screen, 3×3 paginated grid; D-pad directional focus navigation; TV banner icon; large, internally scrollable detail dialog.
 
 ### Project Structure
 
@@ -222,11 +216,9 @@ StarScout/
     ├── styles.css               # Design system (st-* names, theme / accent vars)
     ├── data.js                  # Built-in catalog + category / formatting pure functions
     ├── app.js                   # StarScoutCore (unit-testable) + browser controller
-    ├── tv.html / tv-app.js / tv-app.css   # Android TV large-screen entry & styles
     ├── manifest.json
     └── icons/                   # Icon set
 android/                         # Android phone / tablet WebView shell
-android-tv/                      # Android TV large-screen WebView shell
 ci/                              # Codemagic build scripts (XcodeGen, unsigned IPA)
 tests/                           # Node vm regression + static checks + similarity measure
 docs/                            # Design drafts and screenshots
@@ -243,9 +235,9 @@ project.yml / codemagic.yaml
 3. See [codemagic.yaml](codemagic.yaml): `brew install xcodegen` → `xcodegen generate` → `xcodebuild archive` (`CODE_SIGNING_ALLOWED=NO`) → assemble Payload and package the IPA.
 4. The result is an unsigned IPA; install it with your preferred side-load method.
 
-**Android phone / tablet and TV (JDK 17 + Android SDK 35)**
+**Android phone / tablet (JDK 17 + Android SDK 35)**
 
-- Phone shell `android/`, TV shell `android-tv/`; a Gradle task syncs the shared web assets into `assets/web` before build.
+- Phone shell `android/`; a Gradle task syncs the shared web assets into `assets/web` before build.
 - Release falls back to debug signing when no official keystore is present, so the artifact installs directly; dual ABI (`armeabi-v7a` + `arm64-v8a`).
 
 **Preview the web layer locally**
@@ -253,7 +245,7 @@ project.yml / codemagic.yaml
 ```bash
 cd StarScout/Web
 python -m http.server 8080
-# open http://127.0.0.1:8080/index.html (phone) or tv.html (TV)
+# open http://127.0.0.1:8080/index.html (phone)
 ```
 
 **Regression tests**
