@@ -1,0 +1,45 @@
+name: Purge TV
+
+on:
+  push:
+    paths:
+      - '.ci/purge.trigger'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  purge:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: run purge
+        run: |
+          python3 -m py_compile tools/purge_tv.py
+          python3 tools/purge_tv.py
+          git status --short | head -30
+
+      - name: commit push
+        run: |
+          git config user.name sudq666
+          git config user.email 70456632+sudq666@users.noreply.github.com
+          rm -f tools/purge_tv.py
+          git add -A
+          git commit -m 'chore: 移除 Android TV 端（代码 / CI / 测试 / 文档）' || true
+          if git push origin HEAD:main; then
+            echo 'pushed to main'
+          else
+            echo 'main rejected, push branch'
+            git push -f origin HEAD:refs/heads/purge-tv
+          fi
+
+      - name: delete old TV assets
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          for t in v1.0.1 v1.0.8 v1.0.9 v1.0.11 v1.1.1 v1.1.2; do
+            gh release delete-asset "$t" "StarScout-AndroidTV-${t#v}.apk" -y 2>/dev/null || true
+          done
