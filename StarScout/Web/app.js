@@ -421,7 +421,7 @@
     RELEASE_CACHE_LIMIT: RELEASE_CACHE_LIMIT,
     README_CACHE_LIMIT: README_CACHE_LIMIT,
     // test seams
-    net: { fetchImpl: null, githubMs: 9000, readmeMs: 9000, probeMs: 3000, chineseReadmeMs: 4500, nativeTranslationMs: 15000, onlineTranslateMs: 2200, now: function () { return Date.now(); } },
+    net: { fetchImpl: null, githubMs: 4500, readmeMs: 4500, probeMs: 2000, chineseReadmeMs: 3500, nativeTranslationMs: 15000, onlineTranslateMs: 2200, now: function () { return Date.now(); } },
     ghMemo: ghMemo,
     mirrorCache: null,
     mirrorOverride: '',
@@ -1448,17 +1448,35 @@
   // caller can fall back to the on-device pack without a visible stall.
   function onlineTranslate(text) {
     var source = String(text == null ? '' : text);
-    var url = 'https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=zh-CN&dt=t&q=' + encodeURIComponent(source);
-    return fetchWithTimeout(url, { method: 'GET', cache: 'no-store', headers: { Accept: 'application/json' } }, Core.net.onlineTranslateMs)
-      .then(function (res) {
-        if (!responseIsOk(res)) throw new Error('translate http ' + (res && res.status));
-        return res.json();
-      })
-      .then(function (payload) {
-        if (!Array.isArray(payload) || !Array.isArray(payload[0])) return null;
-        var out = payload[0].map(function (seg) { return Array.isArray(seg) && seg[0] ? String(seg[0]) : ''; }).join('');
-        return out.trim() ? out : null;
-      });
+    // MyMemory 优先：国内可直连、免 key、CORS *，单次上限 500 字符。
+    var viaMyMemory = function () {
+      if (source.length > 480) return Promise.resolve(null);
+      var u = 'https://api.mymemory.translated.net/get?q=' + encodeURIComponent(source) + '&langpair=en%7Czh-CN';
+      return fetchWithTimeout(u, { method: 'GET', cache: 'no-store' }, 4500)
+        .then(function (res) {
+          if (!responseIsOk(res)) return null;
+          return res.json();
+        })
+        .then(function (payload) {
+          var t = payload && payload.responseData && payload.responseData.translatedText;
+          if (!t || /MYMEMORY WARNING|QUERY LENGTH LIMIT|INVALID/i.test(String(t))) return null;
+          return String(t).trim() ? String(t).trim() : null;
+        }, function () { return null; });
+    };
+    var viaGoogle = function () {
+      var url = 'https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=zh-CN&dt=t&q=' + encodeURIComponent(source);
+      return fetchWithTimeout(url, { method: 'GET', cache: 'no-store', headers: { Accept: 'application/json' } }, Core.net.onlineTranslateMs)
+        .then(function (res) {
+          if (!responseIsOk(res)) throw new Error('translate http ' + (res && res.status));
+          return res.json();
+        })
+        .then(function (payload) {
+          if (!Array.isArray(payload) || !Array.isArray(payload[0])) return null;
+          var out = payload[0].map(function (seg) { return Array.isArray(seg) && seg[0] ? String(seg[0]) : ''; }).join('');
+          return out.trim() ? out : null;
+        });
+    };
+    return viaMyMemory().then(function (t) { return t || viaGoogle(); });
   }
   Core.onlineTranslate = onlineTranslate;
 
@@ -1683,7 +1701,7 @@
     if (Core.translation.cache[cacheKey] !== undefined) return Promise.resolve(Core.translation.cache[cacheKey]);
     var segments = splitMarkdownSegments(source);
     var plan = segments.map(function (seg) {
-      return { code: seg.code, raw: seg.text, chunks: seg.code ? [] : sliceIntoChunks(seg.text, 1000) };
+      return { code: seg.code, raw: seg.text, chunks: seg.code ? [] : sliceIntoChunks(seg.text, 450) };
     });
     var total = plan.reduce(function (sum, item) { return sum + item.chunks.length; }, 0);
     var done = 0;
@@ -1809,9 +1827,20 @@
     var cacheKey = Core.readmeBlockCacheKey(repoId, text);
     if (Core.translation.cache[cacheKey] !== undefined) return Promise.resolve(Core.translation.cache[cacheKey]);
     var locked = Core.glossaryLock(text);
-    return translateWithFallback(locked.text).then(function (viaNative) {
-      if (viaNative == null) return text; // 失败保留原文且不写缓存，下次可重试
-      var finalText = Core.glossaryUnlock(viaNative, locked.terms);
+    var pieces = sliceIntoChunks(locked.text, 450);
+    var chain = Promise.resolve([]);
+    pieces.forEach(function (piece) {
+      chain = chain.then(function (acc) {
+        return translateWithFallback(piece).then(function (part) {
+          acc.push(part == null ? piece : String(part));
+          return acc;
+        });
+      });
+    });
+    return chain.then(function (parts) {
+      var joined = parts.join('');
+      if (!joined.trim()) return text;
+      var finalText = Core.glossaryUnlock(joined, locked.terms);
       if (!String(finalText).trim()) finalText = text;
       rememberTranslation(cacheKey, finalText);
       return finalText;
@@ -2674,11 +2703,25 @@
     // One request per launch at most, and a failed refresh keeps the copy already on disk.
     function load() {
       if (state.loading) return state.loading;
-      state.loading = fetchWithTimeout(INDEX_URL, { method: 'GET', cache: 'no-cache' }, 12000)
-        .then(function (res) { return responseIsOk(res) ? readJsonResponse(res) : null; })
-        .then(function (payload) { return apply(payload); })
-        .catch(function () { return false; })
-        .then(function (ok) { state.loading = null; return ok; });
+      var urls = [INDEX_URL].concat(Core.mirrorOptions().map(function (p) { return Core.mirrorLink(p, INDEX_URL); }));
+      state.loading = new Promise(function (resolve) {
+        var settled = false;
+        var finish = function (ok) { if (settled) return; settled = true; state.loading = null; resolve(!!ok); };
+        var started = {};
+        var tryOne = function (i) {
+          if (settled || started[i] || i >= urls.length) { if (i >= urls.length) finish(false); return; }
+          started[i] = true;
+          fetchWithTimeout(urls[i], { method: 'GET', cache: 'no-cache' }, i === 0 ? 4000 : 7000)
+            .then(function (res) { return responseIsOk(res) ? readJsonResponse(res) : null; })
+            .then(function (payload) {
+              if (settled) return;
+              if (payload && apply(payload)) { finish(true); return; }
+              tryOne(i + 1);
+            }, function () { if (!settled) tryOne(i + 1); });
+          if (i === 0 && urls.length > 1) setTimeout(function () { if (!settled) tryOne(1); }, 900);
+        };
+        tryOne(0);
+      });
       return state.loading;
     }
 
@@ -4143,7 +4186,7 @@
     }
     d.readmeState = 'loading';
     renderReadmeBox();
-    d.readmePromise = Core.fetchReadmeDocument(app).then(function (markdown) {
+    d.readmePromise = Core.fetchReadmeDocument(app, { parallel: true }).then(function (markdown) {
       if (d.token !== token || d.app.id !== app.id) return null;
       if (markdown == null) {
         d.readmeState = 'error';

@@ -573,7 +573,7 @@ html[data-theme="light"] .st-package-other { color: #a15c07; }
 html[data-theme="light"] .st-package-archive .st-package-title { color: #a15c07; }
 .st-package-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 7px; }
 .st-package-list li { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.st-pkg-name { flex: 1; min-width: 0; color: var(--text-2); font-size: .8rem; line-height: 1.4; word-break: break-all; }
+.st-pkg-name { flex: 1; min-width: 0; color: var(--text-2); font-size: .8rem; line-height: 1.4; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .st-pkg-size { flex: none; color: var(--faint); font-size: .73rem; white-space: nowrap; }
 .st-install-hints { padding: 12px 14px 13px; border-radius: 16px; background: var(--card); border: 1px solid var(--line); }
 .st-hint-title { color: var(--text-2); font-size: .86rem; font-weight: 700; line-height: 1.5; }
