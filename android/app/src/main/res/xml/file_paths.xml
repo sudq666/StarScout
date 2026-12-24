@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 安装包只放在 cache/apk，FileProvider 只暴露这一处，别的一概不给。 -->
+<paths>
+    <cache-path name="apk" path="apk/" />
+</paths>
