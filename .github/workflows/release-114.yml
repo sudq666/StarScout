@@ -1,0 +1,71 @@
+name: Release 1.1.4
+
+# 一次性发布流水线：把已核对的 1.1.4 安卓 APK 与 iOS 免签名 IPA 挂到 v1.1.4 Release。
+# 产物先经 CDN 中转（Codemagic 产物需登录态，CI 拉不到），这里从 CDN 取回并挂资产。
+# 触发：push 一个 .ci/rel-114.trigger 变更，或手动 workflow_dispatch。
+on:
+  push:
+    paths:
+      - '.ci/rel-114.trigger'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-114
+  cancel-in-progress: true
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download APK and IPA from CDN
+        run: |
+          set -e
+          curl -fL "https://aka.doubaocdn.com/s/r5UNfvyDK6" -o StarScout-Android-1.1.4-universal.apk
+          curl -fL "https://aka.doubaocdn.com/s/TxWm8LGjbk" -o StarScout-iOS-1.1.4-unsigned.ipa
+          ls -lh StarScout-Android-1.1.4-universal.apk StarScout-iOS-1.1.4-unsigned.ipa
+          sha256sum StarScout-Android-1.1.4-universal.apk StarScout-iOS-1.1.4-unsigned.ipa
+
+      - name: Verify bundled web version
+        run: |
+          set -e
+          echo '--- IPA data.js ---'
+          unzip -p StarScout-iOS-1.1.4-unsigned.ipa 'Payload/*/Web/data.js' | grep -m1 "RELEASE = Object.freeze"
+          unzip -p StarScout-iOS-1.1.4-unsigned.ipa 'Payload/*/Web/data.js' | grep -q "1.1.4"
+          echo '--- APK data.js ---'
+          unzip -p StarScout-Android-1.1.4-universal.apk 'assets/web/data.js' | grep -m1 "RELEASE = Object.freeze"
+          unzip -p StarScout-Android-1.1.4-universal.apk 'assets/web/data.js' | grep -q "1.1.4"
+
+      - name: Create or update v1.1.4 release
+        run: |
+          set -e
+          TAG=v1.1.4
+          NOTES='1.1.4 build 13：精简搜索面板（移除面向开发者的语言筛选项与猜你想搜/热门热词）'
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "release $TAG exists, uploading assets --clobber"
+            gh release upload "$TAG" \
+              StarScout-Android-1.1.4-universal.apk \
+              StarScout-iOS-1.1.4-unsigned.ipa --clobber
+          else
+            gh release create "$TAG" \
+              StarScout-Android-1.1.4-universal.apk \
+              StarScout-iOS-1.1.4-unsigned.ipa \
+              --title "StarScout 1.1.4" --notes "$NOTES"
+          fi
+
+      - name: Refresh SHA256SUMS.txt
+        run: |
+          set -e
+          rm -rf dist && mkdir -p dist
+          gh release download v1.1.4 -p '*.apk' -p '*.ipa' -D dist --clobber
+          (cd dist && sha256sum * > ../SHA256SUMS.txt)
+          cat SHA256SUMS.txt
+          gh release upload v1.1.4 SHA256SUMS.txt --clobber
+          gh release view v1.1.4 --json assets -q '.assets[].name'
