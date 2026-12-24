@@ -1,0 +1,61 @@
+name: iOS 1.0.11 patch
+
+on:
+  push:
+    paths:
+      - '.ci/ios-1011.trigger'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ios-1011
+  cancel-in-progress: true
+
+jobs:
+  patch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Apply iOS routing patch and run regressions
+        run: |
+          set -e
+          if grep -q 'offlineScriptFits' StarScout/Web/app.js; then
+            echo 'already patched'
+          else
+            mkdir -p ci
+            curl -fsSL https://aka.doubaocdn.com/s/8rSVARf0WL -o ci/ios111_patch.py
+            python3 ci/ios111_patch.py
+          fi
+          if [ ! -f tests/translate-ios.mjs ]; then
+            curl -fsSL https://aka.doubaocdn.com/s/w0XsVIgOY1 -o tests/translate-ios.mjs
+          fi
+          node --check StarScout/Web/app.js
+          node tests/run-tests.mjs
+          node tests/static-checks.mjs
+          node tests/translate-speed.mjs
+          node tests/translate-ios.mjs
+          grep -n 'offlineScriptFits' StarScout/Web/app.js | head -5
+
+      - name: Commit
+        run: |
+          set -e
+          rm -rf ci
+          git config user.name 'sudq666'
+          git config user.email 'sudq666@users.noreply.github.com'
+          git add StarScout tests
+          if git diff --cached --quiet; then
+            echo 'nothing to commit'
+          else
+            git commit -m 'feat(1.0.11): iOS 设备端翻译只对拉丁文先行，日韩俄等交给在线 auto 检测'
+            git push origin HEAD:main
+          fi
