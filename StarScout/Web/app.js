@@ -1547,6 +1547,18 @@
     else Core.translation.onlineDownUntil = nowT + 90 * 1000;
   }
 
+  // 设备端语言包固定 en → zh-Hans。日/韩/俄/阿/泰/印地语原文交给在线 auto 检测，
+  // 否则会被硬按英文直译，结果和原文对不上。
+  var NON_LATIN = /[\u0400-\u052f\u0590-\u05ff\u0600-\u06ff\u0900-\u097f\u0e00-\u0e7f\u1100-\u11ff\u3040-\u30ff\u3130-\u318f\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af\uf900-\ufaff]/;
+  function offlineScriptFits(text) {
+    var source = String(text == null ? '' : text);
+    if (!source.trim()) return true;
+    if (NON_LATIN.test(source)) return false;
+    // 完全不含字母（纯数字/符号）时也没必要动用语言包
+    return /[A-Za-z]/.test(source);
+  }
+  Core.offlineScriptFits = offlineScriptFits;
+
   function translateWithFallback(text) {
     var offline = function () {
       return nativeTranslate(text).then(function (offlineText) {
@@ -1568,8 +1580,9 @@
         return offline();
       });
     };
-    // 语言包已就绪：设备端先行，在线只作为兜底，避免每段都等网络。
-    if (Core.translation.offline === 'installed' && !Core.translation.packMissing) {
+    // 语言包已就绪且原文是拉丁文：设备端先行，在线只作为兜底，避免每段都等网络。
+    // 非拉丁文原文让在线 auto 检测先上，设备端只在网络全挂时兜底。
+    if (Core.translation.offline === 'installed' && !Core.translation.packMissing && offlineScriptFits(text)) {
       return offline().then(function (offlineText) {
         if (offlineText) return offlineText;
         return onlineChannelOpen() ? online() : null;
