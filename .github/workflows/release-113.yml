@@ -1,7 +1,5 @@
 name: Release 1.1.3
 
-# 1.1.3 = 工程完整度版。出厂源包（.ci/tv-src.txt）解开后交给 .ci/run-release.sh，
-# 构建、校验、回写 main、发布 Release 全在其中，仓库与产物始终同一份源码。
 on:
   push:
     paths:
@@ -60,11 +58,10 @@ jobs:
           code=${PIPESTATUS[0]}
           if [ "$code" -ne 0 ]; then
             echo "build failed with $code"
-            tail -c 60000 /tmp/build.log > .ci/last-failure.log
+            { echo "ci-fail-1.1.3: $(date -u +%FT%TZ) exit=${code}"; tail -c 8000 /tmp/build.log; } > /tmp/msg.txt
             git config user.name sudq666
             git config user.email sudq666@users.noreply.github.com
-            git add -f .ci/last-failure.log
-            git commit -m "ci: 记录 1.1.3 构建失败日志" || true
+            git commit --allow-empty -q -F /tmp/msg.txt || true
             git push origin HEAD:main || true
           fi
           exit "$code"
