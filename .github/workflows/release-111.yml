@@ -1,0 +1,105 @@
+name: Release 1.1.1
+
+on:
+  push:
+    paths:
+      - '.ci/rel-111.trigger'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-111
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+
+      - name: Unzip 1.1.1 source and run regressions
+        run: |
+          set -e
+          curl -fsSL https://aka.doubaocdn.com/s/tiVcx91AI1 -o src.zip
+          python3 -c "import zipfile;zipfile.ZipFile('src.zip').extractall('.')"
+          rm -f src.zip
+          node --check StarScout/Web/app.js
+          node --check StarScout/Web/tv-app.js
+          node tests/run-tests.mjs
+          node tests/static-checks.mjs
+          node tests/translate-speed.mjs
+          node tests/translate-ios.mjs
+          npm init -y > /dev/null 2>&1 || true
+          npm i jsdom --no-audit --no-fund --silent
+          node tests/counts-gateway.mjs
+          node tests/tv-search-sheet.mjs
+          grep -q "version: '1.1.1', build: 10" StarScout/Web/data.js
+          grep -q "versionName '1.1.1'" android/app/build.gradle
+          grep -q "versionName '1.1.1'" android-tv/app/build.gradle
+          grep -q '1.1.1' StarScout/Info.plist
+          echo 'all checks OK'
+
+      - name: Commit synced source
+        run: |
+          set -e
+          rm -rf node_modules package.json package-lock.json
+          git config user.name 'sudq666'
+          git config user.email 'sudq666@users.noreply.github.com'
+          git add StarScout android android-tv tests
+          if git diff --cached --quiet; then echo 'source in sync'; else
+            git commit -m 'feat(1.1.1): counts from GitHub total_count, 100 per page, request gateway on both ends, faster TV readme'
+            git push origin HEAD:main || true
+          fi
+
+      - name: Install Android SDK bits
+        run: |
+          set -e
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          SM=$(ls -1 "$SDK"/cmdline-tools/*/bin/sdkmanager 2>/dev/null | head -1)
+          if [ -z "$SM" ]; then SM=$(command -v sdkmanager || true); fi
+          if [ -n "$SM" ]; then
+            yes | "$SM" --licenses > /dev/null 2>&1 || true
+            "$SM" 'platforms;android-35' 'build-tools;35.0.1' > /dev/null
+          fi
+          ls "$SDK/platforms" || true
+
+      - name: Build phone APK
+        run: |
+          cd android && gradle :app:assembleRelease --no-daemon --stacktrace
+
+      - name: Build TV APK
+        run: |
+          cd android-tv && gradle :app:assembleRelease --no-daemon --stacktrace
+
+      - name: Collect artifacts
+        run: |
+          set -e
+          mkdir -p dist
+          cp android/app/build/outputs/apk/release/app-release.apk dist/StarScout-Android-1.1.1-universal.apk
+          cp android-tv/app/build/outputs/apk/release/app-release.apk dist/StarScout-AndroidTV-1.1.1.apk
+          cd dist && sha256sum *.apk > SHA256SUMS.txt && cat SHA256SUMS.txt
+
+      - name: Publish v1.1.1
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -e
+          if gh release view v1.1.1 > /dev/null 2>&1; then
+            gh release upload v1.1.1 dist/StarScout-Android-1.1.1-universal.apk dist/StarScout-AndroidTV-1.1.1.apk dist/SHA256SUMS.txt --clobber
+          else
+            gh release create v1.1.1 --title 'StarScout 1.1.1' notes.md dist/StarScout-Android-1.1.1-universal.apk dist/StarScout-AndroidTV-1.1.1.apk dist/SHA256SUMS.txt
+          fi
