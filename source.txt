@@ -1,0 +1,13 @@
+ M StarScout/Web/app.js
+ M StarScout/Web/index.html
+ M tests/counts-gateway.mjs
+ M tests/run-tests.mjs
+900ab33 ci: 重新触发 1.1.4 精简面板流水线
+888eb7c ci: 修正 add 路径（去掉不存在的 android-tv 目录）
+feb6b73 ci: 触发 1.1.4 精简面板流水线
+ StarScout/Web/app.js     | 109 +++++++++++++----------------------------------
+ StarScout/Web/index.html |   1 -
+ tests/counts-gateway.mjs |   8 ++--
+ tests/run-tests.mjs      |  26 +++--------
+ 4 files changed, 40 insertions(+), 104 deletions(-)
+--- push log ---
