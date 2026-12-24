@@ -1,5 +1,6 @@
 name: TV 1.0.8 source sync and APK
 
+# 一次性流水线：把 TV 前端口径修正写回 main，跑测试，构建 TV APK 并挂到 v1.0.8
 on:
   push:
     paths:
@@ -17,16 +18,12 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Apply TV patch
+      - name: Apply TV frontend patch
         run: |
-          base64 -d ci/tv108.b64 > /tmp/tv108.gz
-          gunzip -c /tmp/tv108.gz > /tmp/tv108.patch
-          echo "a7dd2f880089ab0c17baaef1b2da00dfec8fe7948a68ab0d197e2b5519dd8f26  /tmp/tv108.patch" | sha256sum -c -
-          git apply --check /tmp/tv108.patch
-          git apply /tmp/tv108.patch
-          echo "fillVersion hits"; grep -c fillVersion StarScout/Web/tv-app.js
-          echo "appVersion hits"; grep -c appVersion StarScout/Web/tv.html
-          echo "updated sort lines"; grep -n "updatedHours - " StarScout/Web/tv-app.js
+          python3 ci/tv108_patch.py
+          echo "--- fillVersion:"; grep -c "function fillVersion" StarScout/Web/tv-app.js
+          echo "--- appVersion ids:"; grep -c 'id="appVersion' StarScout/Web/tv.html
+          echo "--- updated sort:"; grep -n "updatedHours - " StarScout/Web/tv-app.js
 
       - uses: actions/setup-node@v4
         with:
@@ -34,15 +31,15 @@ jobs:
 
       - name: Run tests
         run: |
-          node tests/run-tests.mjs | tail -3
-          node tests/static-checks.mjs | tail -3
+          node tests/run-tests.mjs | tail -2
+          node tests/static-checks.mjs | tail -2
 
       - name: Commit source to main
         run: |
           git config user.name "ci"
           git config user.email "ci@users.noreply.github.com"
-          git add StarScout/Web/tv-app.js StarScout/Web/tv.html
-          git commit -m "TV 1.0.8: version label from RELEASE, recent-updated sort by publish time"
+          git add StarScout/Web/tv.html StarScout/Web/tv-app.js
+          git commit -m "TV 1.0.8: restore tv.html, version label from RELEASE, recent-updated sort by publish time"
           git push origin HEAD:main
 
       - uses: actions/setup-java@v4
@@ -71,8 +68,8 @@ jobs:
           cp "$APK" out/StarScout-AndroidTV-1.0.8.apk
           ls -lh out
           unzip -p "$APK" assets/web/data.js | grep -m1 "RELEASE"
-          unzip -p "$APK" assets/web/tv.html | grep -c 'id="appVersion"'
-          unzip -p "$APK" assets/web/tv-app.js | grep -m1 "fillVersion"
+          unzip -p "$APK" assets/web/tv.html | grep -m1 "appVersion"
+          unzip -p "$APK" assets/web/tv-app.js | grep -m1 "function fillVersion"
           unzip -l "$APK" | grep -E "assets/web/(tv-app.js|tv.html|data.js)"
 
       - uses: actions/upload-artifact@v4
