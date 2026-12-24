@@ -421,7 +421,7 @@
     RELEASE_CACHE_LIMIT: RELEASE_CACHE_LIMIT,
     README_CACHE_LIMIT: README_CACHE_LIMIT,
     // test seams
-    net: { fetchImpl: null, githubMs: 4500, readmeMs: 4500, probeMs: 2000, chineseReadmeMs: 3500, nativeTranslationMs: 15000, onlineTranslateMs: 2200, now: function () { return Date.now(); } },
+    net: { fetchImpl: null, githubMs: 4500, readmeMs: 4500, probeMs: 2000, chineseReadmeMs: 3500, nativeTranslationMs: 15000, onlineTranslateMs: 3200, myMemoryMs: 3500, channelProbeMs: 2500, now: function () { return Date.now(); } },
     ghMemo: ghMemo,
     mirrorCache: null,
     mirrorOverride: '',
@@ -430,6 +430,8 @@
       offline: 'unknown', engine: 'none', seq: 0, waits: Object.create(null), onPrepared: null,
       lastState: 'unknown', packMissing: false,
       onlineDownUntil: 0, onlineMisses: 0,
+      // 1.0.11：MyMemory 匿名额度按 IP 计，撞到 429 就整段冷却，避免每块都白撞一次
+      mmDownUntil: 0, probeAt: 0, probeOk: null,
       cacheDirty: false, persistTimer: null
     }
   };
@@ -1365,6 +1367,9 @@
     Core.translation.cacheDirty = false;
     Core.translation.onlineDownUntil = 0;
     Core.translation.onlineMisses = 0;
+    Core.translation.mmDownUntil = 0;
+    Core.translation.probeAt = 0;
+    Core.translation.probeOk = null;
   };
 
   // ── Native bridge ─────────────────────────────────────────────────────────────────────────────
@@ -1446,21 +1451,64 @@
 
   // Online machine translation (GTX endpoint). Resolves null on any failure/timeout so the
   // caller can fall back to the on-device pack without a visible stall.
+  function trNow() { return Core.net.now ? Core.net.now() : Date.now(); }
+
+  // MyMemory 匿名额度按 IP 计；一旦被限流就整段冷却，别让每个 480 字片都先撞一次 429。
+  function myMemoryOpen() { return trNow() >= Number(Core.translation.mmDownUntil || 0); }
+  function markMyMemoryDown(ms) { Core.translation.mmDownUntil = trNow() + Number(ms || 10 * 60 * 1000); }
+  Core.mmLiving = myMemoryOpen;
+
+  /** 启动后空闲探一次：本次会话记住哪个通道能用，结论存 sessionStorage 30 分钟。 */
+  Core.probeTranslationChannel = function (options) {
+    var opt = options || {};
+    var KEY = 'ss_tr_probe';
+    var nowT = trNow();
+    var cached = null;
+    try { cached = JSON.parse(globalScope.sessionStorage.getItem(KEY) || 'null'); } catch (ignored) { cached = null; }
+    if (!opt.force && cached && nowT - Number(cached.at || 0) < 30 * 60 * 1000) {
+      Core.translation.probeAt = Number(cached.at || 0);
+      Core.translation.probeOk = !!cached.ok;
+      if (!cached.ok) markMyMemoryDown(10 * 60 * 1000);
+      return Promise.resolve(!!cached.ok);
+    }
+    var probeUrl = 'https://api.mymemory.translated.net/get?q=ok&langpair=en%7Czh-CN';
+    return fetchWithTimeout(probeUrl, { method: 'GET', cache: 'no-store' }, Core.net.channelProbeMs)
+      .then(function (res) {
+        var code = Number(res && res.status) || 0;
+        var ok = responseIsOk(res);
+        if (code === 429 || code === 403) { ok = false; markMyMemoryDown(10 * 60 * 1000); }
+        Core.translation.probeAt = nowT;
+        Core.translation.probeOk = ok;
+        try { globalScope.sessionStorage.setItem(KEY, JSON.stringify({ at: nowT, ok: ok })); } catch (ignored) { /* 存不下只留内存 */ }
+        return ok;
+      }, function () {
+        Core.translation.probeAt = nowT;
+        Core.translation.probeOk = false;
+        return false;
+      });
+  };
+
   function onlineTranslate(text) {
     var source = String(text == null ? '' : text);
     // MyMemory 优先：国内可直连、免 key、CORS *，单次上限 500 字符。
     var viaMyMemory = function () {
-      if (source.length > 480) return Promise.resolve(null);
+      if (!myMemoryOpen() || source.length > 480) return Promise.resolve(null);
       var u = 'https://api.mymemory.translated.net/get?q=' + encodeURIComponent(source) + '&langpair=en%7Czh-CN';
-      return fetchWithTimeout(u, { method: 'GET', cache: 'no-store' }, 4500)
+      return fetchWithTimeout(u, { method: 'GET', cache: 'no-store' }, Core.net.myMemoryMs)
         .then(function (res) {
+          var code = Number(res && res.status) || 0;
+          // 429/403 = 当天匿名额度没了，冷却期间不再尝试，省掉每片一次白等
+          if (code === 429 || code === 403) { markMyMemoryDown(10 * 60 * 1000); return null; }
           if (!responseIsOk(res)) return null;
           return res.json();
         })
         .then(function (payload) {
           var t = payload && payload.responseData && payload.responseData.translatedText;
-          if (!t || /MYMEMORY WARNING|QUERY LENGTH LIMIT|INVALID/i.test(String(t))) return null;
-          return String(t).trim() ? String(t).trim() : null;
+          if (!t) return null;
+          var raw = String(t);
+          if (/MYMEMORY WARNING/i.test(raw)) { markMyMemoryDown(10 * 60 * 1000); return null; }
+          if (/QUERY LENGTH LIMIT|INVALID/i.test(raw)) return null;
+          return raw.trim() ? raw.trim() : null;
         }, function () { return null; });
     };
     var viaGoogle = function () {
@@ -1494,8 +1542,9 @@
   function markOnlineChannelDown() {
     var nowT = (Core.net.now ? Core.net.now() : Date.now());
     Core.translation.onlineMisses = Number(Core.translation.onlineMisses || 0) + 1;
-    // 偶尔一次超时不算通道坏掉（免费端点本来就抖），连续两次才整体降级 10 分钟。
-    if (Core.translation.onlineMisses >= 2) Core.translation.onlineDownUntil = nowT + 10 * 60 * 1000;
+    // 免费端点本来就抖：首次失败只歇 90 秒（下一段还能试），连续 3 次才整体降级 10 分钟。
+    if (Core.translation.onlineMisses >= 3) Core.translation.onlineDownUntil = nowT + 10 * 60 * 1000;
+    else Core.translation.onlineDownUntil = nowT + 90 * 1000;
   }
 
   function translateWithFallback(text) {
@@ -1638,7 +1687,8 @@
   Core.translateChunk = function (chunk) {
     var text = String(chunk == null ? '' : chunk);
     if (!text.trim()) return Promise.resolve(text);
-    var cacheKey = 'chunk:' + text;
+    // 内容寻址：同一句在任何仓库、任何版本下都命中同一条缓存，localStorage 也不再按全文堆 key
+    var cacheKey = 'chunk:' + contentHash(text);
     if (Core.translation.cache[cacheKey] !== undefined) return Promise.resolve(Core.translation.cache[cacheKey]);
     return translateWithFallback(text).then(function (viaNative) {
       var finalText = viaNative == null ? text : viaNative;
@@ -1667,6 +1717,32 @@
     return chunks;
   }
   Core.sliceIntoChunks = sliceIntoChunks;
+
+  /**
+   * 有界并发：MyMemory 免 key 端点扛得住小并发，串行才是 1.0.9/1.0.10 慢的主因。
+   * 结果按输入顺序回填，拼接顺序永远和原文一致。
+   */
+  function runPool(items, concurrency, worker) {
+    var list = Array.isArray(items) ? items.slice() : [];
+    var results = new Array(list.length);
+    var next = 0;
+    var limit = Math.max(1, Math.min(Number(concurrency) || 1, list.length || 1));
+    var lane = function () {
+      if (next >= list.length) return Promise.resolve();
+      var index = next;
+      next += 1;
+      return Promise.resolve(worker(list[index], index)).then(function (value) {
+        results[index] = value;
+        return lane();
+      });
+    };
+    var lanes = [];
+    for (var i = 0; i < limit; i += 1) lanes.push(lane());
+    return Promise.all(lanes).then(function () { return results; });
+  }
+  Core.runPool = runPool;
+  Core.TRANSLATE_CONCURRENCY = 6;
+  Core.TRANSLATE_CHUNK = 480;
 
   /** Fenced code blocks stay verbatim; only surrounding prose is sent to translation. */
   function splitCodeAndProse(markdown) {
@@ -1701,29 +1777,36 @@
     if (Core.translation.cache[cacheKey] !== undefined) return Promise.resolve(Core.translation.cache[cacheKey]);
     var segments = splitMarkdownSegments(source);
     var plan = segments.map(function (seg) {
-      return { code: seg.code, raw: seg.text, chunks: seg.code ? [] : sliceIntoChunks(seg.text, 450) };
+      return { code: seg.code, raw: seg.text, chunks: seg.code ? [] : sliceIntoChunks(seg.text, Core.TRANSLATE_CHUNK) };
     });
     var total = plan.reduce(function (sum, item) { return sum + item.chunks.length; }, 0);
     var done = 0;
-    var output = [];
-    var queue = Promise.resolve();
+    var jobs = [];
     plan.forEach(function (item) {
-      if (item.code || item.chunks.length === 0) { output.push(item.raw); return; }
-      item.chunks.forEach(function (chunk) {
-        queue = queue.then(function () {
-          // Language pack missing: stop sending chunks, keep the original text, do not spin the progress.
-          if (Core.translation.packMissing) { output.push(chunk); return; }
-          return Core.translateChunk(chunk).then(function (translated) {
-            output.push(translated);
-            done += 1;
-            if (typeof onProgress === 'function') {
-              try { onProgress(done, total); } catch (ignored) { /* noop */ }
-            }
-          });
-        });
-      });
+      if (item.code || item.chunks.length === 0) return;
+      item.chunks.forEach(function (chunk) { jobs.push(chunk); });
     });
-    return queue.then(function () {
+    if (!jobs.length) {
+      var asIs = plan.map(function (item) { return item.code ? item.raw : item.raw; }).join('');
+      return Promise.resolve(asIs);
+    }
+    return runPool(jobs, Core.TRANSLATE_CONCURRENCY, function (chunk) {
+      // Language pack missing: stop sending chunks, keep the original text, do not spin the progress.
+      if (Core.translation.packMissing) return chunk;
+      return Core.translateChunk(chunk).then(function (translated) {
+        done += 1;
+        if (typeof onProgress === 'function') {
+          try { onProgress(done, total); } catch (ignored) { /* noop */ }
+        }
+        return translated;
+      });
+    }).then(function (results) {
+      var output = [];
+      var cursor = 0;
+      plan.forEach(function (item) {
+        if (item.code || item.chunks.length === 0) { output.push(item.raw); return; }
+        for (var k = 0; k < item.chunks.length; k += 1) { output.push(results[cursor]); cursor += 1; }
+      });
       var joined = output.join('');
       // Do not cache a pack-missing result; the next attempt should retry once the pack is downloaded.
       if (!Core.translation.packMissing) Core.translation.cache[cacheKey] = joined;
@@ -1827,17 +1910,12 @@
     var cacheKey = Core.readmeBlockCacheKey(repoId, text);
     if (Core.translation.cache[cacheKey] !== undefined) return Promise.resolve(Core.translation.cache[cacheKey]);
     var locked = Core.glossaryLock(text);
-    var pieces = sliceIntoChunks(locked.text, 450);
-    var chain = Promise.resolve([]);
-    pieces.forEach(function (piece) {
-      chain = chain.then(function (acc) {
-        return translateWithFallback(piece).then(function (part) {
-          acc.push(part == null ? piece : String(part));
-          return acc;
-        });
+    var pieces = sliceIntoChunks(locked.text, Core.TRANSLATE_CHUNK);
+    return runPool(pieces, Core.TRANSLATE_CONCURRENCY, function (piece) {
+      return translateWithFallback(piece).then(function (part) {
+        return part == null ? piece : String(part);
       });
-    });
-    return chain.then(function (parts) {
+    }).then(function (parts) {
       var joined = parts.join('');
       if (!joined.trim()) return text;
       var finalText = Core.glossaryUnlock(joined, locked.terms);
@@ -1888,8 +1966,9 @@
         return lane();
       });
     };
+    // 6 条泳道并行；order 已把首屏前 3 块排在前面，第一帧该多快还是多快。
     var lanes = [];
-    var laneCount = Math.min(2, order.length);
+    var laneCount = Math.min(Core.TRANSLATE_CONCURRENCY, order.length);
     for (var i = 0; i < laneCount; i++) lanes.push(lane());
     return Promise.all(lanes).then(function () { return parts.join(''); });
   };
@@ -5513,6 +5592,10 @@
       if (runtime.view === 'search') { refreshSearch(); }
     });
     runUpdateCheck({ silent: true });
+    // 空闲探一次翻译通道：探到 MyMemory 被限流就先记住，详情页第一段就不用白等一次 429。
+    setTimeout(function () {
+      try { Core.probeTranslationChannel(); } catch (ignored) { /* noop */ }
+    }, 1500);
   }
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);

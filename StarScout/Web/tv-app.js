@@ -925,7 +925,64 @@
     if (keys.length > TRANSLATION_CACHE_LIMIT) keys.slice(0, keys.length - TRANSLATION_CACHE_LIMIT).forEach(function (k) { delete state.trCache[k]; });
     writeStore('ss_tv_trcache', state.trCache);
   }
-  function onlineTranslate(text) {
+  /* ── 1.0.11：MyMemory 优先 + 有界并发（与手机端同一条链路） ── */
+  var MM_DOWN_UNTIL = 0;
+  var TV_PROBE_KEY = 'ss_tv_tr_probe';
+  var TV_CONCURRENCY = 6;
+  var TV_CHUNK_MAX = 480;
+
+  function tvNow() { return Date.now(); }
+  function mmLiving() { return tvNow() >= MM_DOWN_UNTIL; }
+  function markMyMemoryDown(ms) { MM_DOWN_UNTIL = tvNow() + Number(ms || 10 * 60 * 1000); }
+  function contentHashOf(text) {
+    var s = String(text == null ? '' : text);
+    var h = 2166136261;
+    for (var i = 0; i < s.length; i += 1) {
+      h ^= s.charCodeAt(i);
+      h = Math.imul(h, 16777619);
+    }
+    return (h >>> 0).toString(36);
+  }
+  // 有界并发：结果按输入顺序回填，拼接顺序与原文完全一致
+  function runPool(items, concurrency, worker) {
+    var list = Array.isArray(items) ? items.slice() : [];
+    var results = new Array(list.length);
+    var next = 0;
+    var limit = Math.max(1, Math.min(Number(concurrency) || 1, list.length || 1));
+    var lane = function () {
+      if (next >= list.length) return Promise.resolve();
+      var index = next;
+      next += 1;
+      return Promise.resolve(worker(list[index], index)).then(function (value) {
+        results[index] = value;
+        return lane();
+      });
+    };
+    var lanes = [];
+    for (var i = 0; i < limit; i += 1) lanes.push(lane());
+    return Promise.all(lanes).then(function () { return results; });
+  }
+
+  function viaMyMemory(text) {
+    var source = String(text == null ? '' : text);
+    if (!mmLiving() || source.length > TV_CHUNK_MAX) return Promise.resolve(null);
+    var url = 'https://api.mymemory.translated.net/get?q=' + encodeURIComponent(source) + '&langpair=en%7Czh-CN';
+    return ghFetchWithTimeout(url, { method: 'GET', cache: 'no-store' }, 3500).then(function (res) {
+      var code = Number(res && res.status) || 0;
+      if (code === 429 || code === 403) { markMyMemoryDown(10 * 60 * 1000); return null; }
+      if (!responseOk(res)) return null;
+      return res.json();
+    }).then(function (payload) {
+      var t = payload && payload.responseData && payload.responseData.translatedText;
+      if (!t) return null;
+      var raw = String(t);
+      if (/MYMEMORY WARNING/i.test(raw)) { markMyMemoryDown(10 * 60 * 1000); return null; }
+      if (/QUERY LENGTH LIMIT|INVALID/i.test(raw)) return null;
+      return raw.trim() ? raw.trim() : null;
+    }, function () { return null; });
+  }
+
+  function viaGoogle(text) {
     var source = String(text == null ? '' : text);
     var url = 'https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=zh-CN&dt=t&q=' + encodeURIComponent(source);
     return ghFetchWithTimeout(url, { method: 'GET', cache: 'no-store', headers: { Accept: 'application/json' } }, 8000)
@@ -938,6 +995,34 @@
         var out = payload[0].map(function (seg) { return Array.isArray(seg) && seg[0] ? String(seg[0]) : ''; }).join('');
         return out.trim() ? out : null;
       });
+  }
+
+  function onlineTranslate(text) {
+    return viaMyMemory(text).then(function (hit) {
+      if (hit) return hit;
+      return viaGoogle(text);
+    });
+  }
+
+  /** 启动后空闲探一次：MyMemory 被限流就先记住，详情页第一段不再白等一次 429。 */
+  function probeMyMemory(force) {
+    var cached = null;
+    try { cached = JSON.parse(window.localStorage.getItem(TV_PROBE_KEY) || 'null'); } catch (ignored) { cached = null; }
+    if (!force && cached && tvNow() - Number(cached.at || 0) < 30 * 60 * 1000) {
+      if (!cached.ok) markMyMemoryDown(10 * 60 * 1000);
+      return Promise.resolve(!!cached.ok);
+    }
+    var url = 'https://api.mymemory.translated.net/get?q=ok&langpair=en%7Czh-CN';
+    return ghFetchWithTimeout(url, { method: 'GET', cache: 'no-store' }, 2500).then(function (res) {
+      var code = Number(res && res.status) || 0;
+      var ok = responseOk(res);
+      if (code === 429 || code === 403) { ok = false; markMyMemoryDown(10 * 60 * 1000); }
+      try { window.localStorage.setItem(TV_PROBE_KEY, JSON.stringify({ at: tvNow(), ok: ok })); } catch (ignored) {}
+      return ok;
+    }, function () {
+      try { window.localStorage.setItem(TV_PROBE_KEY, JSON.stringify({ at: tvNow(), ok: false })); } catch (ignored) {}
+      return false;
+    });
   }
   // 在线优先；任何失败返回 null，调用方保留原文
   function translateWithFallback(text) {
@@ -959,7 +1044,8 @@
   function translateChunk(chunk) {
     var text = String(chunk == null ? '' : chunk);
     if (!text.trim()) return Promise.resolve(text);
-    var cacheKey = 'chunk:' + text;
+    // 内容寻址：同一句跨仓库、跨版本命中同一条缓存
+    var cacheKey = 'chunk:' + contentHashOf(text);
     if (state.trCache[cacheKey] !== undefined) return Promise.resolve(state.trCache[cacheKey]);
     var locked = glossaryLock(text);
     return translateWithFallback(locked.text).then(function (via) {
@@ -1014,25 +1100,33 @@
     if (state.trCache[cacheKey] !== undefined) return Promise.resolve(state.trCache[cacheKey]);
     var segments = splitMarkdownSegments(source);
     var plan = segments.map(function (seg) {
-      return { code: seg.code, raw: seg.text, chunks: seg.code ? [] : sliceIntoChunks(seg.text, 1000) };
+      return { code: seg.code, raw: seg.text, chunks: seg.code ? [] : sliceIntoChunks(seg.text, TV_CHUNK_MAX) };
     });
     var total = plan.reduce(function (sum, item) { return sum + item.chunks.length; }, 0);
     var done = 0;
-    var output = [];
-    var queue = Promise.resolve();
+    var jobs = [];
     plan.forEach(function (item) {
-      if (item.code || item.chunks.length === 0) { output.push(item.raw); return; }
-      item.chunks.forEach(function (chunk) {
-        queue = queue.then(function () {
-          return translateChunk(chunk).then(function (translated) {
-            output.push(translated);
-            done += 1;
-            if (typeof onProgress === 'function') { try { onProgress(done, total); } catch (ignored) {} }
-          });
-        });
-      });
+      if (item.code || item.chunks.length === 0) return;
+      item.chunks.forEach(function (chunk) { jobs.push(chunk); });
     });
-    return queue.then(function () {
+    if (!jobs.length) {
+      var passthrough = plan.map(function (item) { return item.raw; }).join('');
+      state.trCache[cacheKey] = passthrough;
+      return Promise.resolve(passthrough);
+    }
+    return runPool(jobs, TV_CONCURRENCY, function (chunk) {
+      return translateChunk(chunk).then(function (translated) {
+        done += 1;
+        if (typeof onProgress === 'function') { try { onProgress(done, total); } catch (ignored) {} }
+        return translated;
+      });
+    }).then(function (results) {
+      var output = [];
+      var cursor = 0;
+      plan.forEach(function (item) {
+        if (item.code || item.chunks.length === 0) { output.push(item.raw); return; }
+        for (var k = 0; k < item.chunks.length; k += 1) { output.push(results[cursor]); cursor += 1; }
+      });
       var joined = output.join('');
       state.trCache[cacheKey] = joined;
       writeStore('ss_tv_trcache', state.trCache);
@@ -2458,6 +2552,7 @@
       var mo = new MutationObserver(schedule);
       mo.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['class'] });
       var items = collect(); if (items.length) apply(items[0]);
+      setTimeout(function () { try { probeMyMemory(); } catch (ignored) {} }, 1500);
     }
 
     return {
