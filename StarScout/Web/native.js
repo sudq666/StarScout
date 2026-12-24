@@ -1,5 +1,5 @@
 /*
- * StarScout 1.1.3 — native shell adapter.
+ * StarScout 1.1.4 — native shell adapter.
  *
  * 这一层只做三件网页层做不到的事：
  *   1) 应用内下载 + 边下边算 SHA-256 + 校验大小（手机下载器只管下，不管对不对）；
