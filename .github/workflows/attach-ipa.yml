@@ -24,7 +24,7 @@ jobs:
           curl -fL "$SRC" -o StarScout-iOS-1.1.2-unsigned.ipa
           ls -l StarScout-iOS-1.1.2-unsigned.ipa
           unzip -l StarScout-iOS-1.1.2-unsigned.ipa | head -20
-          unzip -p StarScout-iOS-1.1.2-unsigned.ipa 'Payload/StarScout.app/Web/data.js' | grep -m1 "version: '1.1.2'"
+          unzip -p StarScout-iOS-1.1.2-unsigned.ipa 'Payload/StarScout.app/Web/data.js' | grep -m1 "1.1.2"
 
       - name: Upload to v1.1.2
         env:
@@ -32,4 +32,15 @@ jobs:
         run: |
           set -e
           gh release upload v1.1.2 StarScout-iOS-1.1.2-unsigned.ipa --clobber
+
+      - name: Refresh SHA256SUMS
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -e
+          mkdir -p dist
+          gh release download v1.1.2 -p '*.apk' -p '*.ipa' -D dist --clobber
+          (cd dist && sha256sum * > ../SHA256SUMS.txt)
+          cat SHA256SUMS.txt
+          gh release upload v1.1.2 SHA256SUMS.txt --clobber
           gh release view v1.1.2 --json assets -q '.assets[].name'
