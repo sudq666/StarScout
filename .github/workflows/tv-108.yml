@@ -1,0 +1,89 @@
+name: TV 1.0.8 source sync and APK
+
+on:
+  push:
+    paths:
+      - 'ci/tv108.trigger'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  sync-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Apply TV patch
+        run: |
+          base64 -d ci/tv108.b64 > /tmp/tv108.gz
+          gunzip -c /tmp/tv108.gz > /tmp/tv108.patch
+          echo "a7dd2f880089ab0c17baaef1b2da00dfec8fe7948a68ab0d197e2b5519dd8f26  /tmp/tv108.patch" | sha256sum -c -
+          git apply --check /tmp/tv108.patch
+          git apply /tmp/tv108.patch
+          echo "fillVersion hits"; grep -c fillVersion StarScout/Web/tv-app.js
+          echo "appVersion hits"; grep -c appVersion StarScout/Web/tv.html
+          echo "updated sort lines"; grep -n "updatedHours - " StarScout/Web/tv-app.js
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Run tests
+        run: |
+          node tests/run-tests.mjs | tail -3
+          node tests/static-checks.mjs | tail -3
+
+      - name: Commit source to main
+        run: |
+          git config user.name "ci"
+          git config user.email "ci@users.noreply.github.com"
+          git add StarScout/Web/tv-app.js StarScout/Web/tv.html
+          git commit -m "TV 1.0.8: version label from RELEASE, recent-updated sort by publish time"
+          git push origin HEAD:main
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+
+      - name: Install SDK components
+        run: |
+          SDKMANAGER=$(ls "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager 2>/dev/null | head -1)
+          echo "Using $SDKMANAGER"
+          yes | "$SDKMANAGER" "platforms;android-35" "build-tools;35.0.1"
+
+      - name: Assemble TV release
+        working-directory: android-tv
+        run: gradle :app:assembleRelease --no-daemon --console=plain
+
+      - name: Check APK payload
+        run: |
+          APK=android-tv/app/build/outputs/apk/release/app-release.apk
+          mkdir -p out
+          cp "$APK" out/StarScout-AndroidTV-1.0.8.apk
+          ls -lh out
+          unzip -p "$APK" assets/web/data.js | grep -m1 "RELEASE"
+          unzip -p "$APK" assets/web/tv.html | grep -c 'id="appVersion"'
+          unzip -p "$APK" assets/web/tv-app.js | grep -m1 "fillVersion"
+          unzip -l "$APK" | grep -E "assets/web/(tv-app.js|tv.html|data.js)"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: StarScout-AndroidTV-1.0.8
+          path: out/*.apk
+          retention-days: 14
+
+      - name: Attach APK to release v1.0.8
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release upload v1.0.8 out/StarScout-AndroidTV-1.0.8.apk --clobber --repo "$GITHUB_REPOSITORY"
+          gh release view v1.0.8 --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name'
