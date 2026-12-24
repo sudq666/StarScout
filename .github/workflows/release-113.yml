@@ -19,10 +19,6 @@ jobs:
     timeout-minutes: 60
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-      ANDROID_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
-      ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-      ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -54,14 +50,12 @@ jobs:
       - name: Build and publish
         run: |
           set +e
-          bash -x .ci/run-release.sh 2>&1 | tee /tmp/build.log
-          code=${PIPESTATUS[0]}
-          if [ "$code" -ne 0 ]; then
-            echo "build failed with $code"
-            { echo "ci-fail-1.1.3: $(date -u +%FT%TZ) exit=${code}"; tail -c 8000 /tmp/build.log; } > /tmp/msg.txt
-            git config user.name sudq666
-            git config user.email sudq666@users.noreply.github.com
-            git commit --allow-empty -q -F /tmp/msg.txt || true
-            git push origin HEAD:main || true
-          fi
+          bash -x .ci/run-release.sh > /tmp/build.log 2>&1
+          code=$?
+          echo "exit=$code"
+          tail -c 7000 /tmp/build.log > /tmp/tail.txt || true
+          git config user.name sudq666
+          git config user.email sudq666@users.noreply.github.com
+          git commit --allow-empty -q -m "ci-result: exit=$code" -m "$(cat /tmp/tail.txt)" || true
+          git push origin HEAD:main || git push origin HEAD:refs/heads/ci-log || true
           exit "$code"
