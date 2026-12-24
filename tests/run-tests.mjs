@@ -295,12 +295,11 @@ await test('selected types spend their own concept queries within the request bu
   assert.ok(mixed.requests.length <= 5);
 });
 await test('reset visibility condition only for non-default filters', () => {
-  assert.equal(Core.searchFiltersAreDefault({ categories: new Set(), language: 'all', sortKey: 'stars', requireRelease: false, requireIpa: false, hideSeen: false }), true);
-  assert.equal(Core.searchFiltersAreDefault({ categories: new Set(['ai']), language: 'all', sortKey: 'stars' }), false);
-  assert.equal(Core.searchFiltersAreDefault({ categories: new Set(), language: 'Rust', sortKey: 'stars' }), false);
-  assert.equal(Core.searchFiltersAreDefault({ categories: new Set(), language: 'all', sortKey: 'updated' }), false);
-  assert.equal(Core.searchFiltersAreDefault({ categories: new Set(), language: 'all', sortKey: 'stars', hideSeen: true }), false);
-  assert.equal(Core.searchFiltersAreDefault({ categories: new Set(), language: 'all', sortKey: 'stars', platform: 'android' }), false);
+  assert.equal(Core.searchFiltersAreDefault({ categories: new Set(), sortKey: 'stars', requireRelease: false, requireIpa: false, hideSeen: false }), true);
+  assert.equal(Core.searchFiltersAreDefault({ categories: new Set(['ai']), sortKey: 'stars' }), false);
+  assert.equal(Core.searchFiltersAreDefault({ categories: new Set(), sortKey: 'updated' }), false);
+  assert.equal(Core.searchFiltersAreDefault({ categories: new Set(), sortKey: 'stars', hideSeen: true }), false);
+  assert.equal(Core.searchFiltersAreDefault({ categories: new Set(), sortKey: 'stars', platform: 'android' }), false);
 });
 await test('online result pool is reused for local recomputation', async () => {
   // One online fetch feeds a pool; filters and sorting afterwards never touch the transport.
@@ -313,7 +312,7 @@ await test('online result pool is reused for local recomputation', async () => {
   const raw = await Core.apiSearch('clash', {});
   const pool = raw.items.map(r => Data.toApplicationRecord(r, Date.now()));
   calls = 0; // from here on only local operations
-  assert.equal(Core.filterSearchPool(pool, { language: 'Go' }).length, 1);
+  assert.equal(Core.filterSearchPool(pool, {}).length, 2);
   assert.equal(Core.filterSearchPool(pool, { categories: [pool[0].category] }).length >= 1, true);
   assert.equal(Core.filterSearchPool(pool, { sortKey: 'name' }).length, 2);
   assert.equal(Core.filterSearchPool(pool, { text: 'clash', sortKey: 'updated' })[0].id, 'one/clash');
@@ -359,21 +358,10 @@ await test('live concept search merges requests, drops archived, ranks by releva
   assert.equal(ids.indexOf('acme/unrelated'), -1);          // no concept hit, no noise
   assert.equal(ids[0], 'acme/video-player');               // the real media project wins
 });
-await test('language switch re-queries GitHub with the new language', async () => {
-  const urls = [];
-  Core.net.fetchImpl = async (url) => { urls.push(url); return jsonResponse({ items: [] }); };
-  await Core.searchRepositories('proxy', 'all');
-  await Core.searchRepositories('proxy', 'Rust');
-  await Core.searchRepositories('proxy', 'Kotlin');
-  assert.equal(urls.length, 3);
-  assert.match(urls[0], /q=proxy&/);
-  assert.match(decodeURIComponent(urls[1]), /language:"Rust"/);
-  assert.match(decodeURIComponent(urls[2]), /language:"Kotlin"/);
-});
 await test('owner/repo shorthand performs a direct repository lookup', async () => {
   const urls = [];
   Core.net.fetchImpl = async (url) => { urls.push(url); return jsonResponse({ full_name: 'acme/demo', owner: { login: 'acme' }, name: 'demo', description: 'demo', stargazers_count: 1 }); };
-  const list = await Core.searchRepositories('acme/demo', 'all');
+  const list = await Core.searchRepositories('acme/demo');
   assert.equal(urls.length, 1); assert.match(urls[0], /\/repos\/acme\/demo$/); assert.equal(list[0].id, 'acme/demo');
 });
 await test('search statistics accumulate total/count/timestamp', () => {

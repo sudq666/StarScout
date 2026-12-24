@@ -1,13 +1,13 @@
 {
-  "generatedAt": "2026-12-24T03:20:56.232Z",
+  "generatedAt": "2026-12-24T12:28:57.642Z",
   "suite": "StarScout 1.0.1 clean-room Node vm regression",
-  "total": 114,
-  "passed": 114,
+  "total": 113,
+  "passed": 113,
   "failed": 0,
   "results": [
     {
       "group": "catalog",
-      "name": "release constant is 1.1.1 build 10",
+      "name": "release constant is 1.1.3 build 12",
       "ok": true
     },
     {
@@ -158,11 +158,6 @@
     {
       "group": "search",
       "name": "live concept search merges requests, drops archived, ranks by relevance",
-      "ok": true
-    },
-    {
-      "group": "search",
-      "name": "language switch re-queries GitHub with the new language",
       "ok": true
     },
     {

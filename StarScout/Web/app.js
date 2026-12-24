@@ -133,8 +133,6 @@
     ['sponsors', '赞助者'], ['sponsor', '赞助'],
     ['gists', '代码片段'], ['gist', '代码片段']
   ]);
-  // Plain-language prompts instead of language names: the audience is newcomers, not developers.
-  var SEARCH_HOT_WORDS = Object.freeze(['下载', '播放器', '笔记', '网盘', '代理', '字幕']);
   var SPELL_WORDS = Object.freeze(['flutter', 'download', 'player', 'proxy', 'terminal', 'notes', 'browser', 'android', 'vscode', 'obsidian', 'music', 'video', 'backup', 'monitor']);
 
   // ─────────────────────────────────────────────────────────────────────────────────────────────
@@ -229,7 +227,7 @@
 
   /**
    * Filter and sort a pool of application records without touching the network or the DOM.
-   * criteria: { text, categories, language, sortKey, requireRelease, requireIpa, hideSeen,
+   * criteria: { text, categories, sortKey, requireRelease, requireIpa, hideSeen,
    *             seenMap, ipaMap, releaseCountMap }
    */
   /**
@@ -266,7 +264,6 @@
     var opts = criteria || {};
     var selected = normaliseCategories(opts.categories);
     var selectedSet = new Set(selected);
-    var language = String(opts.language || 'all');
     var sortKey = opts.sortKey === 'updated' || opts.sortKey === 'name' ? opts.sortKey
       : (opts.sortKey === 'relevance' ? 'relevance' : (opts.sortKey === 'velocity' ? 'velocity' : 'stars'));
     var seenMap = opts.seenMap || {};
@@ -281,7 +278,6 @@
       if (!app || !app.id) return false;
       if (!repositoryMatchesText(app, opts.text)) return false;
       if (selectedSet.size > 0 && !selectedSet.has(app.category)) return false;
-      if (language !== 'all' && String(app.lang || '—').toLowerCase() !== language.toLowerCase()) return false;
       if (windowDays > 0 && Number(app.updatedHours || 0) > windowDays * 24) return false;
       if (starMin > 0 && Number(app.stars || 0) < starMin) return false;
       if (opts.requireRelease) {
@@ -336,7 +332,7 @@
     var starMin = Number(box.starMin) || 0;
     var types = box.types && typeof box.types.size === 'number' ? box.types.size : 0;
     var platforms = box.platforms && typeof box.platforms.size === 'number' ? box.platforms.size : 0;
-    return cats.length === 0 && types === 0 && platforms === 0 && String(box.language || 'all') === 'all' &&
+    return cats.length === 0 && types === 0 && platforms === 0 &&
       (!box.platform || box.platform === 'all') &&
       windowDays === 0 && starMin === 0 &&
       (!box.sortKey || box.sortKey === 'stars' || box.sortKey === 'relevance') && !box.requireRelease && !box.requireIpa && !box.hideSeen;
@@ -423,7 +419,6 @@
     README_NAMES: README_NAMES,
     README_ZH_NAMES: README_ZH_NAMES,
     GITHUB_GLOSSARY: GITHUB_GLOSSARY,
-    SEARCH_HOT_WORDS: SEARCH_HOT_WORDS,
     RELEASE_CACHE_LIMIT: RELEASE_CACHE_LIMIT,
     README_CACHE_LIMIT: README_CACHE_LIMIT,
     // test seams
@@ -711,10 +706,9 @@
 
   // 计数只问 GitHub 要 total_count：per_page=1 的轻请求，不取列表。
   // 时间窗本身嵌套（24h ⊂ 7d ⊂ 30d），所以这几个数天然单调，不会再倒挂。
-  Core.searchCount = function (query, language) {
+  Core.searchCount = function (query) {
     var expr = String(query || '').trim();
     if (!expr) return Promise.resolve(0);
-    if (language && language !== 'all') expr += ' language:' + language;
     var url = 'https://api.github.com/search/repositories?q=' + encodeURIComponent(expr) + '&per_page=1';
     return Core.requestGitHub(url).then(function (payload) {
       var n = payload && Number(payload.total_count);
@@ -895,7 +889,7 @@
     return Core.discoverPage(kind, nowMs, options).then(function (payload) { return payload.items; });
   };
 
-  Core.searchRepositories = function (query, language, options) {
+  Core.searchRepositories = function (query, options) {
     var opt = options || {};
     var text = String(query || '').trim();
     var reference = Catalog.parseRepositoryReference(text);
@@ -905,7 +899,6 @@
       });
     }
     var expression = text;
-    if (language && language !== 'all') expression += ' language:"' + String(language).replace(/"/g, '') + '"';
     // Best match by default: a search engine should not hand back the most-starred
     // repository that merely mentions the word in its README.
     var order = opt.sort && opt.sort !== 'best' ? { sort: opt.sort, order: opt.order || 'desc' } : { sort: 'best' };
@@ -1116,14 +1109,14 @@
 
   // Run every request of one page one after another. GitHub's secondary limits punish
   // bursts, so a 403 / 429 gets a short backoff and up to two retries before we move on.
-  Core.searchMany = function (requests, language, page, perPage, terms, rawText, sort) {
+  Core.searchMany = function (requests, page, perPage, terms, rawText, sort) {
     var list = Array.isArray(requests) && requests.length ? requests : [String(rawText || '')];
     var order = sort && sort !== 'best' ? sort : 'best';
     var acc = [];
     var failures = 0;
     var chain = Promise.resolve();
     function fetchPage(expression, attempt) {
-      return Core.searchRepositories(expression, language, { perPage: perPage, page: page || 1, sort: order, order: 'desc' }).then(function (records) {
+      return Core.searchRepositories(expression, { perPage: perPage, page: page || 1, sort: order, order: 'desc' }).then(function (records) {
         return records;
       }, function (err) {
         if (attempt < 2 && err && err.kind === 'ratelimit') {
@@ -1161,7 +1154,7 @@
   Core.SEARCH_BATCH = 50;
   Core.SEARCH_MAX_PAGE = 10;       // GitHub stops paging at 1000 rows per query
   Core.SEARCH_PREFETCH_LANES = 1;  // 首屏只等一条请求，第二条在后台补上来
-  Core.createSearchStream = function (requests, language, terms, rawText, sort) {
+  Core.createSearchStream = function (requests, terms, rawText, sort) {
     var list = Array.isArray(requests) && requests.length ? requests.slice() : [String(rawText || '')];
     var order = sort && sort !== 'best' ? sort : 'best';
     var queue = list.map(function (expr) { return { expr: expr, page: 1 }; });
@@ -1172,7 +1165,7 @@
     var stopped = false;
 
     function fetchPage(expr, pageNo, attempt) {
-      return Core.searchRepositories(expr, language, { perPage: Core.SEARCH_BATCH, page: pageNo, sort: order, order: 'desc' }).then(function (records) {
+      return Core.searchRepositories(expr, { perPage: Core.SEARCH_BATCH, page: pageNo, sort: order, order: 'desc' }).then(function (records) {
         return records;
       }, function (err) {
         if (attempt < 2 && err && err.kind === 'ratelimit') {
@@ -1259,15 +1252,15 @@
    *    and freshness, with archived repositories dropped;
    * 4. sparse answers get one wider `in:name,description,readme` pass before giving up.
    */
-  Core.searchRepositoriesSmart = function (query, language, options) {
+  Core.searchRepositoriesSmart = function (query, options) {
     var opt = options || {};
     var rawText = String(query || '').trim();
     if (!rawText) return Promise.resolve([]);
     var reference = Catalog.parseRepositoryReference(rawText);
-    if (reference) return Core.searchRepositories(rawText, language, opt);
+    if (reference) return Core.searchRepositories(rawText, opt);
     var perPage = Math.min(Number(opt.perPage) || 30, 50);
     var built = Core.buildSearchRequests(rawText, opt);
-    return Core.searchMany(built.requests, language, 1, perPage, built.terms, rawText).then(function (ranked) {
+    return Core.searchMany(built.requests, 1, perPage, built.terms, rawText).then(function (ranked) {
       if (ranked.length >= 8) return ranked;
       var wide = rawText + ' in:name,description,readme' + built.qualified;
       return Core.apiSearch(wide, { perPage: perPage, sort: 'best' }).then(function (payload) {
@@ -2613,7 +2606,7 @@
     categoryFallback: {},
     known: new Map(),
     search: {
-      counts: {}, countsKey: '', countsLoading: false, query: '', categories: new Set(), types: new Set(), platforms: new Set(), platformMode: 'verified', platformChecking: false, verifyLimited: false, language: 'all', sortKey: 'relevance', platform: 'all', requireRelease: false, requireIpa: false, hideSeen: false, pool: null, onlineQuery: '', onlineLanguage: 'all', loading: false, ticket: 0, timeWindowDays: 0, windowMode: 'pushed', starMin: 0, page: 0, total: 0, hasMore: false, moreLoading: false, spell: '', pageQueries: null, searchTerms: null, partial: false },
+      counts: {}, countsKey: '', countsLoading: false, query: '', categories: new Set(), types: new Set(), platforms: new Set(), platformMode: 'verified', platformChecking: false, verifyLimited: false, sortKey: 'relevance', platform: 'all', requireRelease: false, requireIpa: false, hideSeen: false, pool: null, onlineQuery: '', loading: false, ticket: 0, timeWindowDays: 0, windowMode: 'pushed', starMin: 0, page: 0, total: 0, hasMore: false, moreLoading: false, spell: '', pageQueries: null, searchTerms: null, partial: false },
     favorites: new Set(), favoriteUpdates: new Set(), favChecking: false, hydrated: new Set(),
     recent: [], seen: {}, tags: { seen: {}, latest: {} }, ipaResults: {}, releaseCounts: {}, platformResults: {},
     releasesCache: {}, readmeCache: {}, searchStats: { total: 0, items: [] }, searched: [],
@@ -3361,7 +3354,7 @@
   var countCache = Object.create(null);
   function countKeyFor(base) {
     var s = runtime.search;
-    return [base, s.language || 'all', Number(s.starMin) || 0].join('|');
+    return [base, Number(s.starMin) || 0].join('|');
   }
   function searchCountBase(text) {
     var s = runtime.search;
@@ -3381,7 +3374,7 @@
     refreshSearch();
     Promise.all(COUNT_WINDOWS.map(function (days) {
       var expr = String(base || '').trim() + Core.searchQualifiers({ windowDays: days, windowMode: 'pushed', starMin: s.starMin });
-      return Core.searchCount(expr.trim(), s.language);
+      return Core.searchCount(expr.trim());
     })).then(function (list) {
       if (s.countsKey !== key) return;
       var counts = {};
@@ -3613,7 +3606,7 @@
     return filterSearchPool(pool, {
       // A live pool is already GitHub's answer to the query: re-matching the typed
       // Chinese word against English repo names would throw the concept results away.
-      text: '', categories: s.categories, language: s.language,
+      text: '', categories: s.categories,
       sortKey: s.sortKey, requireRelease: s.requireRelease, requireIpa: s.requireIpa,
       hideSeen: s.hideSeen, platforms: platformList(), platformMode: s.platformMode,
       platformChecking: s.platformChecking === true,
@@ -3631,36 +3624,20 @@
   }
 
   // Hints derived from the topics of favourited apps: still useful, never a hard-coded list.
-  function favouriteTopicHints() {
-    var counts = {};
-    runtime.favorites.forEach(function (id) {
-      var app = runtime.known.get(id);
-      if (!app) return;
-      (app.topics || []).slice(0, 3).forEach(function (topic) {
-        var t = String(topic || '').trim();
-        if (t.length > 2 && t.length < 18) counts[t] = (counts[t] || 0) + 1;
-      });
-    });
-    return Object.keys(counts).sort(function (a, b) { return counts[b] - counts[a]; }).slice(0, 3);
-  }
-
   function suggestionHtml() {
     var s = runtime.search;
     // While typing we stay silent: suggestions must never look like local matches,
     // and every real answer has to come from GitHub.
     if (s.query.trim()) return '';
     var items = historyItems();
-    var history = items.length ? '<div class="st-suggest-row st-suggest-history"><span class="st-suggest-label">最近搜索</span>' +
+    if (!items.length) return '';
+    var history = '<div class="st-suggest-row st-suggest-history"><span class="st-suggest-label">最近搜索</span>' +
       '<button type="button" class="st-suggest-clear" data-act="clear-suggestions">清空</button></div><div class="st-suggest-chips">' +
       items.map(function (item) {
         return '<span class="st-suggest-chip"><button type="button" class="st-suggest-word" data-act="use-suggestion" data-q="' + escapeAttr(item.q) + '">' + escapeHtml(item.q) + '</button>' +
           '<button type="button" class="st-suggest-drop" data-act="drop-suggestion" data-q="' + escapeAttr(item.q) + '" aria-label="删除这条记录">✕</button></span>';
-      }).join('') + '</div>' : '';
-    var hints = favouriteTopicHints();
-    var guesses = hints.length ? hints : SEARCH_HOT_WORDS.slice(0, 4);
-    var guessRow = '<div class="st-suggest-row"><span class="st-suggest-label">' + (hints.length ? '猜你想搜' : '热门试试') + '</span></div><div class="st-suggest-chips">' +
-      guesses.map(function (word) { return '<button type="button" class="st-suggest-word" data-act="use-suggestion" data-q="' + escapeAttr(word) + '">' + escapeHtml(word) + '</button>'; }).join('') + '</div>';
-    return '<div class="st-suggest">' + history + guessRow + '</div>';
+      }).join('') + '</div>';
+    return '<div class="st-suggest">' + history + '</div>';
   }
 
   // Search filters all live in the drawer; the discover feed no longer has its own sheet.
@@ -3687,10 +3664,6 @@
   // Search results are installed apps, so the useful star floors sit higher than on the feed.
   var SEARCH_STAR_TIERS = Catalog.STAR_TIERS.concat([{ key: '10000', label: '10k+', min: 10000 }]);
 
-  // 语言筛选（与 TV 版同一份常用语言清单，顺序按移动端项目分布）
-  var SEARCH_LANGUAGES = ['Kotlin', 'Swift', 'Java', 'Dart', 'TypeScript', 'JavaScript', 'Python', 'Go',
-    'Rust', 'C#', 'C++', 'C', 'HTML', 'CSS', 'Shell', 'Vue', 'Ruby', 'PHP', 'Lua'];
-
   function renderSearch() {
     var s = runtime.search;
     var typeMount = byId('searchTypes');
@@ -3703,18 +3676,6 @@
     }
     var typeHint = byId('typeHint');
     if (typeHint) typeHint.textContent = s.types.size ? '已选 ' + s.types.size + ' / 3' : '最多 3 个';
-    var langMount = byId('searchLangs');
-    if (langMount) {
-      var activeLang = String(s.language || 'all');
-      langMount.innerHTML = [{ key: 'all', label: '全部' }].concat(SEARCH_LANGUAGES.map(function (name) { return { key: name, label: name }; }))
-        .map(function (item) {
-          var on = activeLang === item.key;
-          return '<button type="button" class="st-chip' + (on ? ' is-on' : '') + '" data-act="search-language" data-lang="' + escapeAttr(item.key) + '" aria-pressed="' + on + '">' +
-            escapeHtml(item.label) + '</button>';
-        }).join('');
-    }
-    var langHint = byId('langHint');
-    if (langHint) langHint.textContent = (!s.language || s.language === 'all') ? '全部' : String(s.language);
     var timeMount = byId('searchTime');
     if (timeMount) timeMount.innerHTML = timeChipsHtml(s.timeWindowDays, 'search-time', s.counts);
     var timeHint = byId('timeHint');
@@ -3889,12 +3850,12 @@
     s.sortKey = nextKey;
     if (!refetch) { renderSearch(); return; }
     // Restart the stream at page 1 in the new server order; the already-loaded tail is stale.
-    if (String(s.onlineQuery || '').trim()) executeOnlineSearch(s.onlineQuery, s.onlineLanguage, false);
+    if (String(s.onlineQuery || '').trim()) executeOnlineSearch(s.onlineQuery, false);
     else if (!searchFiltersAreDefault(s)) searchByFiltersOnly();
     else renderSearch();
   }
 
-  async function executeOnlineSearch(query, language, shouldRecord) {
+  async function executeOnlineSearch(query, shouldRecord) {
     var q = String(query || '').trim();
     var s = runtime.search;
     // No keyword is not "no search": the chips alone are a query, and they own their own
@@ -3903,7 +3864,6 @@
     var ticket = s.ticket + 1;
     s.ticket = ticket;
     s.onlineQuery = q;
-    s.onlineLanguage = language || 'all';
     var built = Core.buildSearchRequests(q, {
       windowDays: s.timeWindowDays, windowMode: s.windowMode, starMin: s.starMin, typeWords: searchTypeWords()
     });
@@ -3928,7 +3888,7 @@
     s.streaming = true;
     resetSearchStream();
     refreshSearch();
-    var stream = Core.createSearchStream(s.pageQueries, s.onlineLanguage, s.searchTerms, q, searchSortParam());
+    var stream = Core.createSearchStream(s.pageQueries, s.searchTerms, q, searchSortParam());
     s.stream = stream;
     try {
       // Fastest possible first paint: wait for ONE request only, then top up in the background.
@@ -3972,7 +3932,7 @@
 
   function searchByFiltersOnly() {
     var s = runtime.search;
-    if (String(s.query || '').trim()) { executeOnlineSearch(s.query, s.language, false); return; }
+    if (String(s.query || '').trim()) { executeOnlineSearch(s.query, false); return; }
     var floor = Core.platformCandidateFloor({
       query: s.query, starMin: s.starMin, typeCount: s.types.size, platformCount: s.platforms.size
     });
@@ -3993,14 +3953,13 @@
     s.pageQueries = built.requests.slice();
     s.pageQuery = s.pageQueries[0] || '';
     s.searchTerms = built.terms;
-    s.onlineLanguage = s.language || 'all';
     s.page = 0; s.total = 0; s.hasMore = false; s.moreLoading = false;
     s.loading = true;
     s.pool = null;
     s.streaming = true;
     resetSearchStream();
     refreshSearch();
-    var stream = Core.createSearchStream(s.pageQueries, s.onlineLanguage, s.searchTerms, '', searchSortParam());
+    var stream = Core.createSearchStream(s.pageQueries, s.searchTerms, '', searchSortParam());
     s.stream = stream;
     stream.pump(Core.SEARCH_PREFETCH_LANES).then(function (first) {
       if (s.ticket !== ticket) { stream.stop(); return; }
@@ -5687,14 +5646,6 @@
       }
       case 'clear-gateway': Core.net.setGateway(''); renderSettings(); showToast('已清除网关，恢复直连'); break;
       case 'clear-recent': clearRecentHistory(); break;
-      case 'search-language':
-        var lang = hit.getAttribute('data-lang');
-        if (lang !== s.language) {
-          s.language = lang;
-          if (s.onlineQuery) executeOnlineSearch(s.onlineQuery, lang, false);
-          else searchByFiltersOnly();
-        }
-        break;
       case 'cycle-sort': {
         var order = ['relevance', 'velocity', 'stars', 'updated', 'name'];
         var at = order.indexOf(s.sortKey);
@@ -5711,14 +5662,12 @@
         renderSearch();
         break;
       case 'search-reset':
-        var previousLanguage = s.language;
         s.categories.clear(); s.types.clear(); s.platforms.clear(); s.platformMode = 'verified';
-        s.language = 'all'; s.sortKey = 'relevance'; s.platform = 'all';
+        s.sortKey = 'relevance'; s.platform = 'all';
         s.requireRelease = false; s.requireIpa = false; s.hideSeen = false;
         s.timeWindowDays = 0; s.windowMode = 'pushed'; s.starMin = 0;
         persistFilters();
-        if (previousLanguage !== 'all' && s.onlineQuery) executeOnlineSearch(s.onlineQuery, 'all', false);
-        else searchByFiltersOnly();
+        searchByFiltersOnly();
         break;
       case 'search-clear-query':
         // The platform board is the whole point of the chips: dropping the keyword keeps
@@ -5729,7 +5678,7 @@
       case 'submit-search':
         var typed = byId('qInput') ? byId('qInput').value.trim() : '';
         s.query = typed;
-        executeOnlineSearch(typed, s.language, true);
+        executeOnlineSearch(typed, true);
         break;
       case 'clear-query':
         s.query = '';
@@ -5740,7 +5689,7 @@
         var word = hit.getAttribute('data-q') || '';
         s.query = word;
         syncSearchInput();
-        executeOnlineSearch(word, s.language, true);
+        executeOnlineSearch(word, true);
         break;
       case 'close-detail': dismissDetail(); break;
       case 'close-layer': closeLayer(hit.getAttribute('data-layer') || 'importLayer'); break;
@@ -5856,7 +5805,7 @@
       ev.preventDefault();
       var typed = ev.target.value.trim();
       runtime.search.query = typed;
-      executeOnlineSearch(typed, runtime.search.language, true);
+      executeOnlineSearch(typed, true);
     } else if (ev.key === 'Escape') {
       var openLayers = Array.prototype.slice.call(document.querySelectorAll('.st-layer.is-open'));
       if (!openLayers.length) return;

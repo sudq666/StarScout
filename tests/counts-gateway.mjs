@@ -39,14 +39,14 @@ let pass = 0, fail = 0;
 const ok = (c, name) => { c ? (pass++, console.log('PASS ' + name)) : (fail++, console.log('FAIL ' + name)); };
 
 // ── 1. 计数：读 total_count，不读 items ──────────────────────────────
-const payload = await Core.searchCount('game pushed:>=2026-11-24', 'all');
+const payload = await Core.searchCount('game pushed:>=2026-11-24');
 ok(payload === 1240, 'searchCount 读取 GitHub total_count');
 
 // ── 2. 时间窗单调：24h ≤ 7d ≤ 30d（用同一套 qualifier 生成查询）──
 const q = (days) => ('game' + Core.searchQualifiers({ windowDays: days, windowMode: 'pushed', starMin: 0 })).trim();
-const c1 = await Core.searchCount(q(1), 'all');
-const c7 = await Core.searchCount(q(7), 'all');
-const c30 = await Core.searchCount(q(30), 'all');
+const c1 = await Core.searchCount(q(1));
+const c7 = await Core.searchCount(q(7));
+const c30 = await Core.searchCount(q(30));
 ok(c1 <= c7 && c7 <= c30, `计数单调：${c1} ≤ ${c7} ≤ ${c30}`);
 
 // ── 3. 计数请求是轻请求：per_page=1 ──────────────────────────────────
