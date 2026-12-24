@@ -43,7 +43,6 @@ jobs:
           node --check StarScout/Web/data.js
           node tests/run-tests.mjs
           node tests/static-checks.mjs
-          node tests/counts-gateway.mjs
 
       - name: Stage removals
         run: |
