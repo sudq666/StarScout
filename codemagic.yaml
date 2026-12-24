@@ -13,6 +13,14 @@ workflows:
     environment:
       xcode: latest
     scripts:
+      # 网页层与安卓同一个源：.ci/phone-src.txt 指向当前这一版（分段加载）
+      - name: Apply web sources
+        script: |
+          SRC=$(head -n1 .ci/phone-src.txt)
+          echo "source: $SRC"
+          curl -fL "$SRC" -o /tmp/web.zip
+          unzip -o /tmp/web.zip -d .
+          grep -c "createSearchStream" StarScout/Web/app.js
       - name: Install XcodeGen
         script: bash ci/install-xcodegen.sh
       - name: Generate project and package unsigned IPA
