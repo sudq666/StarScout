@@ -53,7 +53,7 @@ jobs:
         id: commit
         run: |
           set -x
-          git add -A StarScout tests android android-tv
+          git add -A StarScout tests android
           if ! git diff --cached --quiet -- .github; then
             echo "refusing to commit workflow changes with GITHUB_TOKEN"
             git diff --cached --stat -- .github
