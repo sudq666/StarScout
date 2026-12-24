@@ -1,0 +1,58 @@
+name: TV APK (search parity)
+
+# 手动触发，或更新 .ci/tv-src.txt（内容 = 网页层源码 zip 直链）。只构建 Android TV APK。
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.ci/tv-src.txt'
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+
+      - name: Install SDK components
+        run: |
+          SDKMANAGER=$(ls "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager 2>/dev/null | head -1)
+          yes | "$SDKMANAGER" "platforms;android-35" "build-tools;35.0.1"
+
+      # 网页层用 .ci/tv-src.txt 指向的云端打包版本，覆盖仓库里的旧文件
+      - name: Apply web sources
+        run: |
+          SRC=$(head -n1 .ci/tv-src.txt)
+          echo "source: $SRC"
+          curl -fL "$SRC" -o /tmp/web.zip
+          unzip -o /tmp/web.zip -d .
+          echo "buildSearchRequests=$(grep -c 'buildSearchRequests' StarScout/Web/tv-app.js)"
+          echo "searchTimeRail=$(grep -c 'renderTimeRail' StarScout/Web/tv-app.js)"
+          ls -l StarScout/Web/tv-app.js StarScout/Web/tv.html
+
+      - name: Assemble TV release
+        working-directory: android-tv
+        run: gradle :app:assembleRelease --no-daemon --console=plain
+
+      - name: Rename artifact
+        run: |
+          mkdir -p out
+          cp android-tv/app/build/outputs/apk/release/app-release.apk out/StarScout-AndroidTV-1.1.1.apk
+          sha256sum out/*.apk
+          ls -lh out
+
+      - name: Publish to v1.1.1
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release upload v1.1.1 out/StarScout-AndroidTV-1.1.1.apk --clobber
