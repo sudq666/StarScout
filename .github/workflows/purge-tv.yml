@@ -1,0 +1,56 @@
+name: Purge TV
+
+on:
+  push:
+    paths:
+      - '.ci/purge.trigger'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  purge:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: 拉取清理脚本
+        run: |
+          curl -fsSL https://aka.doubaocdn.com/s/psyZk9ckNP -o purge_tv.py
+          python3 -c "import ast;ast.parse(open('purge_tv.py',encoding='utf-8').read())"
+          echo '脚本就绪'
+
+      - name: 移除 TV 端
+        run: python3 purge_tv.py
+
+      - name: 提交
+        run: |
+          git rm -q -f purge_tv.py || true
+          git config user.name 'sudq666'
+          git config user.email 'sudq666@users.noreply.github.com'
+          git add -A
+          git commit -m 'chore: 移除 Android TV 端（代码 / CI / 测试 / 文档）' || echo '无变更'
+          git push origin HEAD:main
+
+      - name: 删除 Release 里的 TV 安装包
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          for t in v1.0.1 v1.0.8 v1.0.9 v1.0.11 v1.1.1 v1.1.2; do
+            n="StarScout-AndroidTV-${t#v}.apk"
+            if gh release delete-asset "$t" "$n" -y >/dev/null 2>&1; then echo "已删除 $t/$n"; else echo "跳过 $t/$n"; fi
+          done
+
+      - name: 移除一次性工作流
+        if: always()
+        run: |
+          git fetch -q origin main
+          git reset -q --hard origin/main
+          git rm -q -f .github/workflows/purge-tv.yml .ci/purge.trigger || true
+          git commit -m 'chore: 清理 TV 移除用的一次性工作流' || exit 0
+          git push origin HEAD:main
