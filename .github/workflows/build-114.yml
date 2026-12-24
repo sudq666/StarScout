@@ -39,7 +39,6 @@ jobs:
           set -euo pipefail
           git apply --whitespace=nowarn /tmp/fix.patch
           node --check StarScout/Web/app.js
-          node --check StarScout/Web/index.html
           node tests/run-tests.mjs
           node tests/static-checks.mjs
 
