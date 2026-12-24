@@ -19,7 +19,7 @@ jobs:
         run: |
           python3 -m py_compile tools/purge_tv.py
           python3 tools/purge_tv.py
-          git status --short | head -30
+          git status --short | head -40
 
       - name: commit push
         run: |
@@ -27,13 +27,9 @@ jobs:
           git config user.email 70456632+sudq666@users.noreply.github.com
           rm -f tools/purge_tv.py
           git add -A
-          git commit -m 'chore: 移除 Android TV 端（代码 / CI / 测试 / 文档）' || true
-          if git push origin HEAD:main; then
-            echo 'pushed to main'
-          else
-            echo 'main rejected, push branch'
-            git push -f origin HEAD:refs/heads/purge-tv
-          fi
+          git reset -q .github 2>/dev/null || true
+          git commit -m 'chore: 移除 Android TV 端（代码 / 测试 / 文档）' || true
+          git push origin HEAD:main
 
       - name: delete old TV assets
         if: always()
