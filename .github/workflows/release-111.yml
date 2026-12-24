@@ -101,5 +101,5 @@ jobs:
           if gh release view v1.1.1 > /dev/null 2>&1; then
             gh release upload v1.1.1 dist/StarScout-Android-1.1.1-universal.apk dist/StarScout-AndroidTV-1.1.1.apk dist/SHA256SUMS.txt --clobber
           else
-            gh release create v1.1.1 --title 'StarScout 1.1.1' notes.md dist/StarScout-Android-1.1.1-universal.apk dist/StarScout-AndroidTV-1.1.1.apk dist/SHA256SUMS.txt
+            gh release create v1.1.1 --title 'StarScout 1.1.1 计数修正 + 请求网关' --notes-file RELEASE_1.1.1.md dist/StarScout-Android-1.1.1-universal.apk dist/StarScout-AndroidTV-1.1.1.apk dist/SHA256SUMS.txt
           fi
