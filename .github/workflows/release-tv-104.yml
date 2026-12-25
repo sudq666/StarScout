@@ -1,0 +1,141 @@
+name: Release TV 1.0.4
+
+# 大屏版 1.0.4：取包链路改回「页面 fetch + 镜像」（与手机版一致）+ 原生兜底，设置页加网络体检与检查更新。
+on:
+  push:
+    paths:
+      - '.ci/tv-104.trigger'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-tv
+  cancel-in-progress: true
+
+env:
+  VERSION: 1.0.4
+  BUILDNO: 5
+  PATCH_URL: https://aka.doubaocdn.com/s/aW4MkKKStP
+  PATCH_SHA256: 6973b9a7825810e6808159bcd39598016cbd73c467be384e06cd17f3496a9ccd
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Apply TV patch
+        run: |
+          set -e
+          curl -fsSL "$PATCH_URL" -o /tmp/tv.patch
+          echo "$PATCH_SHA256  /tmp/tv.patch" | sha256sum -c -
+          git apply --binary --whitespace=nowarn /tmp/tv.patch
+          find android/app/src/tv -type f | sort
+
+      - name: Assert TV variant
+        run: |
+          set -e
+          grep -q "applicationId 'com.starscout.tv'" android/app/build.gradle
+          grep -q "versionName '${VERSION}'" android/app/build.gradle
+          grep -q "LEANBACK_LAUNCHER" android/app/src/tv/AndroidManifest.xml
+          grep -q "ss-back" android/app/src/main/java/com/starscout/app/MainActivity.java
+          grep -q 'case "resolve"' android/app/src/main/java/com/starscout/app/ShellBridge.java
+          grep -q 'case "probe"' android/app/src/main/java/com/starscout/app/ShellBridge.java
+          grep -q "tagPrefix" android/app/src/tv/assets/tv/tv.js
+          grep -q "网络体检" android/app/src/tv/assets/tv/tv.js
+          grep -q "检查更新" android/app/src/tv/assets/tv/tv.js
+          node --check android/app/src/tv/assets/tv/tv.js
+          echo "TV ${VERSION} 源码就位"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+
+      - name: Install SDK components
+        run: |
+          SDKMANAGER=$(ls "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager 2>/dev/null | head -1)
+          echo "Using $SDKMANAGER"
+          yes | "$SDKMANAGER" "platforms;android-35" "build-tools;35.0.1"
+
+      - name: Install python deps
+        run: pip install sentencepiece
+
+      - name: Download models and build vocab
+        working-directory: android
+        run: bash scripts/prepare.sh
+
+      - name: Configure signing
+        working-directory: android
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > android-release.jks
+            {
+              echo "storeFile=$PWD/android-release.jks"
+              echo "storePassword=$STORE_PASSWORD"
+              echo "keyAlias=$KEY_ALIAS"
+              echo "keyPassword=$KEY_PASSWORD"
+            } > keystore.properties
+            echo "已配置正式签名"
+          else
+            echo "未配置签名 secret，使用 debug 签名"
+          fi
+
+      - name: Assemble TV release
+        working-directory: android
+        run: gradle :app:assembleTvRelease --no-daemon --console=plain
+
+      - name: Stage and verify artifact
+        run: |
+          set -e
+          mkdir -p out
+          APK=$(find android/app/build/outputs/apk/tv/release -name '*.apk' | head -1)
+          ls -lh "$APK"
+          cp "$APK" "out/StarScout-TV-${VERSION}-universal.apk"
+          unzip -l "out/StarScout-TV-${VERSION}-universal.apk" | grep -q 'assets/tv/tv.js'
+          unzip -p "out/StarScout-TV-${VERSION}-universal.apk" 'assets/tv/tv.js' | grep -q 'tagPrefix'
+          unzip -p "out/StarScout-TV-${VERSION}-universal.apk" 'assets/tv/index.html' | grep -q 'tv.js?v='
+          AAPT=$(ls "$ANDROID_HOME"/build-tools/35.0.1/aapt2 | head -1)
+          "$AAPT" dump badging "out/StarScout-TV-${VERSION}-universal.apk" | head -5
+          "$AAPT" dump badging "out/StarScout-TV-${VERSION}-universal.apk" | grep -q "package: name='com.starscout.tv'"
+          "$AAPT" dump badging "out/StarScout-TV-${VERSION}-universal.apk" | grep -q "versionName='${VERSION}'"
+          cd out && sha256sum *.apk | tee ../TV-SHA256SUMS.txt
+
+      - name: Create or update release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -e
+          TAG="tv-v${VERSION}"
+          cat > /tmp/notes.md <<'NOTES'
+          StarScout TV 1.0.4（包名 com.starscout.tv，可与手机版共存）
+
+          - 取安装包改成和手机版同一条链路：页面里直连 GitHub 接口 → 官方镜像（gh-proxy / ghproxy.net）依次重试，都不行再交给原生做网页解析兜底；失败时把每一步的真实原因写出来，不再只报「没取到安装包」。
+          - 设置页新增「网络」卡片：一键网络体检，逐条测 GitHub 接口、两个镜像、项目网页、索引，显示状态码和耗时，装不上时先看是哪条路不通。
+          - 设置页「关于」里补上「检查更新」：只比对 tv-v 系列版本，发现新版直接下载并拉起系统安装器覆盖安装，和第三方项目走同一条安装链路。
+          - 修设置页排版：卡片逐张紧凑排列，「重新拉取索引」「网络体检」「检查更新」「打开项目主页」全部看得见，最长的那张也不会被屏幕切掉。
+          - 卡片图标改成渐变字母牌 + 居中图标芯片：GitHub 头像多为透明底，以前铺满会糊成一块白。
+          - 页面资源带版本号加载，升级后不会再吃到旧缓存（以前改完样式却看不到变化就是这个原因）。
+          - 顺手收口视觉：左栏加阴影层次、图标区加渐变、小节标题加渐变竖标、卡片投影统一。
+          NOTES
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "out/StarScout-TV-${VERSION}-universal.apk" TV-SHA256SUMS.txt --clobber
+          else
+            gh release create "$TAG" "out/StarScout-TV-${VERSION}-universal.apk" TV-SHA256SUMS.txt \
+              --title "StarScout TV ${VERSION}" --notes-file /tmp/notes.md
+          fi
+          gh release view "$TAG" --json assets -q '.assets[].name'
