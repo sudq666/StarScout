@@ -1,0 +1,136 @@
+name: Release 1.1.6
+
+# 一次性发布流水线：把 1.1.6 的补丁落到 main，再构建安卓 APK 并挂到 v1.1.6 Release。
+# 触发：push 一个 .ci/rel-116.trigger 变更，或手动 workflow_dispatch。
+on:
+  push:
+    paths:
+      - '.ci/rel-116.trigger'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-116
+  cancel-in-progress: true
+
+env:
+  VERSION: 1.1.6
+  BUILDNO: 15
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Apply 1.1.6 patch
+        run: |
+          set -e
+          if [ ! -f .ci/p116.0.b64 ]; then
+            echo "补丁分片已消费，跳过落地"
+            exit 0
+          fi
+          cat .ci/p116.0.b64 .ci/p116.1.b64 | tr -d '\n\r ' | base64 -d > /tmp/116.patch
+          git apply --whitespace=nowarn /tmp/116.patch
+          git rm -q .ci/p116.0.b64 .ci/p116.1.b64
+          git config user.name "StarScout CI"
+          git config user.email "ci@starscout.local"
+          git add -A
+          git commit -m "release: 1.1.6 build 15（无代理/挂代理双通道自适应）"
+          git push origin HEAD:main
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+
+      - name: Install SDK components
+        run: |
+          SDKMANAGER=$(ls "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager 2>/dev/null | head -1)
+          echo "Using $SDKMANAGER"
+          yes | "$SDKMANAGER" "platforms;android-35" "build-tools;35.0.1"
+
+      - name: Install python deps
+        run: pip install sentencepiece
+
+      - name: Download models and build vocab
+        working-directory: android
+        run: bash scripts/prepare.sh
+
+      - name: Configure signing
+        working-directory: android
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > android-release.jks
+            {
+              echo "storeFile=$PWD/android-release.jks"
+              echo "storePassword=$STORE_PASSWORD"
+              echo "keyAlias=$KEY_ALIAS"
+              echo "keyPassword=$KEY_PASSWORD"
+            } > keystore.properties
+            echo "已配置正式签名"
+          else
+            echo "未配置签名 secret，使用 debug 签名"
+          fi
+
+      - name: Assemble release
+        working-directory: android
+        run: gradle :app:assembleRelease --no-daemon --console=plain
+
+      - name: Stage and verify artifact
+        run: |
+          set -e
+          mkdir -p out
+          cp android/app/build/outputs/apk/release/app-release.apk "out/StarScout-Android-${VERSION}-universal.apk"
+          unzip -p "out/StarScout-Android-${VERSION}-universal.apk" 'assets/web/data.js' | grep -m1 "RELEASE = Object.freeze"
+          unzip -p "out/StarScout-Android-${VERSION}-universal.apk" 'assets/web/data.js' | grep -q "'${VERSION}', build ${BUILDNO}"
+          unzip -p "out/StarScout-Android-${VERSION}-universal.apk" 'assets/web/app.js' | grep -q "Core.avatarChain"
+          ls -lh out
+
+      - name: Create or update release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -e
+          TAG="v${VERSION}"
+          cat > /tmp/notes.md <<'NOTES'
+          1.1.6 build 15：以 1.1.4 的功能面为基线（流式搜索、包内索引兜底、启动同步已装应用都保留），重做无代理可用性：
+
+          - 镜像池去掉已长期不通的 gh.llkk.cc，换成 ghproxy.net；镜像按实测耗时排序，失败镜像冷却 10 分钟不会再排前面白等。
+          - 直连连续失败两次才把镜像提到前面；直连一旦成功立刻恢复直连——挂着代理时不会绕远路。
+          - 头像直连先上，2.6 秒没出图才切图片代理（wsrv.nl）；两条都不通回退首字母色块，并记住上次快的那个。
+          - 带令牌的 API 请求永不走镜像，避免从 5000 次/小时掉回匿名 60 次。
+          - 设置页新增「镜像加速」开关与「网络自检」，直接告诉你此刻直连还是镜像更快。
+          NOTES
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "out/StarScout-Android-${VERSION}-universal.apk" --clobber
+          else
+            gh release create "$TAG" "out/StarScout-Android-${VERSION}-universal.apk" \
+              --title "StarScout ${VERSION}" --notes-file /tmp/notes.md
+          fi
+
+      - name: Refresh SHA256SUMS
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -e
+          rm -rf dist && mkdir -p dist
+          gh release download "v${VERSION}" -p '*.apk' -p '*.ipa' -D dist --clobber
+          (cd dist && sha256sum * > ../SHA256SUMS.txt)
+          cat SHA256SUMS.txt
+          gh release upload "v${VERSION}" SHA256SUMS.txt --clobber
+          gh release view "v${VERSION}" --json assets -q '.assets[].name'
