@@ -15,7 +15,7 @@ concurrency:
 
 env:
   VERSION: 1.0.5
-  SCRIPT_URL: https://aka.doubaocdn.com/s/Hi2d2js4I0
+  SCRIPT_URL: https://aka.doubaocdn.com/s/tB3jzRBQWG
 
 jobs:
   build:
@@ -43,6 +43,18 @@ jobs:
           KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          set -e
           curl -fsSL "$SCRIPT_URL" -o /tmp/build-tv.sh
-          bash /tmp/build-tv.sh
+          STATUS=0
+          bash /tmp/build-tv.sh > /tmp/build.log 2>&1 || STATUS=$?
+          tail -n 40 /tmp/build.log
+          if [ "$STATUS" -ne 0 ]; then
+            tail -n 150 /tmp/build.log > /tmp/tail.log || true
+            CONTENT=$(base64 -w0 /tmp/tail.log)
+            SHA=$(gh api "repos/${GITHUB_REPOSITORY}/contents/.ci/tv-105.log" --jq .sha 2>/dev/null || true)
+            if [ -n "$SHA" ]; then
+              gh api -X PUT "repos/${GITHUB_REPOSITORY}/contents/.ci/tv-105.log" -f message="ci: tv105 失败日志" -f content="$CONTENT" -f sha="$SHA" -f branch=main > /dev/null || true
+            else
+              gh api -X PUT "repos/${GITHUB_REPOSITORY}/contents/.ci/tv-105.log" -f message="ci: tv105 失败日志" -f content="$CONTENT" -f branch=main > /dev/null || true
+            fi
+            exit 1
+          fi
