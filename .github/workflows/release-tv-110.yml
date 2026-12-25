@@ -14,7 +14,7 @@ env:
   VERSION: '1.0.10'
   PATCH_URL: https://aka.doubaocdn.com/s/mdrtEV76ud
   PATCH_SHA256: 147b120dd6f5f8943fc5ec422f4cc18c4c9714a3992fc73dbb4691b1b1451bd4
-  SCRIPT_URL: https://aka.doubaocdn.com/s/f0ZPLbTnLG
+  SCRIPT_URL: https://aka.doubaocdn.com/s/RwhT4UzIM9
 jobs:
   build:
     runs-on: ubuntu-latest
