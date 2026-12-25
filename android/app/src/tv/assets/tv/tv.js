@@ -46,7 +46,7 @@
     bgUrl: '', bgBusy: false
   };
 
-  var settings = { theme: 'system', list: false, accent: 'teal', bgOp: 1 };
+  var settings = { theme: 'dark', list: false, accent: 'teal', bgOp: 1 };
 
   // 主题色：每个色系给深色/浅色两套（浅色底上原色太淡，换成同色系深一档）
   var ACCENTS = [
@@ -124,6 +124,14 @@
     var token = tokenOverride || ghToken();
     var headers = { Accept: 'application/vnd.github+json' };
     if (token) headers.Authorization = 'Bearer ' + token;
+    if (proxyOn()) {
+      return nativeGet(url, 14000).then(function (text) {
+        var data = null;
+        try { data = JSON.parse(text); } catch (e) { throw new Error('返回不是 JSON'); }
+        if (data && data.message && /bad credentials/i.test(String(data.message))) throw new Error('令牌无效或已被撤销');
+        return data;
+      });
+    }
     return new Promise(function (resolve, reject) {
       var ctl = window.AbortController ? new AbortController() : null;
       var timer = setTimeout(function () { if (ctl) ctl.abort(); reject(new Error('timeout')); }, 12000);
@@ -141,6 +149,45 @@
   // 已登录就直接带认证打 api.github.com，不再下沉镜像（镜像会把 5000 次/小时降成匿名额度）
   function ghRequest(url, ms) {
     return ghToken() ? ghRaw(url) : fetchWithTimeout(url, ms || 9000);
+  }
+
+  // ── 应用内代理（照手机版同一个思路：一个地址栏，默认关）────────────────────
+  // WebView 的 fetch 没法指定代理，所以开了代理之后，页面侧的重要请求改由原生发（http_get），
+  // 原生那一侧统一读 NetProxy：取包、下载、索引、接口都走同一个出口。
+  var netCache = null;
+  var netWait = {};
+  var netSeq = 0;
+
+  function net() {
+    if (!netCache) {
+      var r = shell('proxy_get');
+      netCache = (r && r.ok) ? { on: !!r.on, url: String(r.url || '') } : { on: false, url: '' };
+    }
+    return netCache;
+  }
+  function netSet(on, url) {
+    var r = shell('proxy_set', { on: !!on, url: String(url || '') });
+    if (r && r.ok) netCache = { on: !!r.on, url: String(r.url || '') };
+    return r;
+  }
+  function proxyOn() { var n = net(); return !!(n.on && n.url); }
+
+  /** 用原生那条腿取文本（能带代理）。 */
+  function nativeGet(url, ms) {
+    return new Promise(function (resolve, reject) {
+      if (!proxyOn()) { reject(new Error('未开代理')); return; }
+      var id = 'n' + (++netSeq);
+      var timer = setTimeout(function () {
+        if (netWait[id]) { delete netWait[id]; reject(new Error('timeout')); }
+      }, ms || 12000);
+      netWait[id] = { resolve: resolve, reject: reject, timer: timer };
+      var r = shell('http_get', { id: id, url: url });
+      if (!r || !r.ok) {
+        clearTimeout(timer);
+        delete netWait[id];
+        reject(new Error((r && r.error) || '原生取数失败'));
+      }
+    });
   }
   function fmtDate(v) { return v ? String(v).slice(0, 10) : ''; }
   function toast(text, ms) {
@@ -325,7 +372,8 @@
       state.probe = rows;
       state.probing = false;
       render();
-      toast(rows.some(function (r) { return !r.ok; }) ? '有通路不通，明细在设置页' : '所有通路都通');
+      openProbeSheet();
+      toast(rows.some(function (r) { return !r.ok; }) ? '有通路不通，明细见体检结果' : '所有通路都通');
       return;
     }
     if (ev.type === 'error') { status(''); state.job = null; if (dl.cancel) { dlHide(); return; } dlFail(ev.message || '下载失败'); return; }
@@ -365,6 +413,17 @@
       return;
     }
     if (ev.type === 'bg-result') { onBgResult(ev); return; }
+    // 带代理的取数（原生发的请求）：按 id 交回等待中的 Promise
+    if (ev.type === 'http-result') {
+      var nx = netWait[ev.id];
+      if (nx) {
+        delete netWait[ev.id];
+        clearTimeout(nx.timer);
+        if (ev.ok) nx.resolve(String(ev.body || ''));
+        else nx.reject(new Error(ev.error || '取数失败'));
+      }
+      return;
+    }
     if (ev.type === 'mt-result') {
       var cb = mtWait[ev.id];
       if (cb) cb(ev);
@@ -409,7 +468,7 @@
     return {
       full: i.full, owner: i.owner, name: i.name, desc: i.desc || '', stars: i.stars || 0,
       updated: i.updated || '', created: i.created || '', topics: i.topics || [],
-      version: i.version || '', tv: !!i.tv, cat: i.cat || categoryOf(hay), pkg: i.pkg || ''
+      version: i.version || '', tv: !!i.tv, tvGuess: !!i.tvGuess, cat: i.cat || categoryOf(hay), pkg: i.pkg || ''
     };
   }
   function toggleFav(full, item) {
@@ -460,6 +519,12 @@
 
   // ── 索引 ────────────────────────────────────────────────────────────────
   function fetchWithTimeout(url, ms) {
+    // 开了应用内代理：WebView 无法指定代理，改由原生发这条请求
+    if (proxyOn()) {
+      return nativeGet(url, (ms || 8000) + 3000).then(function (text) {
+        try { return JSON.parse(text); } catch (e) { throw new Error('返回不是 JSON'); }
+      });
+    }
     return new Promise(function (resolve, reject) {
       var ctl = window.AbortController ? new AbortController() : null;
       var timer = setTimeout(function () { if (ctl) ctl.abort(); reject(new Error('timeout')); }, ms || 8000);
@@ -514,13 +579,15 @@
       var topics = Array.isArray(e.k) ? e.k : [];
       var desc = e.d || '';
       var hay = (full + ' ' + desc + ' ' + topics.join(' ')).toLowerCase();
-      // 有 manifest 证据就听证据，没有才退回关键词猜
-      var tv = (e.tv === true) || (e.tv === undefined && (TV_WORDS.test(hay) || TV_KNOWN.test(hay)));
+      // TV 判定只认 manifest 证据：只有核验为 true 才算「TV 可装」；
+      // 没核验过、只是名字/简介像 TV 的，单独标「TV 待核验」，不再混进 TV 可装计数。
+      var tv = (e.tv === true);
+      var tvGuess = !tv && !e.v && (TV_WORDS.test(hay) || TV_KNOWN.test(hay));
       var item = {
         full: full, owner: parts[0], name: parts[1] || full,
         desc: desc, stars: Number(e.s) || 0,
         updated: e.u || '', created: e.c || '', topics: topics,
-        version: e.t || '', tv: tv, cat: categoryOf(hay),
+        version: e.t || '', tv: tv, tvGuess: tvGuess, cat: categoryOf(hay),
         checked: e.v || '', pkgName: e.pk || '', size: Number(e.sz) || 0
       };
       items.push(item);
@@ -548,8 +615,9 @@
   // ── 过滤 ────────────────────────────────────────────────────────────────
   function counts() {
     var tv = 0;
-    state.items.forEach(function (i) { if (i.tv) tv += 1; });
-    return { all: state.items.length, tv: tv, android: state.items.length - tv, fav: favCount() };
+    var guess = 0;
+    state.items.forEach(function (i) { if (i.tv) tv += 1; else if (i.tvGuess) guess += 1; });
+    return { all: state.items.length, tv: tv, guess: guess, android: state.items.length - tv, fav: favCount() };
   }
   function categoryScoped() {
     return CATS.some(function (c) { return c.id === state.view; });
@@ -619,7 +687,9 @@
   };
 
   function badgeHtml(item) {
-    return item.tv ? '<span class="badge tv">TV 可装</span>' : '<span class="badge android">安卓包</span>';
+    if (item.tv) return '<span class="badge tv">TV 可装</span>';
+    if (item.tvGuess) return '<span class="badge guess">TV 待核验</span>';
+    return '<span class="badge android">安卓包</span>';
   }
 
   function cardHtml(item) {
@@ -725,42 +795,42 @@
 
   function updBtnHtml() {
     var u = updState();
-    if (u.state === 'checking') return '<button class="btn" data-f data-act="checkupd" data-fkey="upd">正在检查…</button>';
-    if (u.state === 'new') return '<button class="btn primary" data-f data-act="selfupdate" data-fkey="upd">下载并安装 ' + esc(u.ver) + '</button>';
-    if (u.state === 'latest') return '<button class="btn" data-f data-act="checkupd" data-fkey="upd">已是最新 ' + esc(u.ver) + '</button>';
-    if (u.state === 'error') return '<button class="btn" data-f data-act="checkupd" data-fkey="upd">重试检查更新</button>';
-    return '<button class="btn primary" data-f data-act="checkupd" data-fkey="upd">检查更新</button>';
+    if (u.state === 'checking') return '<button class="chip" data-f data-act="checkupd" data-fkey="upd">正在检查…</button>';
+    if (u.state === 'new') return '<button class="chip on" data-f data-act="selfupdate" data-fkey="upd">下载并安装 ' + esc(u.ver) + '</button>';
+    if (u.state === 'latest') return '<button class="chip" data-f data-act="checkupd" data-fkey="upd">已是最新 ' + esc(u.ver) + '</button>';
+    if (u.state === 'error') return '<button class="chip" data-f data-act="checkupd" data-fkey="upd">重试检查更新</button>';
+    return '<button class="chip" data-f data-act="checkupd" data-fkey="upd">检查更新</button>';
   }
 
-  // 主题色：色点选择器
-  function accentHtml() {
+  // 主题色：色点选择器（只出 chips，外框由卡片给）
+  function accentHtmlInner() {
     var theme = resolvedTheme();
-    return '<div class="setting-row">' +
-      ACCENTS.map(function (a) {
-        var c = theme === 'light' ? a.light[0] : a.dark[0];
-        return '<button class="chip dot' + (settings.accent === a.id ? ' on' : '') + '" data-f data-act="accent" data-value="' + a.id +
-          '" data-fkey="accent:' + a.id + '"><i class="sw" style="background:' + c + '"></i>' + a.label + '</button>';
-      }).join('') + '</div>';
+    return ACCENTS.map(function (a) {
+      var c = theme === 'light' ? a.light[0] : a.dark[0];
+      return '<button class="chip dot' + (settings.accent === a.id ? ' on' : '') + '" data-f data-act="accent" data-value="' + a.id +
+        '" data-fkey="accent:' + a.id + '"><i class="sw" style="background:' + c + '"></i>' + a.label + '</button>';
+    }).join('');
   }
 
-  // 背景图：内置几张随包底图 + 本机图片（系统有选择器时可用）+ 透明度档位
-  function bgHtml() {
-    var ops = BG_OP.map(function (v) {
-      var pct = Math.round(v * 100);
-      var on = Math.abs((settings.bgOp || 0) - v) < 0.01;
-      return '<button class="chip' + (on ? ' on' : '') + '" data-f data-act="bgop" data-value="' + v + '" data-fkey="bgop:' + v + '">' + pct + '%</button>';
-    }).join('');
+  // 背景图：内置几张随包底图 + 本机图片（系统有选择器时可用）
+  function bgChipsHtml() {
     var curId = BG_SRC[state.bgUrl] || '';
     var presets = BG_PRESETS.map(function (p) {
       return '<button class="chip' + (curId === p.id ? ' on' : '') + '" data-f data-act="bgpreset" data-value="' + p.src +
         '" data-fkey="bgp:' + p.id + '">' + p.label + '</button>';
     }).join('');
-    return '<div class="setting-row">' + presets +
+    return presets +
       '<button class="chip" data-f data-act="pickbg" data-fkey="pickbg">' + (state.bgBusy ? '选择中…' : '本机图片') + '</button>' +
-      (state.bgUrl ? '<button class="chip" data-f data-act="clearbg" data-fkey="clearbg">不用背景图</button>' : '') +
-      '</div>' +
-      (state.bgUrl ? '<div class="setting-row"><span class="rowlabel">透明度</span>' + ops + '</div>' : '') +
-      '<div class="hint">背景图只是垫在最底下的柔化底图，调透明度不会影响文字和卡片可读性。</div>';
+      (state.bgUrl ? '<button class="chip" data-f data-act="clearbg" data-fkey="clearbg">不用背景图</button>' : '');
+  }
+
+  // 透明度档位：只作用最底下那层底图
+  function bgOpHtml() {
+    return BG_OP.map(function (v) {
+      var pct = Math.round(v * 100);
+      var on = Math.abs((settings.bgOp || 0) - v) < 0.01;
+      return '<button class="chip' + (on ? ' on' : '') + '" data-f data-act="bgop" data-value="' + v + '" data-fkey="bgop:' + v + '">' + pct + '%</button>';
+    }).join('');
   }
 
   // ── 背景图 ──────────────────────────────────────────────────────────────
@@ -789,57 +859,100 @@
     toast('背景图已更换，可以在下面调透明度');
   }
 
+  // ── 设置页：两列四行卡片 ────────────────────────────────────────────────
+  // 每张卡是一组，卡内上下一行一行走、左右走到头就交给另一列；
+  // 焦点永远落在有实心边框的控件上，左列最左再按左键直接回左栏。
+  function setCard(row, col, title, sub, body) {
+    return '<section class="setcard" data-srow="' + row + '" data-scol="' + col + '">' +
+      '<div class="sc-head"><b>' + title + '</b>' + (sub ? '<span>' + sub + '</span>' : '') + '</div>' +
+      '<div class="sc-body">' + body + '</div></section>';
+  }
+
+  function chipRow(items) { return '<div class="sc-row">' + items + '</div>'; }
+
+  function proxyText() {
+    var n = net();
+    if (!n.url) return '未设置（直连 GitHub 与镜像）';
+    if (!n.on) return '已填入但没开启：' + n.url;
+    return '已开启：' + n.url;
+  }
+
   function renderSettings(box) {
     var themes = [['system', '跟随系统'], ['dark', '深色'], ['light', '浅色']];
     var u = updState();
-    box.innerHTML = '<div class="settings-fit">' +
-      '<div class="sectlabel">外观</div>' +
-      '<div class="setting-row">' +
-      themes.map(function (t) {
-        return '<button class="chip' + (settings.theme === t[0] ? ' on' : '') + '" data-f data-act="theme" data-value="' + t[0] + '" data-fkey="theme:' + t[0] + '">' + t[1] + '</button>';
-      }).join('') + '</div>' +
-      '<div class="setting-row">' +
+    var n = net();
+
+    var themeChips = themes.map(function (t) {
+      return '<button class="chip' + (settings.theme === t[0] ? ' on' : '') + '" data-f data-act="theme" data-value="' + t[0] + '" data-fkey="theme:' + t[0] + '">' + t[1] + '</button>';
+    }).join('');
+    var layoutChips =
       '<button class="chip' + (!settings.list ? ' on' : '') + '" data-f data-act="layout" data-value="grid" data-fkey="layout:grid">九宫格</button>' +
-      '<button class="chip' + (settings.list ? ' on' : '') + '" data-f data-act="layout" data-value="list" data-fkey="layout:list">列表</button>' +
-      '</div>' +
-      accentHtml() + bgHtml() +
-      '<div class="sectlabel">索引</div>' +
-      '<div class="setting-card"><div class="txt">' +
-      '<b>' + state.items.length + ' 个可装</b>（TV 可装 ' + counts().tv + ' · 安卓包 ' + counts().android + ' · 收藏 ' + counts().fav + '）<br>' +
-      '来源：' + esc(state.indexFrom || '—') + '　日期：' + esc(state.indexAt || '—') + '<br>' +
-      '索引每天更新一次；搜索先查本地索引，再在线搜一次 GitHub。' +
-      '</div><button class="btn" data-f data-act="reload" data-fkey="reload">重新拉取索引</button></div>' +
-      '<div class="sectlabel">网络</div>' +
-      '<div class="setting-card col"><div class="txt">' +
-      (state.probe && state.probe.length ? probeHtml() :
-        '取安装包要经过 GitHub 接口，国内直连常被限流，会自动改走官方镜像。<br>装不上时先点右边测一遍，看是哪条通路不通。') +
-      '</div><div class="actcol">' +
-      '<button class="btn' + (state.probing ? '' : ' primary') + '" data-f data-act="probe" data-fkey="probe">' +
-      (state.probing ? '检测中…' : '网络体检') + '</button>' +
-      '</div></div>' +
-      '<div class="sectlabel">GitHub 账号</div>' +
-      '<div class="setting-card col"><div class="txt">' +
-      (ghToken()
-        ? '已登录 <b>@' + esc((ghProfile() || {}).login || 'GitHub') + '</b>，在线搜索走你的账号，配额比匿名高得多。<br>令牌只存这台电视本地，只发往 api.github.com。'
-        : '登录后在线搜索走你的 GitHub 账号，配额比匿名高得多；不登录也能用，只是搜得少一点。') +
-      '</div><div class="actcol">' +
-      (ghToken()
-        ? '<button class="btn" data-f data-act="gh-logout" data-fkey="gh:logout">退出登录</button>'
-        : '<button class="btn primary" data-f data-act="gh-login" data-fkey="gh:login">用手机输入令牌登录</button>' +
-          '<button class="btn" data-f data-act="gh-token-page" data-fkey="gh:tpage">打开令牌页</button>') +
-      '</div></div>' +
-      '<div class="sectlabel">翻译</div>' +
-      '<div class="setting-card"><div class="txt">' + esc(mtText()) + '</div><div class="actcol">' + mtBtnHtml() + '</div></div>' +
-      '<div class="sectlabel">关于</div>' +
-      '<div class="setting-card col"><div class="txt">' +
-      '<b>StarScout TV ' + esc(curVersion()) + '</b>（独立包名 com.starscout.tv，可与手机版共存）<br>' +
-      '安装走系统安装器，首次需在「设置 → 应用 → 特殊权限 → 安装未知应用」里允许本应用。<br>' +
-      '遥控器：方向键移动焦点，OK 确认，返回键逐级退出。' +
-      (u.state === 'error' ? '<div class="upd-err">上次检查失败：' + esc(u.msg || '网络不通') + '</div>' : '') +
-      '</div><div class="actcol">' + updBtnHtml() +
-      '<button class="btn" data-f data-act="gh" data-full="sudq666/StarScout" data-fkey="gh">打开项目主页</button>' +
-      '</div></div>' +
-      '</div>';
+      '<button class="chip' + (settings.list ? ' on' : '') + '" data-f data-act="layout" data-value="list" data-fkey="layout:list">列表</button>';
+
+    var proxyChips =
+      '<button class="chip' + (n.on && n.url ? ' on' : '') + '" data-f data-act="proxy-toggle" data-fkey="proxy:on">' +
+      (n.on && n.url ? '代理已开' : '代理关着') + '</button>' +
+      '<button class="chip" data-f data-act="proxy-edit" data-fkey="proxy:edit">' + (n.url ? '改地址' : '填地址') + '</button>' +
+      '<button class="chip" data-f data-act="proxy-test" data-fkey="proxy:test">测一下</button>';
+
+    var ghBody = ghToken()
+      ? '<div class="sc-line"><span class="k">账号</span><span class="v on">@' + esc((ghProfile() || {}).login || 'GitHub') + '</span></div>' +
+        '<div class="sc-hint">令牌只存这台电视本地，只发往 api.github.com。</div>' +
+        chipRow('<button class="chip" data-f data-act="gh-logout" data-fkey="gh:logout">退出登录</button>')
+      : '<div class="sc-line"><span class="k">状态</span><span class="v">未登录（匿名搜得少一点）</span></div>' +
+        '<div class="sc-hint">登录后在线搜索走你的账号额度，界面不显示剩余次数。</div>' +
+        chipRow('<button class="chip on" data-f data-act="gh-login" data-fkey="gh:login">用手机输入令牌登录</button>' +
+          '<button class="chip" data-f data-act="gh-token-page" data-fkey="gh:tpage">打开令牌页</button>');
+
+    box.innerHTML = '<div class="settings-fit"><div class="setgrid">' +
+      setCard(1, 1, '外观', '主题 · 布局',
+        '<div class="sc-row"><span class="k">主题</span>' + themeChips + '</div>' +
+        '<div class="sc-row"><span class="k">布局</span>' + layoutChips + '</div>') +
+
+      setCard(1, 2, '主题色与背景', '色点 · 底图 · 透明度',
+        '<div class="sc-row"><span class="k">主题色</span>' + accentHtmlInner() + '</div>' +
+        '<div class="sc-row"><span class="k">背景图</span>' + bgChipsHtml() + '</div>' +
+        (state.bgUrl ? '<div class="sc-row"><span class="k">透明度</span>' + bgOpHtml() + '</div>' : '')) +
+
+      setCard(2, 1, '网络与代理', '应用内代理 · 只影响本应用',
+        '<div class="sc-line"><span class="k">代理</span><span class="v' + (n.on && n.url ? ' on' : '') + '">' + esc(proxyText()) + '</span></div>' +
+        '<div class="sc-hint">支持 http:// 与 socks5://。开了之后取包、索引、搜索都从这个出口走，不改系统代理。</div>' +
+        chipRow(proxyChips)) +
+
+      setCard(2, 2, 'GitHub 账号', '搜索额度靠它', ghBody) +
+
+      setCard(3, 1, '离线翻译', '设备端英译中',
+        '<div class="sc-line"><span class="k">状态</span><span class="v' + (mtReady() ? ' on' : '') + '">' + esc(mtShortText()) + '</span></div>' +
+        '<div class="sc-hint">约 154MB，装好后简介先在本机翻；建议接网线或 WiFi 再下。</div>' +
+        chipRow(mtBtnHtml())) +
+
+      setCard(3, 2, '索引', '缓存 · 每天更新',
+        '<div class="sc-line"><span class="k">可装</span><span class="v"><b>' + state.items.length + '</b> 个 · TV 可装 ' + counts().tv + ' · 待核验 ' + counts().guess + ' · 安卓包 ' + counts().android + '</span></div>' +
+        '<div class="sc-line"><span class="k">来源</span><span class="v">' + esc(state.indexFrom || '—') + '　' + esc(state.indexAt || '—') + '</span></div>' +
+        '<div class="sc-hint">启动先用本地缓存，再自动拉云端最新；条目都过过 APK 核验。</div>' +
+        chipRow('<button class="chip" data-f data-act="reload" data-fkey="reload">重新拉取索引</button>')) +
+
+      setCard(4, 1, '关于', '版本 · 更新',
+        '<div class="sc-line"><span class="k">版本</span><span class="v"><b>StarScout TV ' + esc(curVersion()) + '</b> · 可与手机版共存</span></div>' +
+        '<div class="sc-hint">安装走系统安装器，首次要在系统里允许本应用安装未知应用。' +
+        (u.state === 'error' ? '<br><span class="err">上次检查失败：' + esc(u.msg || '网络不通') + '</span>' : '') + '</div>' +
+        chipRow(updBtnHtml() + '<button class="chip" data-f data-act="gh" data-full="sudq666/StarScout" data-fkey="gh">项目主页</button>')) +
+
+      setCard(4, 2, '排障', '体检 · 现场',
+        '<div class="sc-line"><span class="k">网络</span><span class="v">' +
+          (state.probe && state.probe.length
+            ? (state.probe.filter(function (r) { return r && r.ok; }).length + ' 通 · ' +
+               (state.probe.length - state.probe.filter(function (r) { return r && r.ok; }).length) + ' 不通')
+            : '没测过') + '</span></div>' +
+        (state.probe && state.probe.length
+          ? '<div class="sc-hint">通路明细点「看结果」，不通的那条会写清楚卡在哪一步。</div>'
+          : '<div class="sc-hint">装不上、索引拉不动时，先测一遍看是哪条通路不通。</div>') +
+        chipRow('<button class="chip' + (state.probing ? '' : ' on') + '" data-f data-act="probe" data-fkey="probe">' +
+          (state.probing ? '检测中…' : '网络体检') + '</button>' +
+          (state.probe && state.probe.length
+            ? '<button class="chip" data-f data-act="probe-view" data-fkey="probe:view">看结果</button>' : '') +
+          '<button class="chip" data-f data-act="crashlog" data-fkey="crash">看崩溃记录</button>')) +
+      '</div></div>';
     restoreFocus();
     fitSettings();
   }
@@ -1211,11 +1324,22 @@
     if (MT_STATE.state === 'unsupported') return '这台设备的 CPU 不支持设备端翻译（缺 NEON），只能走在线。';
     return '装一次离线包（约 154MB），以后断网也能把英文简介译成中文；不装就只能走在线接口，国内经常连不上。';
   }
+  /** 设置卡片里的一行短状态：卡片窄，长句放不下 */
+  function mtShortText() {
+    if (MT_STATE.state === 'installed') return '已就绪（设备端）';
+    if (MT_STATE.downloading) {
+      var pct = Math.round(MT_STATE.pct || 0);
+      var done = MT_STATE.done > 0 ? ' · ' + fmtSize(MT_STATE.done) : '';
+      return '下载中 ' + pct + '%' + done;
+    }
+    if (MT_STATE.state === 'unsupported') return '本机 CPU 不支持，只能走在线';
+    return '未安装（约 154MB）';
+  }
   function mtBtnHtml() {
-    if (MT_STATE.state === 'installed') return '<button class="btn" data-f data-act="mtcheck" data-fkey="mt">已启用（设备端）</button>';
-    if (MT_STATE.downloading) return '<button class="btn danger" data-f data-act="mtcancel" data-fkey="mt">取消下载</button>';
-    if (MT_STATE.state === 'unsupported') return '<button class="btn" data-f data-act="mtcheck" data-fkey="mt">不支持</button>';
-    return '<button class="btn primary" data-f data-act="mtprepare" data-fkey="mt">下载离线包</button>';
+    if (MT_STATE.state === 'installed') return '<button class="chip" data-f data-act="mtcheck" data-fkey="mt">已启用（设备端）</button>';
+    if (MT_STATE.downloading) return '<button class="chip" data-f data-act="mtcancel" data-fkey="mt">取消下载</button>';
+    if (MT_STATE.state === 'unsupported') return '<button class="chip" data-f data-act="mtcheck" data-fkey="mt">不支持</button>';
+    return '<button class="chip on" data-f data-act="mtprepare" data-fkey="mt">下载离线包</button>';
   }
 
   function translateText(text) {
@@ -1474,6 +1598,61 @@
     if (overlayOpen()) closeOverlay();
   }
 
+  // ── 代理地址：借手机扫码输入（电视上没有好用的键盘）──────────────────────────
+  function openProxyInput() {
+    state.ghErr = ''; state.ghBusy = false;
+    var res = shell('input_start', { mode: 'proxy' });
+    if (!res || !res.ok) {
+      state.ghErr = (res && res.error) || '局域网服务没能启动（可能是盒子还没连上路由器）';
+      renderProxyPanel(null);
+      return;
+    }
+    state.ghUrl = res.url;
+    var qr = shell('qr', { text: res.url, size: 480 });
+    if (!qr || !qr.ok) {
+      state.ghErr = (qr && qr.error) || '二维码生成失败';
+      renderProxyPanel(null);
+      return;
+    }
+    renderProxyPanel(qr.data);
+    stopGhPoll();
+    state.ghTimer = setInterval(function () {
+      var got = shell('input_poll');
+      if (!got || !got.ok || !got.text) return;
+      var addr = String(got.text).trim();
+      if (!addr) return;
+      var r = netSet(true, addr);
+      if (!r || !r.ok) {
+        state.ghErr = (r && r.error) || '地址不对，示例 http://192.168.1.2:7890';
+        renderProxyPanel(state.ghQr);
+        return;
+      }
+      stopGh();
+      state.focusKey = 'proxy:on';
+      render();
+      toast('代理已开：' + net().url, 4200);
+    }, 1500);
+  }
+
+  function renderProxyPanel(dataUrl) {
+    state.ghQr = dataUrl || null;
+    var body;
+    if (dataUrl) {
+      body = '<img src="' + esc(dataUrl) + '" alt="手机输入代理地址">' +
+        '<div class="qtx"><b>用手机扫码，填代理地址</b>' +
+        '① 手机扫这个码<br>② 输入形如 <b>http://192.168.1.2:7890</b> 或 <b>socks5://192.168.1.2:7891</b><br>③ 点「发送到电视」后自动开启' +
+        (state.ghErr ? '<div class="err">' + esc(state.ghErr) + '</div>' : '') +
+        '<div class="url">' + esc(state.ghUrl) + '</div>' +
+        '只影响本应用取包/搜索走哪条路，不改系统代理。' +
+        '<div style="margin-top:14px"><button class="chip" data-f data-act="gh-stop" data-fkey="gh:stop">关闭</button></div></div>';
+    } else {
+      body = '<div class="qtx"><b>扫码输入暂时用不了</b><div class="err">' + esc(state.ghErr || '局域网不通') + '</div>' +
+        '等电视连上路由器再试。' +
+        '<div style="margin-top:14px"><button class="chip" data-f data-act="gh-stop" data-fkey="gh:stop">知道了</button></div></div>';
+    }
+    openOverlay('<div class="sheet qr-panel" data-domain="overlay">' + body + '</div>', '#overlay .chip');
+  }
+
   // ── 安装 ────────────────────────────────────────────────────────────────
   // 和手机版同一条路子：页面里 fetch 直连接口 → 官方镜像依次重试（索引就是这条路，实测能通）；
   // 都不行再交给原生（Java）走网页解析兜底，两条腿任何一条通就能装上。
@@ -1723,14 +1902,29 @@
   function updState() { return state.upd || { state: 'idle' }; }
 
   // ── 网络体检 ────────────────────────────────────────────────────────────
-  function probeHtml() {
-    return '<div class="probe">' + state.probe.map(function (r) {
+  function probeRowsHtml() {
+    if (!state.probe || !state.probe.length) return '';
+    return state.probe.map(function (r) {
       var ok = r && r.ok;
       var right = ok ? ('通 ' + r.code + ' · ' + Math.round((r.ms || 0) / 100) / 10 + 's')
         : (r && r.code ? ('失败 ' + r.code) : ('不通' + (r && r.note ? '：' + r.note : '')));
       return '<div class="probe-row' + (ok ? ' ok' : ' bad') + '"><span class="pn">' + esc(r.name) + '</span>' +
         '<span class="pv">' + esc(right) + '</span></div>';
-    }).join('') + '</div>';
+    }).join('');
+  }
+  function probeHtml() {
+    return '<div class="probe">' + probeRowsHtml() + '</div>';
+  }
+  // 体检结果单独开层看：通路多、行会长，塞回卡片里会把整页顶出屏幕
+  function openProbeSheet() {
+    if (!state.probe || !state.probe.length) return;
+    var okN = state.probe.filter(function (r) { return r && r.ok; }).length;
+    var badN = state.probe.length - okN;
+    openOverlay('<div class="sheet crash-panel" data-domain="overlay">' +
+      '<div class="probe-sum">' + okN + ' 通 · ' + badN + ' 不通</div>' +
+      probeHtml() +
+      '<div class="crash-foot"><button class="chip" data-f data-act="close" data-fkey="probe:close">关闭</button></div></div>',
+      '#overlay .chip');
   }
   function runProbe() {
     state.probing = true;
@@ -1901,12 +2095,99 @@
     return true;
   }
 
+  /**
+   * 设置页专用导航：八张卡排成两列四行，按「卡」而不是按屏幕坐标走。
+   * - 卡内：左右按 DOM 顺序挪，上下按卡内行跳；
+   * - 卡的边界：左列最左再按左 → 回左栏当前项；右列最左 → 左列同一行那张卡；
+   *   左列最右 → 右列同一行那张卡；
+   * - 卡片上下越界 → 同列上一张/下一张卡。
+   * 这样遥控器每一下都落在有实心边框的控件上，不会「不知道焦点跑哪去了」。
+   */
+  function settingsMove(dir) {
+    var cur = $('.focused');
+    if (!cur || !cur.closest) return false;
+    var card = cur.closest('.setcard');
+    if (!card) return false;
+    var inCard = $$('[data-f]', card).filter(isVisible);
+    if (inCard.indexOf(cur) < 0) { if (inCard.length) focusEl(inCard[0]); return true; }
+    var rows = rowsOf(inCard);
+    var ri = -1, ci = -1;
+    rows.forEach(function (r, i) {
+      var j = r.items.indexOf(cur);
+      if (j >= 0) { ri = i; ci = j; }
+    });
+    if (ri < 0) { focusEl(inCard[0]); return true; }
+
+    if (dir === 'left' || dir === 'right') {
+      var nj = ci + (dir === 'left' ? -1 : 1);
+      if (nj >= 0 && nj < rows[ri].items.length) { focusEl(rows[ri].items[nj]); return true; }
+      // 卡内这一行到边界：跨到同一行里的另一张卡
+      var cards = $$('.setcard', $('#content')).filter(function (c) {
+        return $$('[data-f]', c).filter(isVisible).length > 0;
+      });
+      var me = cards.indexOf(card);
+      var colOf = function (c) { return Number(c.dataset.scol) || 1; };
+      var rowOf = function (c) { return Number(c.dataset.srow) || 1; };
+      var target = null;
+      if (dir === 'right') {
+        for (var i = me + 1; i < cards.length; i++) {
+          if (rowOf(cards[i]) === rowOf(card) && colOf(cards[i]) > colOf(card)) { target = cards[i]; break; }
+        }
+      } else {
+        for (var k = me - 1; k >= 0; k--) {
+          if (rowOf(cards[k]) === rowOf(card) && colOf(cards[k]) < colOf(card)) { target = cards[k]; break; }
+        }
+        // 左列最左再按左：直接回左栏当前高亮项，不经过顶栏
+        if (!target && colOf(card) === 1) {
+          var rail = $('#nav .nav-item.active') || $('#nav .nav-item');
+          if (rail && isVisible(rail)) { focusEl(rail); return true; }
+          var railAny = inDomain(focusPool(), 'rail');
+          if (railAny.length) { focusEl(nearestByY(railAny, cur)); return true; }
+          return true;
+        }
+      }
+      if (target) {
+        var tItems = rowsOf($$('[data-f]', target).filter(isVisible));
+        var pick = tItems[Math.min(ri, tItems.length - 1)];
+        if (pick && pick.items.length) { focusEl(nearestByX(pick.items, cur)); return true; }
+      }
+      return true;
+    }
+
+    var nextRow = rows[ri + (dir === 'up' ? -1 : 1)];
+    if (nextRow) { focusEl(nearestByX(nextRow.items, cur)); return true; }
+
+    // 卡内上下越界：同列上一张/下一张卡
+    var all = $$('.setcard', $('#content')).filter(function (c) {
+      return $$('[data-f]', c).filter(isVisible).length > 0;
+    });
+    var myCol = Number(card.dataset.scol) || 1;
+    var myRow = Number(card.dataset.srow) || 1;
+    var best = null, bestGap = Infinity;
+    all.forEach(function (c) {
+      if ((Number(c.dataset.scol) || 1) !== myCol) return;
+      var r = Number(c.dataset.srow) || 1;
+      var gap = dir === 'down' ? r - myRow : myRow - r;
+      if (gap > 0 && gap < bestGap) { bestGap = gap; best = c; }
+    });
+    if (best) {
+      var br = rowsOf($$('[data-f]', best).filter(isVisible));
+      var targetRow = dir === 'down' ? br[0] : br[br.length - 1];
+      if (targetRow && targetRow.items.length) { focusEl(nearestByX(targetRow.items, cur)); return true; }
+    }
+    return true;
+  }
+
   function move(dir) {
     state.moved = true;
     var pool = focusPool();
     if (!pool.length) return;
     var cur = $('.focused');
     if (!cur || pool.indexOf(cur) < 0) { focusEl(pool[0]); return; }
+    // 设置页：走专用卡片导航（卡内换行、跨卡换列、最左回左栏）
+    if (state.view === 'settings' && cur.closest && cur.closest('.setcard')) {
+      if (settingsMove(dir)) return;
+    }
     if (cur.classList && cur.classList.contains('key')) { if (keyboardMove(cur, dir)) return; }
     // 输入框里：左右键移动文字光标，方便改中间的字（不是挪焦点）
     if (cur.dataset && cur.dataset.fkey === 's:box' && (dir === 'left' || dir === 'right')) {
@@ -2038,8 +2319,11 @@
       var sb = $('[data-fkey="s:box"]');
       if (sb) { focusEl(sb); return; }
     }
-    // 设置页：焦点直接落在最上面一行，之后逐行往下；其余页保持停在当前导航项
+    // 设置页：焦点直接落在第一张卡的第一个控件上，方向键再一层层走；
+    // 这样进设置页不会出现「焦点停在顶栏、按左键不知道去哪」的情况
     if (view === 'settings') {
+      var firstCard = $('#content .setcard [data-f]');
+      if (firstCard && isVisible(firstCard)) { focusEl(firstCard); return; }
       var topFirst = inDomain(focusPool(), 'top')[0];
       if (topFirst) { focusEl(topFirst); return; }
     }
@@ -2149,6 +2433,33 @@
     if (act === 'reload') { state.ready = false; state.loading = true; state.error = ''; render(); loadIndex(); return; }
     if (act === 'checkupd') { checkSelfUpdate(); return; }
     if (act === 'probe') { runProbe(); return; }
+    if (act === 'probe-view') { openProbeSheet(); return; }
+    // 代理：开关、改地址（手机扫码输入）、测一下（复用网络体检）
+    if (act === 'proxy-toggle') {
+      var curNet = net();
+      if (!curNet.url) { toast('先点「填地址」把代理地址输进来'); openProxyInput(); return; }
+      var r0 = netSet(!curNet.on, curNet.url);
+      if (!r0 || !r0.ok) { toast('代理没生效：' + ((r0 && r0.error) || '地址不合法'), 4200); return; }
+      render();
+      toast(net().on ? '代理已开，取包/索引/搜索都走它' : '代理已关，回到直连');
+      return;
+    }
+    if (act === 'proxy-edit') { openProxyInput(); return; }
+    if (act === 'proxy-test') {
+      if (!proxyOn()) { toast('代理没开，测的是直连'); }
+      runProbe();
+      return;
+    }
+    if (act === 'crashlog') {
+      var logText = shell('crash_tail', { max: 4000 });
+      var body = (logText && logText.ok && logText.text)
+        ? '<pre class="crashlog">' + esc(String(logText.text)) + '</pre>'
+        : '<div class="qtx">还没有崩溃记录。真崩过的话这里会有现场（机型、内存、堆栈）。</div>';
+      openOverlay('<div class="sheet crash-panel" data-domain="overlay">' + body +
+        '<div class="crash-foot"><button class="chip" data-f data-act="close" data-fkey="crash:close">关闭</button></div></div>',
+        '#overlay .chip');
+      return;
+    }
     if (act === 'mtprepare') { mtPrepare(); render(); return; }
     if (act === 'mtcancel') { mtCancel(); render(); return; }
     if (act === 'mtcheck') { mtRefresh(); render(); toast(mtText(), 4200); return; }

@@ -164,7 +164,10 @@ final class ModelStore {
                     part.delete();
                     start = 0L;
                 }
-                cn = (HttpURLConnection) new URL(base + s.name).openConnection();
+                java.net.Proxy px = NetProxy.get(ctx);
+                cn = px != null
+                        ? (HttpURLConnection) new URL(base + s.name).openConnection(px)
+                        : (HttpURLConnection) new URL(base + s.name).openConnection();
                 cn.setConnectTimeout(20000);
                 cn.setReadTimeout(30000);
                 cn.setInstanceFollowRedirects(true);

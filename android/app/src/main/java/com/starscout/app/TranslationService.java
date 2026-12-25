@@ -152,7 +152,9 @@ final class TranslationService {
                 encoder = env.createSession(new File(modelDir, ENCODER).getAbsolutePath(), opts);
                 decoder = env.createSession(new File(modelDir, DECODER).getAbsolutePath(), opts);
                 File pastFile = new File(modelDir, DECODER_PAST);
-                if (pastFile.isFile() && pastFile.length() >= MIN_PAST_BYTES) {
+                // 盒子内存紧张时放弃「带 KV 缓存的第二个解码器」（它自己就要 100MB 上下）：
+                // 少一个 session 只是慢一点，多一个就可能是 OOM 闪退
+                if (pastFile.isFile() && pastFile.length() >= MIN_PAST_BYTES && !lowMemory()) {
                     try {
                         decoderPast = env.createSession(pastFile.getAbsolutePath(), opts);
                     } catch (Throwable t) {
@@ -174,6 +176,22 @@ final class TranslationService {
             ensureLoaded();
         } catch (Throwable ignored) {
         }
+    }
+
+    /** 剩余可用堆低于 220MB 就别再加载第二解码器了，宁可退回全序列重算。 */
+    private static boolean lowMemory() {
+        try {
+            Runtime rt = Runtime.getRuntime();
+            long free = rt.maxMemory() - (rt.totalMemory() - rt.freeMemory());
+            return free < 220L * 1024 * 1024;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    /** 模型是否已经加载进内存（页面拿来做「首次翻译要等一下」的提示）。 */
+    boolean loaded() {
+        return encoder != null && decoder != null && tokenizer != null && targetVocab != null;
     }
 
     String translate(String text) throws Exception {

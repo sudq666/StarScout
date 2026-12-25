@@ -3,10 +3,11 @@ package com.starscout.app;
 import android.app.Application;
 
 /**
- * 进程级单例：持有离线翻译服务。
+ * 进程级单例：持有离线翻译服务 + 崩溃日志。
  *
- * 模型不再打包，所以启动时只做两件事：把 1.4MB 的分词词表从 assets 释放到私有目录，
- * 以及——如果模型此前已下载过——后台预热 ONNX session（让第一次点「译为中文」不用等加载）。
+ * 1.1.0 起这里不再自动加载 ONNX：模型 3 个会话加起来 200MB+，盒子内存一紧，
+ * 启动时加载就是「打开应用/下完离线包就闪退」。现在只在后台释放 1.4MB 词表，
+ * 真正的模型加载推迟到用户第一次点「译为中文」，且整段在 try/catch 里，失败只报错不崩。
  */
 public class StarScoutApp extends Application {
 
@@ -15,15 +16,16 @@ public class StarScoutApp extends Application {
     @Override
     public void onCreate() {
         super.onCreate();
+        CrashLog.install(this);
         translation = new TranslationService(this);
         new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(() -> {
             new Thread(() -> {
                 try {
                     translation.prepare();
-                    if (translation.state() == TranslationService.State.INSTALLED) {
-                        translation.ensureLoadedIfPossible();
-                    }
-                } catch (Throwable ignored) {
+                    CrashLog.note(this, "mt state=" + translation.state()
+                            + " installed=" + translation.models().installedBytes());
+                } catch (Throwable t) {
+                    CrashLog.note(this, "mt prepare failed: " + t);
                 }
             }, "starscout-mt-prepare").start();
         }, 600);

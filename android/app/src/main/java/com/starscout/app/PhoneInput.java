@@ -132,7 +132,7 @@ public class PhoneInput {
             }
             String body = new String(buf, 0, read);
             String text = formValue(body, "text");
-            int cap = "gh".equals(mode) ? 400 : 80;
+            int cap = "gh".equals(mode) ? 400 : ("proxy".equals(mode) ? 120 : 80);
             if (text.length() > cap) text = text.substring(0, cap);
             if (!text.isEmpty()) pending = text;
             respond(out, "text/html; charset=utf-8", sentPage(escape("gh".equals(mode) ? "令牌" : text), mode));
@@ -191,6 +191,15 @@ public class PhoneInput {
                     + "spellcheck=\"false\" placeholder=\"ghp_… 或 github_pat_…\">"
                     + "<button type=\"submit\">发送到电视</button></form>");
         }
+        if ("proxy".equals(mode)) {
+            return page("<h1>StarScout · 应用内代理</h1>"
+                    + "<p>填代理地址，提交后电视端立刻开启。支持 http:// 与 socks5://，"
+                    + "例如 http://192.168.1.2:7890、socks5://192.168.1.2:7891。只影响本应用，不改系统代理。</p>"
+                    + "<form method=\"post\" action=\"/send\">"
+                    + "<input name=\"text\" maxlength=\"120\" autofocus autocomplete=\"off\" autocapitalize=\"off\" "
+                    + "spellcheck=\"false\" placeholder=\"http://192.168.1.2:7890\">"
+                    + "<button type=\"submit\">发送到电视</button></form>");
+        }
         return page("<h1>StarScout · 扫码输入</h1>"
                 + "<p>在这台手机上输入要搜索的内容，提交后电视端会自动填进搜索框。</p>"
                 + "<form method=\"post\" action=\"/send\">"
@@ -202,6 +211,10 @@ public class PhoneInput {
         if ("gh".equals(mode)) {
             return page("<h1>已发送</h1>"
                     + "<div class=\"ok\">电视端已收到令牌，正在校验账号。<br><br>回电视上看结果，本页可以关掉。</div>");
+        }
+        if ("proxy".equals(mode)) {
+            return page("<h1>已发送</h1>"
+                    + "<div class=\"ok\">电视端已收到代理地址，正在生效。<br><br>回电视上看设置页，本页可以关掉。</div>");
         }
         return page("<h1>已发送</h1>"
                 + "<div class=\"ok\">电视端已收到：「" + text + "」<br><br>可以继续输入下一个，"

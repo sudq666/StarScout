@@ -142,6 +142,22 @@ public class ShellBridge {
                     return ok();
                 case "pick_image":
                     return startPickImage(payload.optString("id", "bg"));
+                case "proxy_get":
+                    return proxyJson();
+                case "proxy_set":
+                    return proxySave(payload.optBoolean("on", false), payload.optString("url", ""));
+                case "http_get":
+                    return startHttpGet(payload.optString("id", ""), payload.optString("url", ""));
+                case "log":
+                    String note = payload.optString("msg", "");
+                    android.util.Log.i("StarScoutUI", note.length() > 400 ? note.substring(0, 400) : note);
+                    CrashLog.note(host, note);
+                    return ok();
+                case "crash_tail":
+                    JSONObject cl = new JSONObject();
+                    cl.put("ok", true);
+                    cl.put("text", CrashLog.tail(host, Math.max(500, Math.min(20000, payload.optInt("max", 4000)))));
+                    return cl.toString();
                 default:
                     return error("未知操作：" + verb);
             }
@@ -858,13 +874,75 @@ public class ShellBridge {
     }
 
     private HttpURLConnection open(String url) throws Exception {
-        HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+        HttpURLConnection c;
+        java.net.Proxy px = NetProxy.get(host);
+        if (px != null) c = (HttpURLConnection) new URL(url).openConnection(px);
+        else c = (HttpURLConnection) new URL(url).openConnection();
         c.setConnectTimeout(9000);
         c.setReadTimeout(12000);
         c.setInstanceFollowRedirects(true);
         c.setRequestProperty("User-Agent", "StarScout-TV/" + BuildConfig.VERSION_NAME);
         c.setRequestProperty("Accept", "application/json,text/html;q=0.9,*/*;q=0.8");
         return c;
+    }
+
+    // ── 应用内代理 ─────────────────────────────────────────────────────────────
+
+    private String proxyJson() {
+        JSONObject o = new JSONObject();
+        try {
+            o.put("ok", true);
+            o.put("on", NetProxy.enabled(host));
+            o.put("url", NetProxy.rawUrl(host));
+        } catch (Exception ignored) {
+        }
+        return o.toString();
+    }
+
+    private String proxySave(boolean on, String url) {
+        String norm = url == null ? "" : url.trim();
+        if (!norm.isEmpty()) {
+            String fixed = NetProxy.normalize(norm);
+            if (fixed == null) return error("代理地址要写成 http://主机:端口 或 socks5://主机:端口");
+            norm = fixed;
+        }
+        if (!NetProxy.save(host, on, norm)) return error("代理地址填得不对，示例 http://192.168.1.2:7890");
+        return proxyJson();
+    }
+
+    /**
+     * 页面侧带代理取数据：WebView 的 fetch 无法指定代理，开了代理之后重要请求走这里。
+     * 结果通过 http-result 事件回推（携带页面给的 id）。
+     */
+    private String startHttpGet(final String id, final String url) {
+        if (url == null || !url.startsWith("http")) return error("地址不对：" + url);
+        worker.execute(() -> {
+            boolean ok = false;
+            String body = "", err = "";
+            long t0 = android.os.SystemClock.elapsedRealtime();
+            try {
+                HttpURLConnection c = open(url);
+                int code = c.getResponseCode();
+                if (code != HttpURLConnection.HTTP_OK) throw new IllegalStateException("HTTP " + code);
+                body = readAll(c);
+                ok = true;
+            } catch (Throwable t) {
+                err = t.getClass().getSimpleName() + ": " + t.getMessage();
+            }
+            android.util.Log.i("StarScoutNet", "http_get ms=" + (android.os.SystemClock.elapsedRealtime() - t0)
+                    + " ok=" + ok + " len=" + body.length() + " err=" + err);
+            try {
+                JSONObject p = new JSONObject();
+                p.put("type", "http-result");
+                p.put("id", id == null ? "" : id);
+                p.put("ok", ok);
+                p.put("body", body);
+                p.put("error", err);
+                emit(p.toString());
+            } catch (Exception ignored) {
+            }
+        });
+        return ok();
     }
 
     private static String readAll(HttpURLConnection c) throws Exception {
@@ -927,9 +1005,11 @@ public class ShellBridge {
             try {
                 ok = mtStore.downloadAll((done, total, file) -> pushMtProgress(done, total));
                 if (ok) {
+                    // 1.1.0：下完只释放词表，不在这里把 3 个 ONNX 全加载进内存。
+                    // 以前在下载线程里紧跟着 ensureLoaded，盒子内存一紧就是 SIGABRT 闪退；
+                    // 现在改成第一次点「译为中文」时才在后台慢慢加载，失败也只是报警不崩。
                     translator.prepare();
                     translator.refreshState();
-                    translator.ensureLoadedIfPossible();
                 } else {
                     err = mtStore.lastError() == null ? "下载失败" : mtStore.lastError();
                 }

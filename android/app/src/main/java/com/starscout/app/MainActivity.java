@@ -2,7 +2,10 @@ package com.starscout.app;
 
 import android.annotation.SuppressLint;
 import android.content.ActivityNotFoundException;
+import android.content.BroadcastReceiver;
+import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.graphics.Color;
 import android.net.Uri;
 import android.os.Build;
@@ -50,10 +53,46 @@ public class MainActivity extends AppCompatActivity {
     private volatile boolean layerOpen = false;
     private volatile String currentView = "discover";
 
+    private static MainActivity CURRENT;
+    private BroadcastReceiver pkgReceiver;
+
+    /** 供 PkgResultReceiver 回来找当前页面；没有前台实例就丢掉结果。 */
+    static MainActivity current() {
+        return CURRENT;
+    }
+
+    void onUninstallStatus(String pkg, int status) {
+        if (shellBridge != null) shellBridge.onUninstallStatus(pkg, status);
+    }
+
+    /** 装/卸完自动刷新已装列表：不管是从本应用装的，还是用户在系统设置里卸的。 */
+    private void registerPackageWatcher() {
+        if (pkgReceiver != null) return;
+        pkgReceiver = new BroadcastReceiver() {
+            @Override
+            public void onReceive(Context context, Intent intent) {
+                String action = intent == null ? null : intent.getAction();
+                Uri data = intent == null ? null : intent.getData();
+                String pkg = data == null ? "" : data.getSchemeSpecificPart();
+                if (action == null || pkg.isEmpty()) return;
+                if (pkg.equals(getPackageName())) return;
+                boolean added = Intent.ACTION_PACKAGE_ADDED.equals(action);
+                if (shellBridge != null) shellBridge.onPackageChanged(pkg, added);
+            }
+        };
+        IntentFilter filter = new IntentFilter();
+        filter.addAction(Intent.ACTION_PACKAGE_ADDED);
+        filter.addAction(Intent.ACTION_PACKAGE_REMOVED);
+        filter.addAction(Intent.ACTION_PACKAGE_REPLACED);
+        filter.addDataScheme("package");
+        registerReceiver(pkgReceiver, filter);
+    }
+
     @SuppressLint({"SetJavaScriptEnabled", "AddJavascriptInterface"})
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        CURRENT = this;
 
         WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
         getWindow().setStatusBarColor(Color.TRANSPARENT);
@@ -68,14 +107,24 @@ public class MainActivity extends AppCompatActivity {
         buildAssetLoader();
         buildWebView();
         applyInsets();
+        registerPackageWatcher();
         checkWebViewVersion();
 
-        webView.loadUrl(START_URL);
+        webView.loadUrl(startUrl());
 
         // 测速入口：am start ... --ez bench true
         if (getIntent() != null && getIntent().getBooleanExtra("bench", false)) {
             MtBench.run(((StarScoutApp) getApplication()).translation());
         }
+    }
+
+    /** TV 版走大屏页面，手机版保持原有首页；两边共用同一套原生桥接。 */
+    static String startUrl() {
+        if ("tv".equals(BuildConfig.FLAVOR)) {
+            // 带版本号：WebViewAssetLoader 走的是 https 缓存，不带 query 会一直吃旧页面
+            return "https://" + ASSET_DOMAIN + "/assets/tv/index.html?v=" + BuildConfig.VERSION_NAME;
+        }
+        return START_URL;
     }
 
     private void buildAssetLoader() {
@@ -111,8 +160,21 @@ public class MainActivity extends AppCompatActivity {
         s.setDisplayZoomControls(false);
         // 固定文本缩放，避免系统字号二次叠加破坏排版
         s.setTextZoom(100);
-        s.setLoadWithOverviewMode(false);
-        s.setUseWideViewPort(false);
+        // 固定 1920 宽的逻辑画布：不同电视的 density 千差万别（160/240/320 都有），
+        // 按 device-width 排会让同一份 UI 在不同机器上列数、字号全变样。
+        // 这里认 viewport meta 的 width=1920，整体等比缩放到屏幕宽，所有机器看到的是同一版式。
+        s.setLoadWithOverviewMode(true);
+        s.setUseWideViewPort(true);
+        // 逻辑画布固定 1920 宽（见 index.html viewport），按本机像素宽/密度算出百分比整体缩放，
+        // 这样 160/240/320dpi 的电视看到的是同一版式，只是清晰度不同。
+        {
+            android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
+            float dens = dm.density > 0 ? dm.density : 1f;
+            int pct = Math.round(100f * dm.widthPixels / (1920f * dens));
+            if (pct < 20) pct = 20;
+            if (pct > 200) pct = 200;
+            webView.setInitialScale(pct);
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             s.setForceDark(WebSettings.FORCE_DARK_OFF);
         }
@@ -307,17 +369,29 @@ public class MainActivity extends AppCompatActivity {
         });
     }
 
+    /**
+     * 返回键统一先交给页面判定（ss-back 事件），页面说处理了就到此为止；
+     * 页面表示没处理，再走原生兜底，避免出现「弹层关不掉」或「多退一层」。
+     */
     @Override
     public void onBackPressed() {
+        if (webView == null) {
+            super.onBackPressed();
+            return;
+        }
+        webView.evaluateJavascript(
+                "(function(){try{var ev=new CustomEvent('ss-back',{bubbles:true,cancelable:true});"
+                        + "document.dispatchEvent(ev);return ev.defaultPrevented?'1':'0';}catch(e){return '0';}})()",
+                value -> {
+                    if ("\"1\"".equals(value)) return;
+                    fallbackBack();
+                });
+    }
+
+    private void fallbackBack() {
         if (layerOpen) {
             webView.evaluateJavascript(
                     "document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))", null);
-            return;
-        }
-        if (currentView != null && !"discover".equals(currentView)) {
-            webView.evaluateJavascript(
-                    "(function(){var b=document.querySelector('[data-act=nav][data-nav=discover]');if(b)b.click();})()",
-                    null);
             return;
         }
         if (webView.canGoBack()) {
@@ -349,8 +423,23 @@ public class MainActivity extends AppCompatActivity {
     }
 
     @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        // 背景图选择器这类页面发起的结果先给 ShellBridge，其它继续走默认
+        if (shellBridge != null && shellBridge.onActivityResult(requestCode, resultCode, data)) return;
+        super.onActivityResult(requestCode, resultCode, data);
+    }
+
+    @Override
     protected void onDestroy() {
         super.onDestroy();
+        if (pkgReceiver != null) {
+            try {
+                unregisterReceiver(pkgReceiver);
+            } catch (Throwable ignored) {
+            }
+            pkgReceiver = null;
+        }
+        if (CURRENT == this) CURRENT = null;
         if (webView != null) {
             webView.loadUrl("about:blank");
             webView.destroy();
