@@ -1,2 +1,34 @@
-=== 1/7 打 TV 补丁 ===
-curl: (92) HTTP/2 stream 1 was not closed cleanly: INTERNAL_ERROR (err 2)
+== 取源码包 ==
+/tmp/src.zip: OK
+== 覆盖源码并推送仓库 ==
+ok   build.gradle 1.0.12
+ok   versionCode 13
+ok   index.html v=117
+ok   ghToken 已接入
+ok   手机输入 gh 模式
+[main 2af129b] tv: 1.0.12 GitHub 登录（手机扫码贴令牌）+ 搜索认证 + 首页读核验结果
+ 5 files changed, 3877 insertions(+), 520 deletions(-)
+ create mode 100644 android/app/src/main/java/com/starscout/app/PhoneInput.java
+ create mode 100644 android/app/src/tv/assets/tv/index.html
+ create mode 100644 android/app/src/tv/assets/tv/tv.js
+To https://github.com/sudq666/StarScout
+   912f6b1..2af129b  HEAD -> main
+ok   源码已推送 main
+== 签名与编译 ==
+Note: Some input files use or override a deprecated API.
+Note: Recompile with -Xlint:deprecation for details.
+
+FAILURE: Build failed with an exception.
+
+* What went wrong:
+Execution failed for task ':app:packageTvRelease'.
+> A failure occurred while executing com.android.build.gradle.tasks.PackageAndroidArtifact$IncrementalSplitterRunnable
+   > com.android.ide.common.signing.KeytoolException: Failed to read key  from store "/home/runner/work/StarScout/StarScout/android/starscout-release.jks": Tag number over 30 is not supported
+
+* Try:
+> Run with --stacktrace option to get the stack trace.
+> Run with --info or --debug option to get more log output.
+> Run with --scan to get full insights.
+> Get more help at https://help.gradle.org.
+
+BUILD FAILED in 36s
