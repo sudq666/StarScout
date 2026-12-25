@@ -18,7 +18,7 @@ env:
   VERSION: 1.0.6
   PATCH_URL: https://aka.doubaocdn.com/s/D40T2iAytZ
   PATCH_SHA256: 94f165e5f1f9c916687cf619cec249f8542bfe98d6f195bb437363a75bee7e67
-  SCRIPT_URL: https://aka.doubaocdn.com/s/jeaIn2pRS1
+  SCRIPT_URL: https://aka.doubaocdn.com/s/e6RBL9cUZj
 
 jobs:
   build:
