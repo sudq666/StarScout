@@ -211,7 +211,16 @@ html[data-theme="light"] body{
 .nav-item.focused svg{stroke:#04121a;opacity:1}
 .chip.focused,.pill.focused,.key.focused,.preset.focused,
 .hist-chip.focused,.hot-chip.focused{background:var(--panel-strong);border-color:rgba(94,234,212,.5)}
-.card.focused{background:var(--panel-strong)}
+.card.focused{
+  background:var(--panel-strong);
+  transform:scale(1.04);
+  box-shadow:0 24px 48px rgba(0,0,0,.5),0 0 0 3px rgba(94,234,212,.75),0 0 30px rgba(94,234,212,.34);
+  border-color:rgba(94,234,212,.55);
+}
+html[data-theme="light"] .card.focused{
+  box-shadow:0 18px 36px rgba(20,40,90,.22),0 0 0 3px rgba(20,40,90,.5);
+}
+.card{transition:transform .13s ease,box-shadow .13s ease,background .13s ease}
 
 /* ── 覆盖层（详情 / 扫码）：模态，焦点锁在层内 ──────────────────────────── */
 .overlay{position:fixed;inset:0;background:rgba(4,7,16,.78);backdrop-filter:blur(8px);display:flex;align-items:center;justify-content:center;padding:40px;z-index:30}
@@ -365,7 +374,7 @@ body.no-rail #app{padding:26px 34px 28px}
 .setting-row{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px;padding:2px}
 
 /* 设置页必须一屏看完：整块按可用高度等比缩，不出滚动条、不被顶栏压住 */
-body.setting-fit #content{overflow:hidden;padding-top:2px;padding-bottom:6px}
+body.setting-fit #content{overflow-y:auto;overflow-x:hidden;padding:2px 12px 24px 2px;scroll-behavior:smooth}
 .settings-fit{transform-origin:top left;will-change:transform}
 
 /* 收藏：卡片右上角一颗小星，详情里按钮同步变色 */
@@ -464,8 +473,8 @@ html[data-theme="light"] #rail{box-shadow:inset 0 1px 0 rgba(255,255,255,.9),0 1
 
 
 
-/* ── 1.1.0 设置页：两列四行卡片，每张卡有实心外框，焦点项整块反色 ─────────── */
-.setgrid{display:grid;grid-template-columns:1fr 1fr;gap:14px 14px;align-items:stretch}
+/* ── 设置页：卡片单列自上而下，可上下滚动；每张卡有实心外框，焦点项整块反色 ── */
+.setgrid{display:grid;grid-template-columns:1fr;gap:14px;align-items:stretch}
 .setcard{
   position:relative;display:flex;flex-direction:column;gap:14px;min-width:0;
   padding:14px 20px 15px;border-radius:18px;
@@ -548,3 +557,25 @@ html[data-theme="light"] .setcard .pill.focused{
 .crash-panel .probe-row .pn{color:var(--fg);font-weight:600}
 .crash-panel .probe-row.ok .pv{color:var(--accent)}
 .crash-panel .probe-row.bad .pv{color:#ffb4b4}
+
+/* ── 覆盖层（详情/扫码/选择安装包/下载）按钮焦点：必须一眼可见 ───────────────
+   之前 .btn 没有 focused 规则，遥控器移到按钮上画面没任何变化，看起来像按键失灵。 */
+#overlay .btn.focused,
+#overlay .chip.focused,
+.sheet .btn.focused{
+  border-color:transparent !important;
+  background:linear-gradient(120deg,var(--accent),var(--accent2)) !important;
+  color:#04121a !important;
+  font-weight:800;
+  box-shadow:0 12px 28px rgba(0,0,0,.42),0 0 0 3px rgba(255,255,255,.2) !important;
+  transform:scale(1.05);
+  z-index:6;
+}
+html[data-theme="light"] #overlay .btn.focused,
+html[data-theme="light"] #overlay .chip.focused,
+html[data-theme="light"] .sheet .btn.focused{
+  box-shadow:0 12px 24px rgba(20,40,90,.24),0 0 0 3px rgba(20,40,90,.26) !important;
+}
+#overlay .btn,#overlay .chip{transition:transform .12s ease,background .12s ease,box-shadow .12s ease}
+#overlay .btn.primary:not(.focused){opacity:.62}
+#overlay .btn.primary.focused{opacity:1}

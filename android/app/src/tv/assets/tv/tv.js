@@ -545,7 +545,7 @@
     (function next() {
       if (i >= urls.length) {
         state.loading = false;
-        if (!state.ready) state.error = '索引没取到，请检查盒子的网络（有线优先），或点设置里的「重新拉取索引」';
+        if (!state.ready) state.error = '索引没取到，请检查盒子的网络（有线优先），或点设置里的「重新同步索引」';
         render();
         return;
       }
@@ -747,7 +747,7 @@
     } else {
       html = '<div class="grid">' + shown.map(settings.list ? rowHtml : cardHtml).join('') + '</div>';
       if (list.length > shown.length) {
-        html += '<div class="more"><button class="btn" data-f data-act="more" data-fkey="more">再看 ' + Math.min(PAGE, list.length - shown.length) + ' 个（共 ' + list.length + '）</button></div>';
+        html += '<div class="more"><button class="btn" data-f data-act="more" data-fkey="more">显示更多（共 ' + list.length + ' 个）</button></div>';
       }
     }
     box.innerHTML = html;
@@ -812,7 +812,7 @@
     }).join('');
   }
 
-  // 背景图：内置几张随包底图 + 本机图片（系统有选择器时可用）
+  // 背景图：内置几张随包底图 + 本地图片（系统有选择器时可用）
   function bgChipsHtml() {
     var curId = BG_SRC[state.bgUrl] || '';
     var presets = BG_PRESETS.map(function (p) {
@@ -820,7 +820,7 @@
         '" data-fkey="bgp:' + p.id + '">' + p.label + '</button>';
     }).join('');
     return presets +
-      '<button class="chip" data-f data-act="pickbg" data-fkey="pickbg">' + (state.bgBusy ? '选择中…' : '本机图片') + '</button>' +
+      '<button class="chip" data-f data-act="pickbg" data-fkey="pickbg">' + (state.bgBusy ? '选择中…' : '本地图片') + '</button>' +
       (state.bgUrl ? '<button class="chip" data-f data-act="clearbg" data-fkey="clearbg">不用背景图</button>' : '');
   }
 
@@ -872,7 +872,7 @@
     '索引': '<svg viewBox="0 0 24 24"><ellipse cx="12" cy="6" rx="7.2" ry="2.9"/><path d="M4.8 6v6c0 1.6 3.2 2.9 7.2 2.9s7.2-1.3 7.2-2.9V6"/><path d="M4.8 12v6c0 1.6 3.2 2.9 7.2 2.9s7.2-1.3 7.2-2.9v-6"/></svg>',
     '关于': '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.6"/><path d="M12 11v5.6M12 7.6v.6"/></svg>',
     '存储与清理': '<svg viewBox="0 0 24 24"><rect x="3" y="4.6" width="18" height="6" rx="2"/><rect x="3" y="13.4" width="18" height="6" rx="2"/><path d="M7 7.6v.01M7 16.4v.01"/></svg>',
-    '关于与排障': '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.6"/><path d="M12 11v5.6M12 7.6v.6"/></svg>',
+    '关于与诊断': '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.6"/><path d="M12 11v5.6M12 7.6v.6"/></svg>',
     '排障': '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.1"/><path d="M12 2.6v2.6M12 18.8v2.6M2.6 12h2.6M18.8 12h2.6M5.2 5.2l1.9 1.9M16.9 16.9l1.9 1.9M18.8 5.2l-1.9 1.9M7.1 16.9l-1.9 1.9"/></svg>'
   };
 
@@ -887,7 +887,7 @@
 
   function proxyText() {
     var n = net();
-    if (!n.url) return '未设置（直连 GitHub 与镜像）';
+    if (!n.url) return '未配置（直连 GitHub 与镜像源）';
     if (!n.on) return '已填入但没开启：' + n.url;
     return '已开启：' + n.url;
   }
@@ -906,18 +906,18 @@
 
     var proxyChips =
       '<button class="chip' + (n.on && n.url ? ' on' : '') + '" data-f data-act="proxy-toggle" data-fkey="proxy:on">' +
-      (n.on && n.url ? '代理已开' : '代理关着') + '</button>' +
-      '<button class="chip" data-f data-act="proxy-edit" data-fkey="proxy:edit">' + (n.url ? '改地址' : '填地址') + '</button>' +
-      '<button class="chip" data-f data-act="proxy-test" data-fkey="proxy:test">测一下</button>';
+      (n.on && n.url ? '停用代理' : '启用代理') + '</button>' +
+      '<button class="chip" data-f data-act="proxy-edit" data-fkey="proxy:edit">' + (n.url ? '修改地址' : '设置地址') + '</button>' +
+      '<button class="chip" data-f data-act="proxy-test" data-fkey="proxy:test">连通性测试</button>';
 
     var ghBody = ghToken()
       ? '<div class="sc-line"><span class="k">账号</span><span class="v on">@' + esc((ghProfile() || {}).login || 'GitHub') + '</span></div>' +
         '<div class="sc-hint">令牌只存这台电视本地，只发往 api.github.com。</div>' +
         chipRow('<button class="chip" data-f data-act="gh-logout" data-fkey="gh:logout">退出登录</button>')
-      : '<div class="sc-line"><span class="k">状态</span><span class="v">未登录（匿名搜得少一点）</span></div>' +
+      : '<div class="sc-line"><span class="k">状态</span><span class="v">未登录（匿名模式额度较低）</span></div>' +
         '<div class="sc-hint">登录后在线搜索走你的账号额度，界面不显示剩余次数。</div>' +
-        chipRow('<button class="chip on" data-f data-act="gh-login" data-fkey="gh:login">用手机输入令牌登录</button>' +
-          '<button class="chip" data-f data-act="gh-token-page" data-fkey="gh:tpage">打开令牌页</button>');
+        chipRow('<button class="chip on" data-f data-act="gh-login" data-fkey="gh:login">使用手机录入令牌</button>' +
+          '<button class="chip" data-f data-act="gh-token-page" data-fkey="gh:tpage">打开令牌页面</button>');
 
     // 缓存/安装包占用：3 秒内复用上次结果，免得每按一次键就去遍历目录；清完手动刷新
     var nowMs = Date.now();
@@ -927,7 +927,7 @@
     }
     var cc = state.cache || {};
     function lastCleanText(ms) {
-      if (!ms) return '还没清过';
+      if (!ms) return '尚未清理';
       var d = new Date(ms);
       function p2(n) { return (n < 10 ? '0' : '') + n; }
       return (d.getMonth() + 1) + '-' + d.getDate() + ' ' + p2(d.getHours()) + ':' + p2(d.getMinutes());
@@ -940,14 +940,14 @@
         '" data-fkey="auto:' + d + '">' + label + '</button>';
     }
     var storeBody =
-      '<div class="sc-line"><span class="k">缓存</span><span class="v"><b>' + esc(cc.cacheText || '0 B') + '</b>' +
-        '<span class="sc-hint" style="display:block">临时 ' + esc(cc.tempText || '0 B') + ' · 网页 ' + esc(cc.webText || '0 B') + '</span></span></div>' +
-      '<div class="sc-line"><span class="k">安装包</span><span class="v"><b>' +
-        (Number(cc.apkCount || 0) > 0 ? esc(String(cc.apkCount)) + ' 个 · ' + esc(cc.apkText || '0 B') : '没有残留') + '</b>' +
-        '<span class="sc-hint" style="display:block">本体升级包与其它安装包残留。</span></span></div>' +
-      '<div class="sc-row"><span class="k">自动清</span>' + autoChip(0, '关闭') + autoChip(7, '每 7 天') + autoChip(30, '每 30 天') + '</div>' +
-      '<div class="sc-hint">清理缓存不动离线翻译包（' + esc(cc.modelText || '0 B') + '），也不动设置和收藏；安装包删了不影响已装的 App。</div>' +
-      '<div class="sc-hint">上次清理：' + esc(lastCleanText(Number(cc.lastClean || 0))) + '（网页缓存会随浏览再生，属正常）</div>' +
+      '<div class="sc-line"><span class="k">缓存占用</span><span class="v"><b>' + esc(cc.cacheText || '0 B') + '</b>' +
+        '<span class="sc-hint" style="display:block">临时文件 ' + esc(cc.tempText || '0 B') + ' · 网页缓存 ' + esc(cc.webText || '0 B') + '</span></span></div>' +
+      '<div class="sc-line"><span class="k">安装包残留</span><span class="v"><b>' +
+        (Number(cc.apkCount || 0) > 0 ? esc(String(cc.apkCount)) + ' 个 · ' + esc(cc.apkText || '0 B') : '无残留文件') + '</b>' +
+        '<span class="sc-hint" style="display:block">包含应用升级包与其他安装包文件。</span></span></div>' +
+      '<div class="sc-row"><span class="k">自动清理</span>' + autoChip(0, '关闭') + autoChip(7, '每 7 天') + autoChip(30, '每 30 天') + '</div>' +
+      '<div class="sc-hint">清理缓存不会删除离线语言包（' + esc(cc.modelText || '0 B') + '），也不影响设置与收藏；删除安装包不影响已安装的应用。</div>' +
+      '<div class="sc-hint">上次清理：' + esc(lastCleanText(Number(cc.lastClean || 0))) + '（网页缓存会随浏览重新生成，属正常现象）</div>' +
       chipRow(
         '<button class="chip' + (cacheBytesN > 0 ? ' on' : '') + '" data-f data-act="cache-clean" data-fkey="cache:clean">清理缓存</button>' +
         '<button class="chip' + (apkBytesN > 0 ? ' on' : '') + '" data-f data-act="apk-clean" data-fkey="apk:clean">删除安装包</button>');
@@ -957,32 +957,32 @@
         '<div class="sc-row"><span class="k">主题</span>' + themeChips + '</div>' +
         '<div class="sc-row"><span class="k">布局</span>' + layoutChips + '</div>') +
 
-      setCard(1, 2, '主题色与背景', '色点 · 底图 · 透明度',
+      setCard(1, 2, '主题色与背景', '主题色 · 背景图 · 透明度',
         '<div class="sc-row"><span class="k">主题色</span>' + accentHtmlInner() + '</div>' +
         '<div class="sc-row"><span class="k">背景图</span>' + bgChipsHtml() + '</div>' +
         (state.bgUrl ? '<div class="sc-row"><span class="k">透明度</span>' + bgOpHtml() + '</div>' : '')) +
 
-      setCard(2, 1, '网络与代理', '应用内代理 · 只影响本应用',
+      setCard(2, 1, '网络与代理', '应用内代理 · 仅对本应用生效',
         '<div class="sc-line"><span class="k">代理</span><span class="v' + (n.on && n.url ? ' on' : '') + '">' + esc(proxyText()) + '</span></div>' +
-        '<div class="sc-hint">支持 http:// 与 socks5://。开了之后取包、索引、搜索都从这个出口走，不改系统代理。</div>' +
+        '<div class="sc-hint">支持 HTTP 与 SOCKS5 代理。启用后，下载、索引与搜索请求均经此代理转发，不修改系统代理设置。</div>' +
         chipRow(proxyChips)) +
 
-      setCard(2, 2, 'GitHub 账号', '搜索额度靠它', ghBody) +
+      setCard(2, 2, 'GitHub 账号', '搜索额度', ghBody) +
 
       setCard(3, 1, '离线翻译', '设备端英译中',
         '<div class="sc-line"><span class="k">状态</span><span class="v' + (mtReady() ? ' on' : '') + '">' + esc(mtShortText()) + '</span></div>' +
-        '<div class="sc-hint">约 154MB，装好后简介先在本机翻；建议接网线或 WiFi 再下。</div>' +
+        '<div class="sc-hint">约 154 MB。安装后应用简介将优先在本地翻译；建议在 Wi-Fi 或以太网下下载。</div>' +
         chipRow(mtBtnHtml())) +
 
       setCard(3, 2, '索引', '缓存 · 每天更新',
         '<div class="sc-line"><span class="k">可装</span><span class="v"><b>' + state.items.length + '</b> 个 · TV 可装 ' + counts().tv + ' · 待核验 ' + counts().guess + ' · 安卓包 ' + counts().android + '</span></div>' +
         '<div class="sc-line"><span class="k">来源</span><span class="v">' + esc(state.indexFrom || '—') + '　' + esc(state.indexAt || '—') + '</span></div>' +
         '<div class="sc-hint">启动先用本地缓存，再自动拉云端最新；条目都过过 APK 核验。</div>' +
-        chipRow('<button class="chip" data-f data-act="reload" data-fkey="reload">重新拉取索引</button>')) +
+        chipRow('<button class="chip" data-f data-act="reload" data-fkey="reload">重新同步索引</button>')) +
 
-      setCard(4, 1, '存储与清理', '缓存 · 安装包 · 自动', storeBody) +
+      setCard(4, 1, '存储与清理', '缓存 · 安装包 · 自动清理', storeBody) +
 
-      setCard(4, 2, '关于与排障', '版本 · 更新 · 体检',
+      setCard(4, 2, '关于与诊断', '版本 · 更新 · 诊断',
         '<div class="sc-line"><span class="k">版本</span><span class="v"><b>StarScout TV ' + esc(curVersion()) + '</b> · 可与手机版共存</span></div>' +
         '<div class="sc-hint">安装走系统安装器，首次要在系统里允许本应用安装未知应用。' +
           (u.state === 'error' ? '<br><span class="err">上次检查失败：' + esc(u.msg || '网络不通') + '</span>' : '') +
@@ -992,31 +992,21 @@
             : '没测过，装不上、索引拉不动时先测一遍') + '</div>' +
         chipRow(updBtnHtml() + '<button class="chip" data-f data-act="gh" data-full="sudq666/StarScout" data-fkey="gh">项目主页</button>') +
         chipRow('<button class="chip' + (state.probing ? '' : ' on') + '" data-f data-act="probe" data-fkey="probe">' +
-          (state.probing ? '检测中…' : '网络体检') + '</button>' +
+          (state.probing ? '检测中…' : '网络诊断') + '</button>' +
           (state.probe && state.probe.length
-            ? '<button class="chip" data-f data-act="probe-view" data-fkey="probe:view">看结果</button>' : '') +
-          '<button class="chip" data-f data-act="crashlog" data-fkey="crash">看崩溃记录</button>')) +
+            ? '<button class="chip" data-f data-act="probe-view" data-fkey="probe:view">查看结果</button>' : '') +
+          '<button class="chip" data-f data-act="crashlog" data-fkey="crash">崩溃日志</button>')) +
       '</div></div>';
     restoreFocus();
     fitSettings();
   }
 
-  // 设置页整体压进一屏：内容高过可用高度就等比缩小，不出滚动条、顶部不被顶栏压住
+  // 设置页单列、内容高过可用高度就上下滚动：不做整页缩小（缩小会把字压小）
   function fitSettings() {
     var box = $('#content');
-    var wrap = box && box.querySelector('.settings-fit');
-    if (!box || !wrap) return;
-    wrap.style.transform = 'none';
-    wrap.style.width = '100%';
-    var avail = box.clientHeight - 8;
-    var natural = Math.max(wrap.scrollHeight || 0, Math.round(wrap.getBoundingClientRect().height));
-    if (natural <= 0 || avail <= 0) return;
-    var k = avail / natural;
-    if (k < 0.995) {
-      k = Math.max(0.55, k);
-      wrap.style.transform = 'scale(' + k.toFixed(4) + ')';
-      wrap.style.width = (100 / k).toFixed(3) + '%';
-    }
+    if (!box) return;
+    var wrap = box.querySelector('.settings-fit');
+    if (wrap) { wrap.style.transform = 'none'; wrap.style.width = '100%'; }
   }
 
   var HIST_KEY = 'ss_hist_v1';
@@ -1357,7 +1347,7 @@
   function mtCancel() {
     shell('mt_cancel');
     MT_STATE.downloading = false;
-    toast('已取消下载离线包');
+    toast('已取消下载离线语言包');
   }
   function mtText() {
     if (MT_STATE.state === 'installed') return '设备端离线翻译已就绪：简介先在本机翻，译不出来再走在线。';
@@ -1383,7 +1373,7 @@
     if (MT_STATE.state === 'installed') return '<button class="chip" data-f data-act="mtcheck" data-fkey="mt">已启用（设备端）</button>';
     if (MT_STATE.downloading) return '<button class="chip" data-f data-act="mtcancel" data-fkey="mt">取消下载</button>';
     if (MT_STATE.state === 'unsupported') return '<button class="chip" data-f data-act="mtcheck" data-fkey="mt">不支持</button>';
-    return '<button class="chip on" data-f data-act="mtprepare" data-fkey="mt">下载离线包</button>';
+    return '<button class="chip on" data-f data-act="mtprepare" data-fkey="mt">下载离线语言包</button>';
   }
 
   function translateText(text) {
@@ -1926,7 +1916,7 @@
     }).catch(function (e) {
       state.job = null;
       console.warn('[starscout] 取包失败', e && e.message);
-      dlFail('取安装包失败：' + shortReason(e), '去「设置 → 网络体检」看哪条通路不通');
+      dlFail('取安装包失败：' + shortReason(e), '去「设置 → 网络诊断」查看具体通路');
     });
   }
 
@@ -2139,99 +2129,12 @@
     return true;
   }
 
-  /**
-   * 设置页专用导航：八张卡排成两列四行，按「卡」而不是按屏幕坐标走。
-   * - 卡内：左右按 DOM 顺序挪，上下按卡内行跳；
-   * - 卡的边界：左列最左再按左 → 回左栏当前项；右列最左 → 左列同一行那张卡；
-   *   左列最右 → 右列同一行那张卡；
-   * - 卡片上下越界 → 同列上一张/下一张卡。
-   * 这样遥控器每一下都落在有实心边框的控件上，不会「不知道焦点跑哪去了」。
-   */
-  function settingsMove(dir) {
-    var cur = $('.focused');
-    if (!cur || !cur.closest) return false;
-    var card = cur.closest('.setcard');
-    if (!card) return false;
-    var inCard = $$('[data-f]', card).filter(isVisible);
-    if (inCard.indexOf(cur) < 0) { if (inCard.length) focusEl(inCard[0]); return true; }
-    var rows = rowsOf(inCard);
-    var ri = -1, ci = -1;
-    rows.forEach(function (r, i) {
-      var j = r.items.indexOf(cur);
-      if (j >= 0) { ri = i; ci = j; }
-    });
-    if (ri < 0) { focusEl(inCard[0]); return true; }
-
-    if (dir === 'left' || dir === 'right') {
-      var nj = ci + (dir === 'left' ? -1 : 1);
-      if (nj >= 0 && nj < rows[ri].items.length) { focusEl(rows[ri].items[nj]); return true; }
-      // 卡内这一行到边界：跨到同一行里的另一张卡
-      var cards = $$('.setcard', $('#content')).filter(function (c) {
-        return $$('[data-f]', c).filter(isVisible).length > 0;
-      });
-      var me = cards.indexOf(card);
-      var colOf = function (c) { return Number(c.dataset.scol) || 1; };
-      var rowOf = function (c) { return Number(c.dataset.srow) || 1; };
-      var target = null;
-      if (dir === 'right') {
-        for (var i = me + 1; i < cards.length; i++) {
-          if (rowOf(cards[i]) === rowOf(card) && colOf(cards[i]) > colOf(card)) { target = cards[i]; break; }
-        }
-      } else {
-        for (var k = me - 1; k >= 0; k--) {
-          if (rowOf(cards[k]) === rowOf(card) && colOf(cards[k]) < colOf(card)) { target = cards[k]; break; }
-        }
-        // 左列最左再按左：直接回左栏当前高亮项，不经过顶栏
-        if (!target && colOf(card) === 1) {
-          var rail = $('#nav .nav-item.active') || $('#nav .nav-item');
-          if (rail && isVisible(rail)) { focusEl(rail); return true; }
-          var railAny = inDomain(focusPool(), 'rail');
-          if (railAny.length) { focusEl(nearestByY(railAny, cur)); return true; }
-          return true;
-        }
-      }
-      if (target) {
-        var tItems = rowsOf($$('[data-f]', target).filter(isVisible));
-        var pick = tItems[Math.min(ri, tItems.length - 1)];
-        if (pick && pick.items.length) { focusEl(nearestByX(pick.items, cur)); return true; }
-      }
-      return true;
-    }
-
-    var nextRow = rows[ri + (dir === 'up' ? -1 : 1)];
-    if (nextRow) { focusEl(nearestByX(nextRow.items, cur)); return true; }
-
-    // 卡内上下越界：同列上一张/下一张卡
-    var all = $$('.setcard', $('#content')).filter(function (c) {
-      return $$('[data-f]', c).filter(isVisible).length > 0;
-    });
-    var myCol = Number(card.dataset.scol) || 1;
-    var myRow = Number(card.dataset.srow) || 1;
-    var best = null, bestGap = Infinity;
-    all.forEach(function (c) {
-      if ((Number(c.dataset.scol) || 1) !== myCol) return;
-      var r = Number(c.dataset.srow) || 1;
-      var gap = dir === 'down' ? r - myRow : myRow - r;
-      if (gap > 0 && gap < bestGap) { bestGap = gap; best = c; }
-    });
-    if (best) {
-      var br = rowsOf($$('[data-f]', best).filter(isVisible));
-      var targetRow = dir === 'down' ? br[0] : br[br.length - 1];
-      if (targetRow && targetRow.items.length) { focusEl(nearestByX(targetRow.items, cur)); return true; }
-    }
-    return true;
-  }
-
   function move(dir) {
     state.moved = true;
     var pool = focusPool();
     if (!pool.length) return;
     var cur = $('.focused');
     if (!cur || pool.indexOf(cur) < 0) { focusEl(pool[0]); return; }
-    // 设置页：走专用卡片导航（卡内换行、跨卡换列、最左回左栏）
-    if (state.view === 'settings' && cur.closest && cur.closest('.setcard')) {
-      if (settingsMove(dir)) return;
-    }
     if (cur.classList && cur.classList.contains('key')) { if (keyboardMove(cur, dir)) return; }
     // 输入框里：左右键移动文字光标，方便改中间的字（不是挪焦点）
     if (cur.dataset && cur.dataset.fkey === 's:box' && (dir === 'left' || dir === 'right')) {
@@ -2510,7 +2413,7 @@
     if (act === 'checkupd') { checkSelfUpdate(); return; }
     if (act === 'probe') { runProbe(); return; }
     if (act === 'probe-view') { openProbeSheet(); return; }
-    // 代理：开关、改地址（手机扫码输入）、测一下（复用网络体检）
+    // 代理：开关、改地址（手机扫码输入）、测一下（复用网络诊断）
     if (act === 'proxy-toggle') {
       var curNet = net();
       if (!curNet.url) { toast('先点「填地址」把代理地址输进来'); openProxyInput(); return; }
