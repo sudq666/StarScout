@@ -1,1 +1,1 @@
-tv 1.0.6 build 2 (cache-busted assets)
+tv 1.0.6 build 3 (stable signing)
