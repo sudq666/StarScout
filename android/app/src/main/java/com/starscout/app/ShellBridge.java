@@ -1,9 +1,15 @@
 package com.starscout.app;
 
+import android.app.Activity;
+import android.app.PendingIntent;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.util.Base64;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageInfo;
+import android.content.pm.PackageInstaller;
 import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Build;
@@ -18,14 +24,19 @@ import androidx.core.content.FileProvider;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.io.BufferedReader;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
+import java.io.InputStreamReader;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.net.URLDecoder;
 import java.security.MessageDigest;
 import java.util.List;
 import java.util.Locale;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -53,8 +64,22 @@ public class ShellBridge {
     private volatile boolean cancelled;
     private volatile long lastProgressAt = 0L;
 
+    /** 离线翻译：与手机版共用同一个 TranslationService / ModelStore，链路完全一致。 */
+    private static final long MT_BUDGET_MS = 20000L;
+    private final TranslationService translator;
+    private final ModelStore mtStore;
+    private final ExecutorService mtWorker = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "starscout-tv-mt");
+        t.setPriority(Thread.NORM_PRIORITY - 1);
+        return t;
+    });
+    private final AtomicBoolean mtPreparing = new AtomicBoolean(false);
+    private volatile long mtProgressAt = 0L;
+
     ShellBridge(MainActivity host) {
         this.host = host;
+        this.translator = ((StarScoutApp) host.getApplication()).translation();
+        this.mtStore = translator.models();
     }
 
     @JavascriptInterface
@@ -75,8 +100,28 @@ public class ShellBridge {
                 case "download":
                     startDownload(payload);
                     return ok();
+                case "resolve":
+                    startResolve(payload);
+                    return ok();
+                case "probe":
+                    startProbe();
+                    return ok();
                 case "install":
                     return install(payload.optString("path", ""), payload.optString("repo", ""));
+                case "input_start":
+                    return phoneInput().start(payload.optString("mode", "search"));
+                case "input_poll":
+                    return phoneInput().poll();
+                case "input_stop":
+                    return phoneInput().stop();
+                case "qr":
+                    return qrDataUrl(payload.optString("text", ""), payload.optInt("size", 480));
+                case "uninstall":
+                    return uninstall(payload.optString("pkg", ""));
+                case "launch":
+                    return launchApp(payload.optString("pkg", ""));
+                case "openurl":
+                    return openUrl(payload.optString("url", ""));
                 case "cancel":
                     cancelled = true;
                     HttpURLConnection c = connection;
@@ -84,6 +129,19 @@ public class ShellBridge {
                         try { c.disconnect(); } catch (Throwable ignored) { }
                     }
                     return ok();
+                case "mt_status":
+                    return mtStatusJson();
+                case "mt_prepare":
+                    startMtPrepare();
+                    return ok();
+                case "mt_cancel":
+                    mtStore.cancel();
+                    return ok();
+                case "mt_translate":
+                    startMtTranslate(payload.optString("id", ""), payload.optString("text", ""));
+                    return ok();
+                case "pick_image":
+                    return startPickImage(payload.optString("id", "bg"));
                 default:
                     return error("未知操作：" + verb);
             }
@@ -127,6 +185,8 @@ public class ShellBridge {
             o.put("sdk", Build.VERSION.SDK_INT);
             o.put("model", Build.MANUFACTURER + " " + Build.MODEL);
             o.put("page", "android");
+            o.put("vn", BuildConfig.VERSION_NAME);
+            o.put("pkg", host.getPackageName());
         } catch (Exception ignored) {
         }
         return o.toString();
@@ -187,6 +247,7 @@ public class ShellBridge {
         worker.execute(() -> {
             File out = null;
             try {
+                emitStage(repo, "准备下载 " + name + "…");
                 out = download(url, name, repo, sha, size);
             } catch (Throwable t) {
                 emit(event("error", repo, name, "下载失败：" + shortMessage(t)));
@@ -223,6 +284,30 @@ public class ShellBridge {
     }
 
     private File download(String url, String name, String repo, String sha, long expectedSize) throws Exception {
+        // 国内网络下直连 GitHub 常年只有十几 KB/s（45MB 的包要下 40 分钟），所以镜像优先，
+        // 直连只当最后一条兜底通道。
+        String[] candidates = new String[]{
+                "https://gh-proxy.com/" + url,
+                "https://ghproxy.net/" + url,
+                url
+        };
+        String[] labels = new String[]{"镜像 gh-proxy", "镜像 ghproxy.net", "直连 github"};
+        Throwable last = null;
+        for (int i = 0; i < candidates.length; i++) {
+            if (cancelled) throw new IllegalStateException("已取消");
+            emitStage(repo, "下载通道 " + (i + 1) + "/" + candidates.length + "：" + labels[i] + "…");
+            try {
+                return downloadOne(candidates[i], name, repo, sha, expectedSize);
+            } catch (Throwable t) {
+                last = t;
+                if (cancelled) throw new IllegalStateException("已取消");
+                emitStage(repo, labels[i] + " 失败：" + shortMessage(t));
+            }
+        }
+        throw last instanceof Exception ? (Exception) last : new Exception("下载失败");
+    }
+
+    private File downloadOne(String url, String name, String repo, String sha, long expectedSize) throws Exception {
         File dir = new File(host.getCacheDir(), "apk");
         if (!dir.exists() && !dir.mkdirs()) throw new IllegalStateException("无法创建缓存目录");
         File target = new File(dir, safeName(name));
@@ -241,6 +326,7 @@ public class ShellBridge {
         }
         long total = c.getContentLengthLong();
         if (total <= 0) total = expectedSize;
+        emitStage(repo, (total > 0 ? ("已连上 " + hostOf(url) + "，共 " + humanSize(total) + "，开始接收…") : ("已连上 " + hostOf(url) + "，开始接收…")));
         MessageDigest digest = MessageDigest.getInstance("SHA-256");
         long done = 0;
         byte[] buffer = new byte[64 * 1024];
@@ -273,6 +359,27 @@ public class ShellBridge {
         return target;
     }
 
+    /** 阶段上报：取包/下载到了哪一跳、卡在哪一步，页面据此显示「不是白等」。 */
+    private void emitStage(String repo, String text) {
+        JSONObject ev = new JSONObject();
+        try {
+            ev.put("type", "stage");
+            ev.put("repo", repo);
+            ev.put("message", text == null ? "" : text);
+        } catch (Exception ignored) {
+        }
+        emit(ev.toString());
+    }
+
+    private static String humanSize(long n) {
+        if (n <= 0) return "未知大小";
+        String[] u = new String[]{"B", "KB", "MB", "GB"};
+        double v = n;
+        int i = 0;
+        while (v >= 1024 && i < u.length - 1) { v /= 1024; i++; }
+        return (i == 0 ? String.valueOf((long) v) : String.format(Locale.US, v < 10 ? "%.1f" : "%.0f", v)) + " " + u[i];
+    }
+
     private void pushProgress(String repo, String name, long done, long total) {
         long now = System.currentTimeMillis();
         if (now - lastProgressAt < 260L) return;
@@ -291,6 +398,130 @@ public class ShellBridge {
     }
 
     // ── 安装 ────────────────────────────────────────────────────────────────────────────────
+    // ── 扫码输入 / 二维码 ──────────────────────────────────────────────────────────────────
+    private PhoneInput phoneInput;
+
+    private synchronized PhoneInput phoneInput() {
+        if (phoneInput == null) phoneInput = new PhoneInput();
+        return phoneInput;
+    }
+
+    /** 把任意文本渲染成二维码 PNG，直接给页面做 data URL（大屏端搜索用它让手机来打字）。 */
+    private String qrDataUrl(String text, int size) {
+        if (text == null || text.isEmpty()) return error("内容为空");
+        int px = Math.max(160, Math.min(720, size));
+        try {
+            java.util.Map<com.google.zxing.EncodeHintType, Object> hints = new java.util.HashMap<>();
+            hints.put(com.google.zxing.EncodeHintType.MARGIN, 1);
+            hints.put(com.google.zxing.EncodeHintType.CHARACTER_SET, "UTF-8");
+            com.google.zxing.common.BitMatrix matrix = new com.google.zxing.qrcode.QRCodeWriter()
+                    .encode(text, com.google.zxing.BarcodeFormat.QR_CODE, px, px, hints);
+            android.graphics.Bitmap bmp = android.graphics.Bitmap.createBitmap(px, px, android.graphics.Bitmap.Config.ARGB_8888);
+            int dark = 0xFF0B1020;
+            int light = 0xFFFFFFFF;
+            for (int y = 0; y < px; y++) {
+                for (int x = 0; x < px; x++) {
+                    bmp.setPixel(x, y, matrix.get(x, y) ? dark : light);
+                }
+            }
+            java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+            bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out);
+            String b64 = android.util.Base64.encodeToString(out.toByteArray(), android.util.Base64.NO_WRAP);
+            JSONObject o = new JSONObject();
+            o.put("ok", true);
+            o.put("data", "data:image/png;base64," + b64);
+            return o.toString();
+        } catch (Throwable t) {
+            return error("二维码生成失败：" + shortMessage(t));
+        }
+    }
+
+    // ── 卸载 / 启动 / 外部链接（大屏版需要，手机版也可复用） ──────────────────────────────
+    private String uninstall(String pkg) {
+        if (pkg == null || pkg.isEmpty()) return error("包名为空");
+        if (pkg.equals(host.getPackageName())) return error("不能卸载自己");
+
+        // 一律走系统卸载流程：拉起系统「要卸载此应用吗」确认框，用户确认后系统自己卸
+        try {
+            Intent i = new Intent(Intent.ACTION_DELETE, Uri.parse("package:" + pkg));
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            host.startActivity(i);
+            emit(pkgEvent("uninstall_req", pkg, "dialog"));
+            return ok();
+        } catch (Throwable ignored) {
+            // 有的系统不给 ACTION_DELETE，再试 PackageInstaller
+        }
+
+        // 兜底：PackageInstaller 官方卸载流程（同样会弹系统确认框，能拿到结果码）
+        try {
+            PackageInstaller pi = host.getPackageManager().getPackageInstaller();
+            Intent result = new Intent(PKG_STATUS_ACTION).setPackage(host.getPackageName());
+            result.putExtra("pkg", pkg);
+            int flags = PendingIntent.FLAG_UPDATE_CURRENT;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) flags |= PendingIntent.FLAG_MUTABLE;
+            PendingIntent cb = PendingIntent.getBroadcast(host, pkg.hashCode(), result, flags);
+            pi.uninstall(pkg, cb.getIntentSender());
+            emit(pkgEvent("uninstall_req", pkg, "pi"));
+            return ok();
+        } catch (Throwable t) {
+            return error("无法调起卸载：" + shortMessage(t));
+        }
+    }
+
+    static final String PKG_STATUS_ACTION = "com.starscout.app.PKG_STATUS";
+
+    /** 安装/卸载变化统一回推给页面：让已装列表、卡片「已装」角标自己变。 */
+    void onPackageChanged(String pkg, boolean added) {
+        emitPkgChange(added ? "installed_ok" : "uninstalled", pkg);
+    }
+
+    /** PackageInstaller 卸载结果回调（PkgResultReceiver 转进来）。 */
+    void onUninstallStatus(String pkg, int status) {
+        boolean okStatus = status == PackageInstaller.STATUS_SUCCESS;
+        emit(pkgEvent(okStatus ? "uninstalled" : "uninstall_fail", pkg, String.valueOf(status)));
+    }
+
+    /** 安装/卸载变化统一回推给页面：让已装列表、卡片「已装」角标自己变。 */
+    private void emitPkgChange(String type, String pkg) {
+        emit(pkgEvent(type, pkg, ""));
+    }
+
+    private static String pkgEvent(String type, String pkg, String via) {
+        JSONObject ev = new JSONObject();
+        try {
+            ev.put("type", type);
+            ev.put("pkg", pkg == null ? "" : pkg);
+            ev.put("via", via == null ? "" : via);
+        } catch (Exception ignored) {
+        }
+        return ev.toString();
+    }
+
+    private String launchApp(String pkg) {
+        if (pkg == null || pkg.isEmpty()) return error("包名为空");
+        try {
+            Intent i = host.getPackageManager().getLaunchIntentForPackage(pkg);
+            if (i == null) return error("该应用没有可启动的入口");
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            host.startActivity(i);
+            return ok();
+        } catch (Throwable t) {
+            return error("启动失败：" + shortMessage(t));
+        }
+    }
+
+    private String openUrl(String url) {
+        if (url == null || url.isEmpty()) return error("链接为空");
+        try {
+            Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            host.startActivity(i);
+            return ok();
+        } catch (Throwable t) {
+            return error("无法打开链接");
+        }
+    }
+
     private String install(String path, String repo) {
         if (path == null || path.isEmpty()) return error("安装包路径为空");
         File file = new File(path);
@@ -330,7 +561,550 @@ public class ShellBridge {
         return ok();
     }
 
+    // ── 找安装包（放在原生做：WebView 的 fetch 受 CORS 限制，且匿名 API 会被限流） ──────────
+    private static final String[] MIRROR_PREFIX = new String[]{"", "https://gh-proxy.com/", "https://ghproxy.net/"};
+    private static final Pattern HREF_ASSET = Pattern.compile("href=\"(/[^\"\\s]*?/releases/download/[^\"\\s]+)\"");
+    private static final Pattern TAG_IN_URL = Pattern.compile("/releases/(?:tag|download)/([^/?#]+)");
+
+    private void startResolve(JSONObject payload) {
+        final String repo = payload.optString("repo", "").trim();
+        final String tag = payload.optString("tag", "").trim();
+        final String tagPrefix = payload.optString("tagPrefix", "").trim();
+        if (repo.isEmpty() || repo.indexOf('/') < 0) {
+            emit(event("resolve_failed", repo, "", "项目名不完整"));
+            return;
+        }
+        worker.execute(() -> {
+            StringBuilder log = new StringBuilder();
+            int total = MIRROR_PREFIX.length * 2;
+            int step = 0;
+            for (String prefix : MIRROR_PREFIX) {
+                String who = prefix.isEmpty() ? "GitHub 接口" : "接口/" + hostOf(prefix);
+                step++;
+                emitStage(repo, "找包 " + step + "/" + total + "：" + who + "…");
+                try {
+                    JSONObject asset = resolveViaApi(repo, prefix, tag, tagPrefix);
+                    if (asset != null) { emitResolved(repo, asset, who); return; }
+                    log.append(who).append("：没有 APK；");
+                    emitStage(repo, who + "：没有 APK，换下一个…");
+                } catch (Throwable t) {
+                    log.append(who).append("：").append(shortMessage(t)).append("；");
+                    emitStage(repo, who + " 不通（" + shortMessage(t) + "），换下一个…");
+                }
+            }
+            for (String prefix : MIRROR_PREFIX) {
+                String who = prefix.isEmpty() ? "网页解析" : "网页/" + hostOf(prefix);
+                step++;
+                emitStage(repo, "找包 " + step + "/" + total + "：" + who + "…");
+                try {
+                    JSONObject asset = resolveViaHtml(repo, prefix, tag, tagPrefix);
+                    if (asset != null) { emitResolved(repo, asset, who); return; }
+                    log.append(who).append("：没有 APK；");
+                    emitStage(repo, who + "：没有 APK，换下一个…");
+                } catch (Throwable t) {
+                    log.append(who).append("：").append(shortMessage(t)).append("；");
+                    emitStage(repo, who + " 不通（" + shortMessage(t) + "），换下一个…");
+                }
+            }
+            emit(event("resolve_failed", repo, "", log.toString()));
+        });
+    }
+
+    /**
+     * 网络体检：把取包链路上每一跳都实测一遍，返回状态码与耗时。
+     * 电视上的问题经常是「某一条路径不通」，只有逐条测才知道该走哪条。
+     */
+    private void startProbe() {
+        worker.execute(() -> {
+            String[][] targets = new String[][]{
+                    {"GitHub 接口", "https://api.github.com/repos/sudq666/StarScout/releases?per_page=1"},
+                    {"接口/gh-proxy", "https://gh-proxy.com/https://api.github.com/repos/sudq666/StarScout/releases?per_page=1"},
+                    {"接口/ghproxy.net", "https://ghproxy.net/https://api.github.com/repos/sudq666/StarScout/releases?per_page=1"},
+                    {"网页 github.com", "https://github.com/sudq666/StarScout/releases/latest"},
+                    {"索引 raw", "https://raw.githubusercontent.com/sudq666/starscout-index/main/data/index.json"}
+            };
+            JSONArray out = new JSONArray();
+            for (String[] t : targets) {
+                JSONObject row = new JSONObject();
+                long start = System.currentTimeMillis();
+                try {
+                    row.put("name", t[0]);
+                    HttpURLConnection c = open(t[1]);
+                    c.setConnectTimeout(8000);
+                    c.setReadTimeout(10000);
+                    int code = c.getResponseCode();
+                    readSome(c, 2048);
+                    c.disconnect();
+                    row.put("code", code);
+                    row.put("ok", code >= 200 && code < 400);
+                } catch (Throwable e) {
+                    try {
+                        row.put("name", t[0]);
+                        row.put("code", 0);
+                        row.put("ok", false);
+                        row.put("note", shortMessage(e));
+                    } catch (Exception ignored) {
+                    }
+                }
+                try {
+                    row.put("ms", System.currentTimeMillis() - start);
+                } catch (Exception ignored) {
+                }
+                out.put(row);
+            }
+            emit(event("probed", "", "", out.toString()));
+        });
+    }
+
+    private static String readSome(HttpURLConnection c, int limit) {
+        try (InputStream in = c.getInputStream()) {
+            byte[] buf = new byte[limit];
+            int n = in.read(buf);
+            return n <= 0 ? "" : new String(buf, 0, n, "UTF-8");
+        } catch (Throwable t) {
+            return "";
+        }
+    }
+
+    private void emitResolved(String repo, JSONObject asset, String via) {
+        JSONObject ev = new JSONObject();
+        try {
+            ev.put("type", "resolved");
+            ev.put("repo", repo);
+            ev.put("name", asset.optString("name", "app.apk"));
+            ev.put("url", asset.optString("url", ""));
+            ev.put("size", asset.optLong("size", 0L));
+            ev.put("tag", asset.optString("tag", ""));
+            ev.put("via", via);
+            JSONArray list = asset.optJSONArray("assets");
+            ev.put("assets", list == null ? new JSONArray() : list);
+        } catch (Exception ignored) {
+        }
+        emit(ev.toString());
+    }
+
+    private static String hostOf(String prefix) {
+        String s = prefix.replace("https://", "").replace("http://", "");
+        return s.endsWith("/") ? s.substring(0, s.length() - 1) : s;
+    }
+
+    private JSONObject resolveViaApi(String repo, String prefix, String tag, String tagPrefix) throws Exception {
+        if ((tag == null || tag.isEmpty()) && tagPrefix != null && !tagPrefix.isEmpty()) {
+            String listUrl = prefix + "https://api.github.com/repos/" + repo + "/releases?per_page=40";
+            HttpURLConnection lc = open(listUrl);
+            JSONArray list;
+            try {
+                int code = lc.getResponseCode();
+                if (code != HttpURLConnection.HTTP_OK) throw new IllegalStateException("HTTP " + code);
+                list = new JSONArray(readAll(lc));
+            } finally {
+                lc.disconnect();
+            }
+            boolean matched = false;
+            for (int i = 0; i < list.length(); i++) {
+                JSONObject r = list.optJSONObject(i);
+                if (r == null) continue;
+                String tn = r.optString("tag_name", "");
+                if (!tn.startsWith(tagPrefix)) continue;
+                matched = true;
+                JSONObject best = pickBestApk(r.optJSONArray("assets"), tn);
+                if (best != null) return best;
+            }
+            if (matched) throw new IllegalStateException("该版本系列没有 APK");
+            throw new IllegalStateException("没有 " + tagPrefix + " 系列版本");
+        }
+        String url = (tag == null || tag.isEmpty())
+                ? prefix + "https://api.github.com/repos/" + repo + "/releases/latest"
+                : prefix + "https://api.github.com/repos/" + repo + "/releases/tags/" + tag;
+        HttpURLConnection c = open(url);
+        int code = c.getResponseCode();
+        if (code != HttpURLConnection.HTTP_OK) {
+            c.disconnect();
+            throw new IllegalStateException("HTTP " + code);
+        }
+        JSONObject rel;
+        try {
+            rel = new JSONObject(readAll(c));
+        } finally {
+            c.disconnect();
+        }
+        if (tag != null && !tag.isEmpty()) {
+            JSONObject r = rel.optJSONObject("release");
+            if (r != null) rel = r;
+        }
+        return pickBestApk(rel.optJSONArray("assets"), rel.optString("tag_name", ""));
+    }
+
+    private JSONObject pickBestApk(JSONArray assets, String tagName) throws Exception {
+        JSONObject best = null;
+        double bestScore = Double.NEGATIVE_INFINITY;
+        JSONArray all = new JSONArray();
+        if (assets != null) {
+            for (int i = 0; i < assets.length(); i++) {
+                JSONObject a = assets.optJSONObject(i);
+                if (a == null) continue;
+                String n = a.optString("name", "");
+                if (!n.toLowerCase(Locale.US).endsWith(".apk")) continue;
+                double s = scoreApk(n);
+                // 目录里把每个安装包都带上：同一版本常有 arm64 / armeabi / universal 好几个包，
+                // 该下哪个由用户在页面上自己定，默认只做推荐。
+                JSONObject row = new JSONObject();
+                row.put("name", n);
+                row.put("url", a.optString("browser_download_url", ""));
+                row.put("size", a.optLong("size", 0L));
+                all.put(row);
+                if (s > bestScore) { bestScore = s; best = a; }
+            }
+        }
+        if (best == null) return null;
+        JSONObject o = new JSONObject();
+        o.put("name", best.optString("name", "app.apk"));
+        o.put("url", best.optString("browser_download_url", ""));
+        o.put("size", best.optLong("size", 0L));
+        o.put("tag", tagName == null ? "" : tagName);
+        o.put("assets", all);
+        return o;
+    }
+
+    private JSONObject resolveViaHtml(String repo, String prefix, String wantedTag, String tagPrefix) throws Exception {
+        String tag = wantedTag == null ? "" : wantedTag.trim();
+        String body = null;
+        String finalUrl = "";
+        if (tag.isEmpty()) {
+            HttpURLConnection c = open(prefix + "https://github.com/" + repo + "/releases/latest");
+            int code = c.getResponseCode();
+            try {
+                body = readAll(c);
+                finalUrl = c.getURL().toString();
+            } finally {
+                c.disconnect();
+            }
+            if (code >= 400) throw new IllegalStateException("HTTP " + code);
+            Matcher m = TAG_IN_URL.matcher(finalUrl);
+            if (m.find()) tag = m.group(1);
+            if (tag.isEmpty()) {
+                Matcher m2 = Pattern.compile("/releases/tag/([^\"'/?#]+)").matcher(body);
+                if (m2.find()) tag = m2.group(1);
+            }
+        }
+        if (tagPrefix != null && !tagPrefix.isEmpty() && (body == null || !tag.startsWith(tagPrefix))) {
+            // 指定版本系列（例如 tv-v）：列表页里挑第一条符合前缀的 tag。
+            HttpURLConnection lc = open(prefix + "https://github.com/" + repo + "/releases");
+            String listHtml;
+            try {
+                if (lc.getResponseCode() >= 400) throw new IllegalStateException("版本列表 HTTP " + lc.getResponseCode());
+                listHtml = readAll(lc);
+            } finally {
+                lc.disconnect();
+            }
+            Matcher lm = Pattern.compile("/releases/tag/([^\"'/?#]+)").matcher(listHtml);
+            String found = "";
+            while (lm.find()) {
+                String t = lm.group(1);
+                if (t.startsWith(tagPrefix)) { found = t; break; }
+            }
+            if (found.isEmpty()) throw new IllegalStateException("页面上没有 " + tagPrefix + " 系列版本");
+            tag = found;
+        }
+        if (tag.isEmpty()) throw new IllegalStateException("找不到最新版本号（可能是镜像首页）");
+        HttpURLConnection c2 = open(prefix + "https://github.com/" + repo + "/releases/expanded_assets/" + tag);
+        String html;
+        try {
+            if (c2.getResponseCode() != HttpURLConnection.HTTP_OK) throw new IllegalStateException("资源列表 HTTP " + c2.getResponseCode());
+            html = readAll(c2);
+        } finally {
+            c2.disconnect();
+        }
+        Matcher am = HREF_ASSET.matcher(html);
+        String bestHref = null, bestName = null;
+        double bestScore = Double.NEGATIVE_INFINITY;
+        JSONArray all = new JSONArray();
+        String firstTag = tag;
+        while (am.find()) {
+            String href = am.group(1);
+            String name = URLDecoder.decode(href.substring(href.lastIndexOf('/') + 1), "UTF-8");
+            if (!name.toLowerCase(Locale.US).endsWith(".apk")) continue;
+            JSONObject row = new JSONObject();
+            row.put("name", name);
+            // 只回规范地址，镜像在下载阶段统一加，避免二次拼接
+            row.put("url", "https://github.com" + href);
+            row.put("size", 0L);
+            all.put(row);
+            double s = scoreApk(name);
+            if (s > bestScore) { bestScore = s; bestHref = href; bestName = name; }
+        }
+        if (bestHref == null) return null;
+        JSONObject o = new JSONObject();
+        o.put("name", bestName);
+        // 只回规范地址，镜像在下载阶段统一加，避免二次拼接
+        o.put("url", "https://github.com" + bestHref);
+        o.put("size", 0L);
+        o.put("tag", firstTag);
+        o.put("assets", all);
+        return o;
+    }
+
+    private static double scoreApk(String name) {
+        String n = name.toLowerCase(Locale.US);
+        String joined = Build.SUPPORTED_ABIS == null ? "arm64-v8a" : TextUtils.join(",", Build.SUPPORTED_ABIS).toLowerCase(Locale.US);
+        double s = 0;
+        if (joined.contains("arm64") && (n.contains("arm64") || n.contains("aarch64"))) s += 40;
+        if (joined.contains("armeabi") && (n.contains("armeabi") || n.contains("armv7"))) s += 30;
+        if (n.contains("universal")) s += 25;
+        if (n.contains("x86")) s -= 25;
+        if (n.contains("debug")) s -= 30;
+        if (n.contains("tv")) s += 3;
+        return s;
+    }
+
+    private HttpURLConnection open(String url) throws Exception {
+        HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+        c.setConnectTimeout(9000);
+        c.setReadTimeout(12000);
+        c.setInstanceFollowRedirects(true);
+        c.setRequestProperty("User-Agent", "StarScout-TV/" + BuildConfig.VERSION_NAME);
+        c.setRequestProperty("Accept", "application/json,text/html;q=0.9,*/*;q=0.8");
+        return c;
+    }
+
+    private static String readAll(HttpURLConnection c) throws Exception {
+        try (InputStream in = c.getInputStream();
+             BufferedReader r = new BufferedReader(new InputStreamReader(in, "UTF-8"))) {
+            StringBuilder sb = new StringBuilder(16384);
+            char[] buf = new char[8192];
+            int n;
+            while ((n = r.read(buf)) > 0) sb.append(buf, 0, n);
+            return sb.toString();
+        }
+    }
+
+    // ── 离线翻译（与手机版同一套：TranslationService + ModelStore） ──────────────────────────
+
+    /** 前端拿状态：installed=词表+三个 ONNX 都在，needs-download=还要下模型。 */
+    private String mtStatusJson() {
+        JSONObject o = new JSONObject();
+        try {
+            translator.refreshState();
+            o.put("ok", true);
+            o.put("state", mtStateName());
+            o.put("bytes", mtStore.installedBytes());
+            o.put("total", ModelStore.totalBytes());
+            o.put("error", mtStore.lastError() == null ? "" : mtStore.lastError());
+        } catch (Throwable t) {
+            try {
+                o.put("ok", false);
+                o.put("state", "unknown");
+                o.put("error", t.getClass().getSimpleName() + ": " + t.getMessage());
+            } catch (Exception ignored) { }
+        }
+        return o.toString();
+    }
+
+    private String mtStateName() {
+        switch (translator.state()) {
+            case INSTALLED:
+                return "installed";
+            case NEEDS_DOWNLOAD:
+                return "needs-download";
+            default:
+                return "unsupported";
+        }
+    }
+
+    /** 开始下载约 154MB 的 ONNX：进度通过 mt-state 事件回推，页面自己画百分比。 */
+    private void startMtPrepare() {
+        translator.refreshState();
+        if (translator.state() == TranslationService.State.INSTALLED) {
+            emitMtState(true, 100, mtStore.installedBytes(), ModelStore.totalBytes(), "");
+            return;
+        }
+        if (!mtPreparing.compareAndSet(false, true)) return;
+        emitMtState(true, 0, mtStore.installedBytes(), ModelStore.totalBytes(), "");
+        mtWorker.execute(() -> {
+            long t0 = android.os.SystemClock.elapsedRealtime();
+            boolean ok = false;
+            String err = "";
+            try {
+                ok = mtStore.downloadAll((done, total, file) -> pushMtProgress(done, total));
+                if (ok) {
+                    translator.prepare();
+                    translator.refreshState();
+                    translator.ensureLoadedIfPossible();
+                } else {
+                    err = mtStore.lastError() == null ? "下载失败" : mtStore.lastError();
+                }
+            } catch (Throwable t) {
+                err = t.getClass().getSimpleName() + ": " + t.getMessage();
+                android.util.Log.e("StarScoutMT", "tv prepare failed", t);
+            } finally {
+                mtPreparing.set(false);
+            }
+            android.util.Log.i("StarScoutMT", "tv prepare ok=" + ok
+                    + " ms=" + (android.os.SystemClock.elapsedRealtime() - t0) + " err=" + err);
+            boolean installed = translator.state() == TranslationService.State.INSTALLED;
+            emitMtState(ok, installed ? 100 : 0, mtStore.installedBytes(), ModelStore.totalBytes(), err);
+        });
+    }
+
+    private void pushMtProgress(long done, long total) {
+        long now = android.os.SystemClock.elapsedRealtime();
+        if (now - mtProgressAt < 400L) return;
+        mtProgressAt = now;
+        int pct = total <= 0 ? 0 : (int) Math.min(100L, done * 100L / total);
+        emitMtState(true, pct, done, total, "");
+    }
+
+    private void emitMtState(boolean ok, int pct, long done, long total, String error) {
+        try {
+            JSONObject p = new JSONObject();
+            p.put("type", "mt-state");
+            p.put("ok", ok);
+            p.put("pct", pct);
+            p.put("done", done);
+            p.put("total", total);
+            p.put("state", mtStateName());
+            p.put("error", error == null ? "" : error);
+            emit(p.toString());
+        } catch (Exception ignored) {
+        }
+    }
+
+    /** 跑一次设备端离线翻译；结果通过 mt-result 事件回到页面（携带页面给的 id）。 */
+    private void startMtTranslate(final String id, final String text) {
+        if (text == null || text.trim().isEmpty()) {
+            emitMtResult(id, true, "");
+            return;
+        }
+        translator.refreshState();
+        if (translator.state() != TranslationService.State.INSTALLED) {
+            emitMtResult(id, false, "");
+            return;
+        }
+        mtWorker.execute(() -> {
+            String out = null;
+            long t0 = android.os.SystemClock.elapsedRealtime();
+            try {
+                out = translator.translateWithin(text, MT_BUDGET_MS);
+            } catch (Throwable t) {
+                android.util.Log.e("StarScoutMT", "tv translate failed: " + t + " / " + translator.lastError(), t);
+            }
+            android.util.Log.i("StarScoutMT", "tv translate src=" + text.length()
+                    + " ms=" + (android.os.SystemClock.elapsedRealtime() - t0)
+                    + " out=" + (out == null ? -1 : out.length()));
+            emitMtResult(id, out != null && !out.isEmpty(), out == null ? "" : out);
+        });
+    }
+
+    private void emitMtResult(String id, boolean ok, String text) {
+        try {
+            JSONObject p = new JSONObject();
+            p.put("type", "mt-result");
+            p.put("id", id == null ? "" : id);
+            p.put("ok", ok);
+            p.put("engine", "apple");
+            if (ok) p.put("text", text == null ? "" : text);
+            emit(p.toString());
+        } catch (Exception ignored) {
+        }
+    }
+
     // ── helpers ─────────────────────────────────────────────────────────────────────────────
+    // ── 背景图：系统图片选择器 → 缩图 → dataURL 回推 ────────────────────────
+    static final int REQ_PICK_BG = 0x5C01;
+    private volatile String bgReqId = "";
+
+    private String startPickImage(String id) {
+        bgReqId = TextUtils.isEmpty(id) ? "bg" : id;
+        try {
+            Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            i.addCategory(Intent.CATEGORY_OPENABLE);
+            i.setType("image/*");
+            i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            host.startActivityForResult(i, REQ_PICK_BG);
+        } catch (Throwable t) {
+            return error("打不开图片选择器：" + t.getMessage());
+        }
+        try {
+            JSONObject o = new JSONObject();
+            o.put("ok", true);
+            o.put("state", "picking");
+            return o.toString();
+        } catch (Exception e) {
+            return ok();
+        }
+    }
+
+    /** MainActivity 转过来的结果；不是本模块的选择请求就返回 false 交回系统。 */
+    boolean onActivityResult(int requestCode, int resultCode, Intent data) {
+        if (requestCode != REQ_PICK_BG) return false;
+        final String id = TextUtils.isEmpty(bgReqId) ? "bg" : bgReqId;
+        bgReqId = "";
+        Uri uri = (resultCode == Activity.RESULT_OK && data != null) ? data.getData() : null;
+        if (uri == null) {
+            emitBgResult(id, false, null, "cancel");
+            return true;
+        }
+        final Uri picked = uri;
+        Thread t = new Thread(() -> {
+            try { emitBgResult(id, true, shrinkToDataUrl(picked), ""); }
+            catch (Throwable e) { emitBgResult(id, false, null, e.getMessage() == null ? "读图失败" : e.getMessage()); }
+        }, "starscout-bg");
+        t.setPriority(Thread.NORM_PRIORITY - 1);
+        t.start();
+        return true;
+    }
+
+    /** 背景图只当底图用：最长边压到 1600，太大就再降一档，控制内存与 localStorage 占用。 */
+    private String shrinkToDataUrl(Uri uri) throws Exception {
+        BitmapFactory.Options bounds = new BitmapFactory.Options();
+        bounds.inJustDecodeBounds = true;
+        InputStream in0 = host.getContentResolver().openInputStream(uri);
+        BitmapFactory.decodeStream(in0, null, bounds);
+        if (in0 != null) in0.close();
+        int w = bounds.outWidth, h = bounds.outHeight;
+        if (w <= 0 || h <= 0) throw new IllegalStateException("这不是一张能读的图片");
+        int[] targets = new int[]{1600, 1200, 900};
+        byte[] best = null;
+        for (int target : targets) {
+            int sample = 1;
+            while (Math.max(w, h) / (sample * 2) >= target) sample *= 2;
+            BitmapFactory.Options o = new BitmapFactory.Options();
+            o.inSampleSize = sample;
+            InputStream in = host.getContentResolver().openInputStream(uri);
+            Bitmap bm = BitmapFactory.decodeStream(in, null, o);
+            if (in != null) in.close();
+            if (bm == null) throw new IllegalStateException("读不出这张图");
+            int max = Math.max(bm.getWidth(), bm.getHeight());
+            if (max > target) {
+                float k = target / (float) max;
+                Bitmap sc = Bitmap.createScaledBitmap(bm, Math.max(1, Math.round(bm.getWidth() * k)),
+                        Math.max(1, Math.round(bm.getHeight() * k)), true);
+                if (sc != bm) bm.recycle();
+                bm = sc;
+            }
+            java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream();
+            bm.compress(Bitmap.CompressFormat.JPEG, 82, bo);
+            bm.recycle();
+            best = bo.toByteArray();
+            if (best.length <= 1_100_000) break;   // base64 后约 1.5MB，localStorage 扛得住
+        }
+        if (best == null) throw new IllegalStateException("读不出这张图");
+        return "data:image/jpeg;base64," + Base64.encodeToString(best, Base64.NO_WRAP);
+    }
+
+    private void emitBgResult(String id, boolean okFlag, String dataUrl, String err) {
+        JSONObject o = new JSONObject();
+        try {
+            o.put("type", "bg-result");
+            o.put("id", id == null ? "bg" : id);
+            o.put("ok", okFlag);
+            o.put("dataUrl", dataUrl == null ? "" : dataUrl);
+            o.put("error", err == null ? "" : err);
+        } catch (Exception ignored) {
+        }
+        emit(o.toString());
+    }
+
     private void emit(String json) {
         String payload = json == null ? "{}" : json;
         main.post(() -> {

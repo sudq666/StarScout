@@ -94,6 +94,23 @@ android {
         resourceConfigurations += ['zh', 'en']
     }
 
+    // ── 两个发行版：手机版保持 1.1.x 线，TV 版独立从 1.0.0 起，包名分开可共存 ──────────────
+    flavorDimensions += ['edition']
+    productFlavors {
+        phone {
+            dimension 'edition'
+            applicationId 'com.starscout.app'
+            versionCode 15
+            versionName '1.1.6'
+        }
+        tv {
+            dimension 'edition'
+            applicationId 'com.starscout.tv'
+            versionCode 13
+            versionName '1.0.12'
+        }
+    }
+
     signingConfigs {
         release {
             if (hasReleaseKey) {
@@ -124,6 +141,10 @@ android {
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
             signingConfig hasReleaseKey ? signingConfigs.release : signingConfigs.debug
         }
+        // 本地调试用：允许 x86 模拟器装上；正式包只带 arm
+        debug {
+            ndk { abiFilters 'armeabi-v7a', 'arm64-v8a', 'x86', 'x86_64' }
+        }
     }
 
     packagingOptions {
@@ -137,6 +158,8 @@ dependencies {
     implementation 'androidx.webkit:webkit:1.12.1'
     implementation 'androidx.browser:browser:1.8.0'
     implementation 'com.microsoft.onnxruntime:onnxruntime-android:1.20.0'
+    // 大屏版把「手机扫码输入」的二维码画出来，纯 Java 实现，无需 Android 依赖
+    implementation 'com.google.zxing:core:3.5.3'
 }
 
 // Kotlin 1.8+ 已把 jdk7/jdk8 产物并入 stdlib，剔除旧模块避免重复类

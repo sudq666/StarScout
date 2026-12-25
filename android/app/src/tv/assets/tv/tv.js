@@ -1,0 +1,2263 @@
+/* StarScout TV 1.0.1 — 大屏商店前端
+ * 焦点模型：行链式导航（同区域按行左右、行间上下、到边界停住，跨区域只走显式规则）
+ * 覆盖层：模态锁定焦点，返回键逐级退出
+ */
+(function () {
+  'use strict';
+
+  var INDEX_DIRECT = 'https://raw.githubusercontent.com/sudq666/starscout-index/main/data/index.json';
+  var MIRRORS = ['https://gh-proxy.com/', 'https://ghproxy.net/'];
+  var INDEX_CACHE = 'ss_tv_index_v1';
+  var SETTINGS_KEY = 'ss_tv_settings_v1';
+  var PKG_MAP_KEY = 'ss_tv_pkgmap_v1';
+  var FAV_KEY = 'ss_tv_fav_v1';
+  var FAV_DATA_KEY = 'ss_tv_favdata_v1';   // 收藏条目的快照：在线搜到的收藏也能在收藏页看到
+  var TR_KEY = 'ss_tv_tr_v1';
+  var PAGE = 120;
+
+  // TV 判定：名字/标签里的强信号 + 已知大屏应用名，宁可漏也不乱标
+  var TV_WORDS = /(^|[^a-z])(tv|atv)([^a-z]|$)|android ?tv|androidtv|leanback|smart ?tv|google ?tv|tv ?box|tvbox|iptv|television|hometheater|media ?center|电视|大屏|机顶盒|遥控/i;
+  var TV_KNOWN = /smarttube|tivimate|tvbro|atvlauncher|jellyfin|emby|plex|kodi|stremio|vlc|otter|s0undtv|tubio|newpipe|tvirl|perfect ?player|mx ?player|juice|aurora|fantasy|cloudstream|ott|live ?tv|livetv|tivimate|mytv/i;
+
+  // 首页落地分类：左栏已去掉「推荐/全部」，落到剩下的第一项「影音」
+  var HOME_VIEW = 'video';
+
+  var CATS = [
+    { id: 'video', label: '影音', re: /video|movie|film|stream|player|media|影视|播放|直播|iptv|live|youtube|netflix|bilibili|emby|jellyfin|kodi|subtitle|字幕|vlc|m3u|tv|电视台/i },
+    { id: 'music', label: '音乐', re: /music|audio|音乐|播客|podcast|radio|电台|sound|lyric|歌词/i },
+    { id: 'game', label: '游戏', re: /game|游戏|emulator|模拟器|retro|arcade|mame|dosbox|nes|snes|psp|n64|gba|手柄|joypad/i },
+    { id: 'tool', label: '工具', re: /tool|util|file|文件|download|下载|browser|浏览|clean|清理|vpn|网络|proxy|代理|backup|备份|clipboard|剪贴板|adb|terminal|ssh|manager|管理器|apk|remote|遥控|launcher|桌面|input|keyboard|输入法/i },
+    { id: 'life', label: '生活', re: /weather|天气|note|笔记|health|健康|read|阅读|calendar|日历|photo|相册|wallpaper|壁纸|translate|翻译|dictionary|词典/i }
+  ];
+
+  var state = {
+    ready: false, loading: false, error: '',
+    items: [], byFull: {},
+    view: 'video', plat: 'all', sort: 'star', limit: PAGE,
+    query: '', caret: 0, focusKey: '',
+    oq: null,
+    installed: [], pkgMap: {},
+    indexAt: '', indexFrom: '',
+    qr: null, qrTimer: null, qrUrl: '', qrError: '',
+    ghTimer: null, ghUrl: '', ghQr: null, ghErr: '', ghBusy: false,
+    job: null, upd: null, probe: null, probing: false,
+    pickList: null, pickFull: '', moved: false,
+    fav: {}, favData: {}, detailFull: '', trView: 'zh', trBusy: '', trErr: '', trErrFor: '',
+    bgUrl: '', bgBusy: false
+  };
+
+  var settings = { theme: 'system', list: false, accent: 'teal', bgOp: 1 };
+
+  // 主题色：每个色系给深色/浅色两套（浅色底上原色太淡，换成同色系深一档）
+  var ACCENTS = [
+    { id: 'teal', label: '青', dark: ['#5eead4', '#7c8cff'], light: ['#0f9e8a', '#4457d6'] },
+    { id: 'blue', label: '蓝', dark: ['#7c8cff', '#5eead4'], light: ['#3d55cf', '#0f9e8a'] },
+    { id: 'pink', label: '粉', dark: ['#f472b6', '#a78bfa'], light: ['#d6338a', '#7c3aed'] },
+    { id: 'orange', label: '橙', dark: ['#fb923c', '#f472b6'], light: ['#c2660a', '#d6338a'] },
+    { id: 'green', label: '绿', dark: ['#34d399', '#5eead4'], light: ['#0b8f6b', '#0f9e8a'] },
+    { id: 'purple', label: '紫', dark: ['#a78bfa', '#7c8cff'], light: ['#7c3aed', '#4457d6'] }
+  ];
+  var BG_KEY = 'ss_tv_bg_v1';       // 自定义背景图（缩到 1600px 的 jpeg dataURL）或内置图路径
+  var BG_OP = [0.15, 0.3, 0.45, 0.6, 0.8];
+  // 电视上多数系统没有文件选择器，内置几张随包的底图，遥控器直接选
+  var BG_PRESETS = [
+    { id: 'aurora', label: '极光', src: 'bg/aurora.jpg' },
+    { id: 'stars', label: '星空', src: 'bg/stars.jpg' },
+    { id: 'city', label: '城市夜', src: 'bg/city.jpg' },
+    { id: 'hills', label: '山峦', src: 'bg/hills.jpg' }
+  ];
+  var BG_SRC = {};
+  BG_PRESETS.forEach(function (p) { BG_SRC[p.src] = p.id; });
+
+  function $(sel, root) { return (root || document).querySelector(sel); }
+  function $$(sel, root) { return Array.prototype.slice.call((root || document).querySelectorAll(sel)); }
+  function esc(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  }
+  function readJson(key, fallback) {
+    try { var v = localStorage.getItem(key); return v ? JSON.parse(v) : fallback; } catch (e) { return fallback; }
+  }
+  function writeJson(key, value) {
+    try { localStorage.setItem(key, JSON.stringify(value)); } catch (e) { }
+  }
+  function fmtStars(n) {
+    n = Number(n) || 0;
+    return n >= 1000 ? (n / 1000).toFixed(n >= 10000 ? 0 : 1) + 'k' : String(n);
+  }
+
+  // ── GitHub 登录：与手机版同一套（个人访问令牌），电视上借手机扫码通道录入 ──────
+  var GH_KEY = 'ss_tv_gh_v1';
+  var GH_TOKEN_URL = 'https://github.com/settings/tokens/new?scopes=read%3Auser%2Cpublic_repo&description=StarScout';
+  var ghCache = null, ghLoaded = false;
+  function ghProfile() {
+    if (!ghLoaded) {
+      ghLoaded = true;
+      var raw = readJson(GH_KEY, null);
+      ghCache = (raw && typeof raw.token === 'string' && raw.token) ? raw : null;
+    }
+    return ghCache;
+  }
+  function ghToken() { var cur = ghProfile(); return cur ? String(cur.token) : ''; }
+  function ghWrite(next) {
+    ghCache = next; ghLoaded = true;
+    if (next) writeJson(GH_KEY, next);
+    else { try { localStorage.removeItem(GH_KEY); } catch (e) { } }
+    return ghCache;
+  }
+  function ghLogin(raw) {
+    var clean = String(raw || '').trim();
+    if (!/^[A-Za-z0-9_]{20,}$/.test(clean)) return Promise.reject(new Error('令牌格式不对，应形如 ghp_ 开头的长串'));
+    return ghRaw('https://api.github.com/user', clean).then(function (user) {
+      return ghWrite({
+        token: clean,
+        login: String((user && user.login) || ''),
+        name: String((user && (user.name || user.login)) || ''),
+        avatar: String((user && user.avatar_url) || ''),
+        at: new Date().toISOString().slice(0, 10)
+      });
+    });
+  }
+  // 带令牌只走直连 api.github.com：镜像域名是第三方中转，令牌不能外泄
+  function ghRaw(url, tokenOverride) {
+    var token = tokenOverride || ghToken();
+    var headers = { Accept: 'application/vnd.github+json' };
+    if (token) headers.Authorization = 'Bearer ' + token;
+    return new Promise(function (resolve, reject) {
+      var ctl = window.AbortController ? new AbortController() : null;
+      var timer = setTimeout(function () { if (ctl) ctl.abort(); reject(new Error('timeout')); }, 12000);
+      fetch(url, ctl ? { signal: ctl.signal, cache: 'no-store', headers: headers } : { cache: 'no-store', headers: headers })
+        .then(function (r) {
+          clearTimeout(timer);
+          if (r.status === 401) throw new Error('令牌无效或已被撤销');
+          if (!r.ok) throw new Error('HTTP ' + r.status);
+          return r.json();
+        })
+        .then(resolve)
+        .catch(function (e) { clearTimeout(timer); reject(e); });
+    });
+  }
+  // 已登录就直接带认证打 api.github.com，不再下沉镜像（镜像会把 5000 次/小时降成匿名额度）
+  function ghRequest(url, ms) {
+    return ghToken() ? ghRaw(url) : fetchWithTimeout(url, ms || 9000);
+  }
+  function fmtDate(v) { return v ? String(v).slice(0, 10) : ''; }
+  function toast(text, ms) {
+    var el = $('#toast');
+    el.textContent = text;
+    el.classList.remove('hidden');
+    clearTimeout(toast._t);
+    toast._t = setTimeout(function () { el.classList.add('hidden'); }, ms || 2600);
+  }
+  function status(html) { $('#status').innerHTML = html || ''; }
+
+  // ── 下载面板：取包 → 下载 → 校验 → 安装，每一步都看得见 ─────────────────
+  // 电视离人 3 米，顶栏那行 12px 小字根本看不见，所以单独做一块大面板。
+  var dl = { on: false, title: '', stage: '', done: 0, total: 0, speed: 0, lastDone: 0, lastAt: 0, speedAt: 0, hideT: null, cancel: false };
+
+  function fmtSize(n) {
+    n = Number(n) || 0;
+    if (n <= 0) return '';
+    var u = ['B', 'KB', 'MB', 'GB'], i = 0;
+    while (n >= 1024 && i < u.length - 1) { n /= 1024; i++; }
+    return (i === 0 ? Math.round(n) : n.toFixed(n < 10 ? 1 : 0)) + ' ' + u[i];
+  }
+  function dlNode(id) { return $('#' + id); }
+  function dlShow(title) {
+    dl.on = true; dl.cancel = false;
+    dl.title = title || '安装包';
+    dl.stage = '正在准备…'; dl.done = 0; dl.total = 0; dl.speed = 0;
+    dl.lastDone = 0; dl.lastAt = 0; dl.speedAt = 0;
+    clearTimeout(dl.hideT);
+    var box = dlNode('dl');
+    if (!box) return;
+    box.className = 'dl';
+    box.setAttribute('data-indet', '1');
+    var n = dlNode('dlName'); if (n) n.textContent = dl.title;
+    var p = dlNode('dlPct'); if (p) p.textContent = '0%';
+    var f = dlNode('dlFill'); if (f) f.style.width = '0%';
+    var s = dlNode('dlStage'); if (s) s.textContent = dl.stage;
+    var t = dlNode('dlStat'); if (t) t.textContent = '';
+  }
+  function dlStage(text) {
+    if (!dl.on || !text) return;
+    text = String(text);
+    if (text.length > 78) text = text.slice(0, 77) + '…';
+    dl.stage = text;
+    var s = dlNode('dlStage');
+    if (s) s.textContent = text;
+  }
+  function dlProgress(done, total) {
+    if (!dl.on) return;
+    done = Number(done) || 0;
+    total = Number(total) || 0;
+    if (total > 0) dl.total = total;
+    var now = Date.now();
+    if (dl.lastAt && done >= dl.lastDone && (now - dl.lastAt) >= 220) {
+      var inst = (done - dl.lastDone) * 1000 / (now - dl.lastAt);
+      dl.speed = dl.speed > 0 ? dl.speed * 0.55 + inst * 0.45 : inst;
+      dl.lastDone = done; dl.lastAt = now;
+    } else if (!dl.lastAt) {
+      dl.lastDone = done; dl.lastAt = now;
+    }
+    dl.done = done;
+    var known = dl.total > 0;
+    var pct = known ? Math.min(100, done * 100 / dl.total) : 0;
+    var box = dlNode('dl');
+    if (box) box.setAttribute('data-indet', known ? '0' : '1');
+    var p = dlNode('dlPct');
+    if (p) p.textContent = known ? ((pct > 0 && pct < 1) ? pct.toFixed(1) : Math.round(pct)) + '%' : fmtSize(done);
+    var f = dlNode('dlFill');
+    if (f && known) f.style.width = pct.toFixed(1) + '%';
+    var t = dlNode('dlStat');
+    if (t) {
+      var bits = [];
+      bits.push(known ? (fmtSize(done) + ' / ' + fmtSize(dl.total)) : ('已下载 ' + (fmtSize(done) || '0')));
+      if (dl.speed > 0) bits.push(fmtSize(dl.speed) + '/s');
+      if (known && dl.speed > 0 && dl.total > done) {
+        var left = (dl.total - done) / dl.speed;
+        if (left < 7200) bits.push('还剩 ' + (left < 60 ? Math.max(1, Math.ceil(left)) + ' 秒' : Math.ceil(left / 60) + ' 分'));
+      }
+      t.textContent = bits.join(' · ');
+    }
+  }
+  function dlFail(msg, tip) {
+    msg = msg || '下载失败';
+    if (!dl.on) { toast(msg, 7000); return; }
+    dl.stage = msg;
+    var box = dlNode('dl');
+    if (box) box.className = 'dl bad';
+    var s = dlNode('dlStage'); if (s) s.textContent = msg;
+    var p = dlNode('dlPct'); if (p) p.textContent = '失败';
+    var t = dlNode('dlStat'); if (t) t.textContent = tip || '';
+    clearTimeout(dl.hideT);
+    dl.hideT = setTimeout(dlHide, 16000);
+    toast(msg, 7000);
+  }
+  // 失败原因常常又长又技术，电视上一行放不下：留个能读懂的开头，剩下的交给网络体检。
+  function shortReason(e) {
+    var m = ((e && e.message) || '网络不通').replace(/\s+/g, ' ');
+    if (m.length > 88) m = m.slice(0, 87) + '…';
+    return m;
+  }
+  function dlHide() {
+    dl.on = false;
+    clearTimeout(dl.hideT);
+    var box = dlNode('dl');
+    if (box) box.className = 'dl hidden';
+  }
+  function dlDone(text) {
+    if (!dl.on) return;
+    dlStage(text || '完成');
+    var box = dlNode('dl');
+    if (box) box.className = 'dl ok';
+    clearTimeout(dl.hideT);
+    dl.hideT = setTimeout(dlHide, 2400);
+  }
+  function cancelDl() {
+    if (!dl.on) return;
+    dl.cancel = true;
+    shell('cancel');
+    state.job = null;
+    dlHide();
+    toast('已取消下载');
+  }
+
+
+  // ── 原生桥 ──────────────────────────────────────────────────────────────
+  function shell(action, payload) {
+    try {
+      if (!window.StarScoutShell || !window.StarScoutShell.call) return null;
+      var raw = window.StarScoutShell.call(action, JSON.stringify(payload || {}));
+      return raw ? JSON.parse(raw) : null;
+    } catch (e) { return null; }
+  }
+  function hostState(open, view) {
+    try { if (window.StarScoutHost && window.StarScoutHost.onState) window.StarScoutHost.onState(open ? 1 : 0, view || ''); } catch (e) { }
+  }
+
+  window.__ssNativeEvent = function (payload) {
+    var ev;
+    try { ev = typeof payload === 'string' ? JSON.parse(payload) : payload; } catch (e) { return; }
+    if (!ev || !ev.type) return;
+    if (ev.type === 'progress') {
+      var pct = Math.round(Number(ev.pct) || 0);
+      if (dl.on && !dl.cancel) dlProgress(ev.done, ev.total);
+      status('<span>' + esc(ev.name || '下载中') + '</span><span class="bar"><i style="width:' + pct + '%"></i></span><span>' + pct + '%</span>');
+      return;
+    }
+    if (ev.type === 'stage') {
+      // 原生报的是「第几跳、卡在哪」：取包 1/6、下载通道 2/3、已连上开始接收…
+      if (dl.on) dlStage(ev.message || '');
+      else status('<span>' + esc(ev.message || '') + '</span>');
+      return;
+    }
+    if (ev.type === 'downloaded') {
+      var f1 = dlNode('dlFill'); if (f1) f1.style.width = '100%';
+      var p1 = dlNode('dlPct'); if (p1) p1.textContent = '100%';
+      dlStage('下载完成，正在调起系统安装器…');
+      status('正在调起系统安装器…');
+      var res = shell('install', { path: ev.path || ev.file || '', repo: ev.repo || '' });
+      if (res && res.ok === false) {
+        dlFail('安装没起来：' + (res.error || ''));
+        status('安装失败：' + esc(res.error || ''));
+      } else {
+        toast('已交给系统安装器，按提示确认安装');
+        state.job = null;
+        dlDone('已交给系统安装器，按提示确认安装');
+      }
+      if (ev.pkg && ev.repo) rememberPkg(ev.repo, ev.pkg);
+      return;
+    }
+    if (ev.type === 'installed') { if (ev.pkg && ev.repo) rememberPkg(ev.repo, ev.pkg); return; }
+    if (ev.type === 'resolved') {
+      settleResolve(ev.repo || '', { name: ev.name, url: ev.url, size: ev.size, tag: ev.tag, via: ev.via, assets: ev.assets || [] });
+      return;
+    }
+    if (ev.type === 'resolve_failed') {
+      failResolve(ev.repo || '', ev.message || '');
+      return;
+    }
+    if (ev.type === 'probed') {
+      var rows = [];
+      try { rows = JSON.parse(ev.message || '[]'); } catch (e) { rows = []; }
+      state.probe = rows;
+      state.probing = false;
+      render();
+      toast(rows.some(function (r) { return !r.ok; }) ? '有通路不通，明细在设置页' : '所有通路都通');
+      return;
+    }
+    if (ev.type === 'error') { status(''); state.job = null; if (dl.cancel) { dlHide(); return; } dlFail(ev.message || '下载失败'); return; }
+    if (ev.type === 'uninstall_req') {
+      // 系统确认框已经弹出来了，先把话说明白，别让人对着屏幕等
+      toast('请在系统弹窗里选「确定」，卸完这里会自动消失');
+      status('等待系统确认卸载…');
+      return;
+    }
+    if (ev.type === 'uninstalled') {
+      status('');
+      refreshInstalled();
+      // 详情弹层里正好在卸这个应用，卸完就退回列表，别停在已卸掉的详情上
+      if (overlayOpen() && state.detailPkg && ev.pkg && state.detailPkg === ev.pkg) { state.detailPkg = ''; closeOverlay(); }
+      render();
+      toast('已卸载' + (ev.pkg ? '：' + ev.pkg : ''));
+      return;
+    }
+    if (ev.type === 'uninstall_fail') {
+      status('');
+      toast('系统没完成卸载（' + (ev.via || '被系统拒绝') + '），可到系统设置里卸载');
+      return;
+    }
+    if (ev.type === 'installed_ok') { refreshInstalled(); render(); return; }
+    // 离线翻译：下载进度 / 装好 / 失败，都回推到这里
+    if (ev.type === 'mt-state') {
+      MT_STATE.state = ev.state || MT_STATE.state;
+      MT_STATE.pct = Number(ev.pct) || 0;
+      MT_STATE.done = Number(ev.done) || 0;
+      MT_STATE.total = Number(ev.total) || 0;
+      MT_STATE.error = ev.error || '';
+      MT_STATE.downloading = MT_STATE.state !== 'installed' && !ev.error && MT_STATE.done < MT_STATE.total;
+      if (MT_STATE.state === 'installed') { MT_STATE.downloading = false; MT_STATE.pct = 100; }
+      if (state.view === 'settings') render();
+      if (MT_STATE.state === 'installed' && !ev.error) toast('离线翻译包已装好，之后翻译走设备端');
+      else if (ev.error && ev.error.indexOf('已取消') < 0) toast('离线包没下成：' + ev.error, 4600);
+      return;
+    }
+    if (ev.type === 'bg-result') { onBgResult(ev); return; }
+    if (ev.type === 'mt-result') {
+      var cb = mtWait[ev.id];
+      if (cb) cb(ev);
+      return;
+    }
+  };
+
+  function rememberPkg(repo, pkg) {
+    if (!repo || !pkg) return;
+    state.pkgMap[repo] = pkg;
+    writeJson(PKG_MAP_KEY, state.pkgMap);
+  }
+
+  // ── 设置 ────────────────────────────────────────────────────────────────
+  function loadSettings() {
+    var saved = readJson(SETTINGS_KEY, null);
+    if (saved) {
+      if (saved.theme) settings.theme = saved.theme;
+      if (typeof saved.list === 'boolean') settings.list = saved.list;
+      if (saved.accent) settings.accent = saved.accent;
+      if (typeof saved.bgOp === 'number') settings.bgOp = saved.bgOp;
+    }
+    state.pkgMap = readJson(PKG_MAP_KEY, {}) || {};
+    state.fav = readJson(FAV_KEY, {}) || {};
+    state.favData = readJson(FAV_DATA_KEY, {}) || {};
+    state.bgUrl = readJson(BG_KEY, '') || '';
+    applyTheme();
+    applyBg();
+  }
+  function saveSettings() { writeJson(SETTINGS_KEY, settings); }
+
+  // ── 收藏 ────────────────────────────────────────────────────────────────
+  function isFav(full) { return !!(full && state.fav[full]); }
+  function favCount() {
+    var n = 0;
+    for (var k in state.fav) { if (Object.prototype.hasOwnProperty.call(state.fav, k) && state.fav[k]) n += 1; }
+    return n;
+  }
+  // 收藏存两份：状态位 + 条目快照（在线搜到的仓库不在本地索引里，只存状态位收藏页就会空）
+  function favSnapshot(i) {
+    var hay = String((i.full || '') + ' ' + (i.desc || '') + ' ' + ((i.topics || []).join(' ')));
+    return {
+      full: i.full, owner: i.owner, name: i.name, desc: i.desc || '', stars: i.stars || 0,
+      updated: i.updated || '', created: i.created || '', topics: i.topics || [],
+      version: i.version || '', tv: !!i.tv, cat: i.cat || categoryOf(hay), pkg: i.pkg || ''
+    };
+  }
+  function toggleFav(full, item) {
+    if (!full) return false;
+    if (state.fav[full]) {
+      delete state.fav[full];
+      delete state.favData[full];
+    } else {
+      state.fav[full] = 1;
+      var it = item || state.byFull[full];
+      if (it) state.favData[full] = favSnapshot(it);
+    }
+    writeJson(FAV_KEY, state.fav);
+    writeJson(FAV_DATA_KEY, state.favData);
+    return !!state.fav[full];
+  }
+  function resolvedTheme() {
+    if (settings.theme === 'light') return 'light';
+    if (settings.theme === 'dark') return 'dark';
+    return window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
+  }
+  function applyTheme() {
+    var theme = resolvedTheme();
+    document.documentElement.setAttribute('data-theme', theme);
+    var a = ACCENTS.filter(function (x) { return x.id === settings.accent; })[0] || ACCENTS[0];
+    var pair = theme === 'light' ? a.light : a.dark;
+    var root = document.documentElement.style;
+    root.setProperty('--accent', pair[0]);
+    root.setProperty('--accent2', pair[1]);
+  }
+  // 背景图单独一层放在最底下，透明度只作用这一层，不影响文字和卡片
+  function bgLayer() {
+    var el = document.getElementById('bglayer');
+    if (!el) {
+      el = document.createElement('div');
+      el.id = 'bglayer';
+      document.body.insertBefore(el, document.body.firstChild);
+    }
+    return el;
+  }
+  function applyBg() {
+    var el = bgLayer();
+    var url = state.bgUrl || '';
+    if (!url) { el.style.backgroundImage = 'none'; el.style.opacity = '0'; return; }
+    el.style.backgroundImage = 'url("' + url + '")';
+    el.style.opacity = String(settings.bgOp == null ? 1 : settings.bgOp);
+  }
+
+  // ── 索引 ────────────────────────────────────────────────────────────────
+  function fetchWithTimeout(url, ms) {
+    return new Promise(function (resolve, reject) {
+      var ctl = window.AbortController ? new AbortController() : null;
+      var timer = setTimeout(function () { if (ctl) ctl.abort(); reject(new Error('timeout')); }, ms || 8000);
+      fetch(url, ctl ? { signal: ctl.signal, cache: 'no-store' } : { cache: 'no-store' })
+        .then(function (r) { clearTimeout(timer); if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+        .then(resolve)
+        .catch(function (e) { clearTimeout(timer); reject(e); });
+    });
+  }
+
+  function loadIndex() {
+    var cached = readJson(INDEX_CACHE, null);
+    if (cached && cached.r) applyIndex(cached, '缓存');
+    state.loading = true;
+    render();
+    var urls = [INDEX_DIRECT].concat(MIRRORS.map(function (m) { return m + INDEX_DIRECT; }));
+    var i = 0;
+    (function next() {
+      if (i >= urls.length) {
+        state.loading = false;
+        if (!state.ready) state.error = '索引没取到，请检查盒子的网络（有线优先），或点设置里的「重新拉取索引」';
+        render();
+        return;
+      }
+      var url = urls[i++];
+      fetchWithTimeout(url, 9000).then(function (data) {
+        applyIndex(data, i === 1 ? '直连' : '镜像');
+        state.loading = false; state.error = '';
+        writeJson(INDEX_CACHE, { v: data.v || '', r: data.r || {} });
+        render();
+      }).catch(next);
+    })();
+  }
+
+  function categoryOf(hay) {
+    for (var i = 0; i < CATS.length; i++) if (CATS[i].re.test(hay)) return CATS[i].id;
+    return 'tool';
+  }
+
+  function applyIndex(payload, from) {
+    var repos = (payload && (payload.r || payload.repos)) || {};
+    var items = [], byFull = {};
+    for (var full in repos) {
+      if (!Object.prototype.hasOwnProperty.call(repos, full)) continue;
+      var e = repos[full] || {};
+      var p = Array.isArray(e.p) ? e.p : [];
+      var hasAndroid = p.some(function (x) { return String(x).toLowerCase().indexOf('android') >= 0; });
+      if (!hasAndroid) continue;
+      // 云端核验判为不可装（没发版 / 没 apk / 包读不出来）的条目直接不进列表
+      if (e.x === 1) continue;
+      var parts = full.split('/');
+      var topics = Array.isArray(e.k) ? e.k : [];
+      var desc = e.d || '';
+      var hay = (full + ' ' + desc + ' ' + topics.join(' ')).toLowerCase();
+      // 有 manifest 证据就听证据，没有才退回关键词猜
+      var tv = (e.tv === true) || (e.tv === undefined && (TV_WORDS.test(hay) || TV_KNOWN.test(hay)));
+      var item = {
+        full: full, owner: parts[0], name: parts[1] || full,
+        desc: desc, stars: Number(e.s) || 0,
+        updated: e.u || '', created: e.c || '', topics: topics,
+        version: e.t || '', tv: tv, cat: categoryOf(hay),
+        checked: e.v || '', pkgName: e.pk || '', size: Number(e.sz) || 0
+      };
+      items.push(item);
+      byFull[full] = item;
+    }
+    items.forEach(function (it) { it.pkg = state.pkgMap[it.full] || ''; });
+    state.items = items;
+    state.byFull = byFull;
+    state.ready = true;
+    state.indexAt = (payload && (payload.v || payload.at)) || '';
+    state.indexFrom = from || '';
+  }
+
+  function refreshInstalled() {
+    var res = shell('installed');
+    state.installed = (res && Array.isArray(res.apps)) ? res.apps : [];
+    return state.installed;
+  }
+  function installedPkgs() {
+    var set = {};
+    state.installed.forEach(function (a) { set[a.pkg] = a; });
+    return set;
+  }
+
+  // ── 过滤 ────────────────────────────────────────────────────────────────
+  function counts() {
+    var tv = 0;
+    state.items.forEach(function (i) { if (i.tv) tv += 1; });
+    return { all: state.items.length, tv: tv, android: state.items.length - tv, fav: favCount() };
+  }
+  function categoryScoped() {
+    return CATS.some(function (c) { return c.id === state.view; });
+  }
+  function listFor(plat) {
+    var list = state.items.slice();
+    if (plat === 'tv') list = list.filter(function (i) { return i.tv; });
+    if (plat === 'android') list = list.filter(function (i) { return !i.tv; });
+    if (plat === 'fav') {
+      var have = {};
+      list = list.filter(function (i) { if (!isFav(i.full)) return false; have[i.full] = 1; return true; });
+      // 本地索引里没有的（在线搜到后收藏的）用快照补进来
+      Object.keys(state.favData).forEach(function (k) {
+        if (!isFav(k) || have[k]) return;
+        var d = state.favData[k];
+        if (!d || !d.full) return;
+        list.push(d);
+        if (!state.byFull[k]) state.byFull[k] = d;
+      });
+    }
+    // 收藏不分分类：当前停在「影音」也能看到「工具」里收藏的，否则在线收藏会像丢了
+    if (categoryScoped() && plat !== 'fav') list = list.filter(function (i) { return i.cat === state.view; });
+    return list;
+  }
+  // 不做星数门槛：列表就按星数从高到低排，看不看低星由用户自己决定
+  function sortList(list) {
+    if (state.sort === 'new') {
+      list.sort(function (a, b) { return String(b.updated).localeCompare(String(a.updated)); });
+    } else if (state.sort === 'rec') {
+      // 推荐：星数加权，TV 可装的往前抬，免得大屏用户翻半天全是装不上的包
+      list.sort(function (a, b) { return b.stars * (b.tv ? 1.35 : 1) - a.stars * (a.tv ? 1.35 : 1); });
+    } else {
+      list.sort(function (a, b) { return b.stars - a.stars; });
+    }
+    return list;
+  }
+  function visibleItems() {
+    return sortList(listFor(state.plat));
+  }
+
+  function iconUrl(owner) { return 'https://github.com/' + owner + '.png?size=200'; }
+  function letterOf(name) { return (name || '?').slice(0, 1).toUpperCase(); }
+  // 没有图标时不留白块：按名字算一个固定色相，画成渐变字母块，一眼能认出是哪个应用
+  function hueOf(text) {
+    var s = String(text || ''), h = 0;
+    for (var i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) % 360;
+    return h;
+  }
+  function toneOf(text) { return Math.abs(hueOf(text)) % 8; }
+  // 渐变写成 CSS 类（t0..t7），不用内联 hsla：老 WebView 上内联有时会被其它规则的背景色盖掉，
+  // 表现出来就是一张白块卡片。
+  function thumbHtml(owner, label, big) {
+    return '<div class="thumb t' + toneOf(owner + label) + (big ? ' big' : '') + '">' +
+      '<span class="letter">' + esc(letterOf(label)) + '</span>' +
+      '<img loading="lazy" data-step="1" data-owner="' + esc(owner) + '" src="' + esc(iconUrl(owner)) +
+      '" onload="this.classList.add(\'on\')" onerror="ssImgFail(this)"></div>';
+  }
+  function toneCls(owner, label) { return 't' + toneOf(owner + label); }
+
+  window.ssImgFail = function (img) {
+    if (img.dataset.step === '1') {
+      img.dataset.step = '2';
+      img.src = 'https://wsrv.nl/?url=github.com/' + encodeURIComponent(img.dataset.owner || '') + '.png&w=200';
+    } else {
+      img.style.display = 'none';
+    }
+  };
+
+  function badgeHtml(item) {
+    return item.tv ? '<span class="badge tv">TV 可装</span>' : '<span class="badge android">安卓包</span>';
+  }
+
+  function cardHtml(item) {
+    var pkg = state.pkgMap[item.full];
+    var installed = pkg && installedPkgs()[pkg];
+    return '' +
+      '<button class="card" data-f data-fkey="' + esc(item.full) + '" data-act="open" data-full="' + esc(item.full) + '">' +
+      thumbHtml(item.owner, item.name) +
+      (isFav(item.full) ? '<span class="fav-mark">★</span>' : '') +
+      '<div class="meta"><div class="name">' + esc(item.name) + '</div>' +
+      '<div class="sub">' + esc(item.desc || (item.topics || []).slice(0, 3).join(' · ') || '暂无简介') + '</div>' +
+      '<div class="badges">' + badgeHtml(item) + (item.online ? '<span class="badge on">在线</span>' : '') + (installed ? '<span class="badge ghost">已装</span>' : '') +
+      '<span class="badge ghost">★ ' + fmtStars(item.stars) + '</span></div></div></button>';
+  }
+
+  function rowHtml(item) {
+    return '' +
+      '<button class="row" data-f data-fkey="' + esc(item.full) + '" data-act="open" data-full="' + esc(item.full) + '">' +
+      '<span class="ico ' + toneCls(item.owner, item.name) + '"><span class="letter">' + esc(letterOf(item.name)) + '</span>' +
+      '<img loading="lazy" data-step="1" data-owner="' + esc(item.owner) + '" src="' + esc(iconUrl(item.owner)) + '" onload="this.classList.add(\'on\')" onerror="ssImgFail(this)"></span>' +
+      '<span class="grow"><span class="t">' + esc(item.name) + '</span>' +
+      '<span class="d">' + esc(item.desc || '暂无简介') + '</span></span>' +
+      '<span class="tail">' + badgeHtml(item) + '<span>★ ' + fmtStars(item.stars) + '</span><span>' + esc(fmtDate(item.updated)) + '</span></span></button>';
+  }
+
+  // ── 渲染 ────────────────────────────────────────────────────────────────
+  function render() {
+    renderTopbar();
+    // 搜索页是独立一屏：不套外面的左栏
+    document.body.classList.toggle('no-rail', state.view === 'search');
+    document.body.classList.toggle('setting-fit', state.view === 'settings' && state.ready);
+    var box = $('#content');
+    if (!state.ready) {
+      box.innerHTML = '<div class="empty">' + (state.loading ? '正在加载索引…' : esc(state.error || '暂无数据')) + '</div>';
+      return;
+    }
+    if (state.view === 'installed') { renderInstalled(box); return; }
+    if (state.view === 'settings') { renderSettings(box); return; }
+    if (state.view === 'search') { renderSearch(box); return; }
+
+    var list = visibleItems();
+    var shown = list.slice(0, state.limit);
+    var html;
+    if (!list.length) {
+      if (state.plat === 'fav') {
+        html = '<div class="empty">还没有收藏。<br>进任意项目详情，点「☆ 收藏」就把这颗星加上了。' +
+          (categoryScoped() ? '<br>收藏不分分类，切到别的分类也能看到。' : '') + '</div>';
+      } else {
+        html = '<div class="empty">这里现在没有条目。' +
+          (state.plat !== 'all' ? '<br>当前只看「' + (state.plat === 'tv' ? 'TV 可装' : '安卓包') + '」，点顶栏「收藏」或回全部能看到更多。' : '') +
+          '</div><div class="more">' +
+          (state.plat !== 'all' ? '<button class="btn" data-f data-act="plat" data-plat="all" data-fkey="empty:all">看全部 ' + counts().all + ' 个</button>' : '') +
+          '</div>';
+      }
+    } else {
+      html = '<div class="grid">' + shown.map(settings.list ? rowHtml : cardHtml).join('') + '</div>';
+      if (list.length > shown.length) {
+        html += '<div class="more"><button class="btn" data-f data-act="more" data-fkey="more">再看 ' + Math.min(PAGE, list.length - shown.length) + ' 个（共 ' + list.length + '）</button></div>';
+      }
+    }
+    box.innerHTML = html;
+    restoreFocus();
+    // 刚进 App 还没动过：焦点停在左栏当前项（最初的左上位置），别一上来就落在卡片里
+    if (!state.moved && !overlayOpen()) {
+      var navA = $('#nav .nav-item.active') || $('#nav .nav-item');
+      if (navA && isVisible(navA)) focusEl(navA);
+    }
+  }
+
+  function renderTopbar() {
+    var browsing = state.view !== 'settings' && state.view !== 'installed' && state.view !== 'search';
+    $('#platformChips').style.display = browsing ? '' : 'none';
+    $('#sortChips').style.display = browsing ? '' : 'none';
+    var c = counts();
+    $$('#platformChips .chip').forEach(function (b) {
+      var key = b.dataset.plat;
+      var n = key === 'fav' ? c.fav : (key === 'tv' ? c.tv : c.android);
+      b.innerHTML = (key === 'fav' ? '收藏' : (key === 'tv' ? 'TV 可装' : '安卓包')) + '<span class="n">' + n + '</span>';
+      b.classList.toggle('on', key === state.plat);
+    });
+    $$('#sortChips .chip').forEach(function (b) { b.classList.toggle('on', b.dataset.sort === state.sort); });
+    $$('#nav .nav-item').forEach(function (b) { b.classList.toggle('active', b.dataset.view === state.view); });
+    // 右上角不再显示「索引：直连/本地缓存」这类半截文字，索引信息只留在左栏底部和设置页
+  }
+
+  function renderInstalled(box) {
+    refreshInstalled();
+    var rows = state.installed.map(function (a) {
+      var repo = '';
+      for (var k in state.pkgMap) { if (state.pkgMap[k] === a.pkg) { repo = k; break; } }
+      return '' +
+        '<div class="row" data-f data-fkey="inst:' + esc(a.pkg) + '">' +
+        '<span class="ico"><span class="letter" style="display:flex;align-items:center;justify-content:center;width:100%;height:100%">' + esc(letterOf(a.label || a.pkg)) + '</span></span>' +
+        '<span class="grow"><span class="t">' + esc(a.label || a.pkg) + '</span>' +
+        '<span class="d">' + esc(a.pkg) + ' · v' + esc(a.vn || a.vcode || '') + (repo ? ' · ' + esc(repo) : '') + '</span></span>' +
+        '<span class="tail"><button class="btn" data-f data-act="launch" data-pkg="' + esc(a.pkg) + '" data-fkey="inst:open:' + esc(a.pkg) + '">打开</button>' +
+        '<button class="btn danger" data-f data-act="uninstall" data-pkg="' + esc(a.pkg) + '" data-fkey="inst:del:' + esc(a.pkg) + '">卸载</button></span></div>';
+    }).join('');
+    box.innerHTML = '<div class="sectlabel">已安装 / 可卸载 ' + state.installed.length + ' 个（系统应用不计）</div>' +
+      (rows ? '<div class="rows">' + rows + '</div>' : '<div class="empty">还没有装过别的应用</div>');
+    restoreFocus();
+  }
+
+  function updBtnHtml() {
+    var u = updState();
+    if (u.state === 'checking') return '<button class="btn" data-f data-act="checkupd" data-fkey="upd">正在检查…</button>';
+    if (u.state === 'new') return '<button class="btn primary" data-f data-act="selfupdate" data-fkey="upd">下载并安装 ' + esc(u.ver) + '</button>';
+    if (u.state === 'latest') return '<button class="btn" data-f data-act="checkupd" data-fkey="upd">已是最新 ' + esc(u.ver) + '</button>';
+    if (u.state === 'error') return '<button class="btn" data-f data-act="checkupd" data-fkey="upd">重试检查更新</button>';
+    return '<button class="btn primary" data-f data-act="checkupd" data-fkey="upd">检查更新</button>';
+  }
+
+  // 主题色：色点选择器
+  function accentHtml() {
+    var theme = resolvedTheme();
+    return '<div class="setting-row">' +
+      ACCENTS.map(function (a) {
+        var c = theme === 'light' ? a.light[0] : a.dark[0];
+        return '<button class="chip dot' + (settings.accent === a.id ? ' on' : '') + '" data-f data-act="accent" data-value="' + a.id +
+          '" data-fkey="accent:' + a.id + '"><i class="sw" style="background:' + c + '"></i>' + a.label + '</button>';
+      }).join('') + '</div>';
+  }
+
+  // 背景图：内置几张随包底图 + 本机图片（系统有选择器时可用）+ 透明度档位
+  function bgHtml() {
+    var ops = BG_OP.map(function (v) {
+      var pct = Math.round(v * 100);
+      var on = Math.abs((settings.bgOp || 0) - v) < 0.01;
+      return '<button class="chip' + (on ? ' on' : '') + '" data-f data-act="bgop" data-value="' + v + '" data-fkey="bgop:' + v + '">' + pct + '%</button>';
+    }).join('');
+    var curId = BG_SRC[state.bgUrl] || '';
+    var presets = BG_PRESETS.map(function (p) {
+      return '<button class="chip' + (curId === p.id ? ' on' : '') + '" data-f data-act="bgpreset" data-value="' + p.src +
+        '" data-fkey="bgp:' + p.id + '">' + p.label + '</button>';
+    }).join('');
+    return '<div class="setting-row">' + presets +
+      '<button class="chip" data-f data-act="pickbg" data-fkey="pickbg">' + (state.bgBusy ? '选择中…' : '本机图片') + '</button>' +
+      (state.bgUrl ? '<button class="chip" data-f data-act="clearbg" data-fkey="clearbg">不用背景图</button>' : '') +
+      '</div>' +
+      (state.bgUrl ? '<div class="setting-row"><span class="rowlabel">透明度</span>' + ops + '</div>' : '') +
+      '<div class="hint">背景图只是垫在最底下的柔化底图，调透明度不会影响文字和卡片可读性。</div>';
+  }
+
+  // ── 背景图 ──────────────────────────────────────────────────────────────
+  // 交给原生打开系统图片选择器；原生读图后缩到 1600px 再回推 dataURL，页面不做文件权限
+  function pickBg() {
+    if (state.bgBusy) return;
+    var r = shell('pick_image', { id: 'bg' });
+    if (!r || r.ok === false) {
+      toast('打不开图片选择器：' + ((r && r.error) || '原生没响应'), 3600);
+      return;
+    }
+    state.bgBusy = true;
+    render();
+  }
+  function onBgResult(ev) {
+    state.bgBusy = false;
+    if (!ev.ok) {
+      if (ev.error && ev.error !== 'cancel') toast('背景图没取到：' + ev.error, 3600);
+      render();
+      return;
+    }
+    state.bgUrl = ev.dataUrl || '';
+    try { writeJson(BG_KEY, state.bgUrl); } catch (e) { toast('图太大存不下，换张小一点的', 3200); }
+    applyBg();
+    render();
+    toast('背景图已更换，可以在下面调透明度');
+  }
+
+  function renderSettings(box) {
+    var themes = [['system', '跟随系统'], ['dark', '深色'], ['light', '浅色']];
+    var u = updState();
+    box.innerHTML = '<div class="settings-fit">' +
+      '<div class="sectlabel">外观</div>' +
+      '<div class="setting-row">' +
+      themes.map(function (t) {
+        return '<button class="chip' + (settings.theme === t[0] ? ' on' : '') + '" data-f data-act="theme" data-value="' + t[0] + '" data-fkey="theme:' + t[0] + '">' + t[1] + '</button>';
+      }).join('') + '</div>' +
+      '<div class="setting-row">' +
+      '<button class="chip' + (!settings.list ? ' on' : '') + '" data-f data-act="layout" data-value="grid" data-fkey="layout:grid">九宫格</button>' +
+      '<button class="chip' + (settings.list ? ' on' : '') + '" data-f data-act="layout" data-value="list" data-fkey="layout:list">列表</button>' +
+      '</div>' +
+      accentHtml() + bgHtml() +
+      '<div class="sectlabel">索引</div>' +
+      '<div class="setting-card"><div class="txt">' +
+      '<b>' + state.items.length + ' 个可装</b>（TV 可装 ' + counts().tv + ' · 安卓包 ' + counts().android + ' · 收藏 ' + counts().fav + '）<br>' +
+      '来源：' + esc(state.indexFrom || '—') + '　日期：' + esc(state.indexAt || '—') + '<br>' +
+      '索引每天更新一次；搜索先查本地索引，再在线搜一次 GitHub。' +
+      '</div><button class="btn" data-f data-act="reload" data-fkey="reload">重新拉取索引</button></div>' +
+      '<div class="sectlabel">网络</div>' +
+      '<div class="setting-card col"><div class="txt">' +
+      (state.probe && state.probe.length ? probeHtml() :
+        '取安装包要经过 GitHub 接口，国内直连常被限流，会自动改走官方镜像。<br>装不上时先点右边测一遍，看是哪条通路不通。') +
+      '</div><div class="actcol">' +
+      '<button class="btn' + (state.probing ? '' : ' primary') + '" data-f data-act="probe" data-fkey="probe">' +
+      (state.probing ? '检测中…' : '网络体检') + '</button>' +
+      '</div></div>' +
+      '<div class="sectlabel">GitHub 账号</div>' +
+      '<div class="setting-card col"><div class="txt">' +
+      (ghToken()
+        ? '已登录 <b>@' + esc((ghProfile() || {}).login || 'GitHub') + '</b>，在线搜索走你的账号，配额比匿名高得多。<br>令牌只存这台电视本地，只发往 api.github.com。'
+        : '登录后在线搜索走你的 GitHub 账号，配额比匿名高得多；不登录也能用，只是搜得少一点。') +
+      '</div><div class="actcol">' +
+      (ghToken()
+        ? '<button class="btn" data-f data-act="gh-logout" data-fkey="gh:logout">退出登录</button>'
+        : '<button class="btn primary" data-f data-act="gh-login" data-fkey="gh:login">用手机输入令牌登录</button>' +
+          '<button class="btn" data-f data-act="gh-token-page" data-fkey="gh:tpage">打开令牌页</button>') +
+      '</div></div>' +
+      '<div class="sectlabel">翻译</div>' +
+      '<div class="setting-card"><div class="txt">' + esc(mtText()) + '</div><div class="actcol">' + mtBtnHtml() + '</div></div>' +
+      '<div class="sectlabel">关于</div>' +
+      '<div class="setting-card col"><div class="txt">' +
+      '<b>StarScout TV ' + esc(curVersion()) + '</b>（独立包名 com.starscout.tv，可与手机版共存）<br>' +
+      '安装走系统安装器，首次需在「设置 → 应用 → 特殊权限 → 安装未知应用」里允许本应用。<br>' +
+      '遥控器：方向键移动焦点，OK 确认，返回键逐级退出。' +
+      (u.state === 'error' ? '<div class="upd-err">上次检查失败：' + esc(u.msg || '网络不通') + '</div>' : '') +
+      '</div><div class="actcol">' + updBtnHtml() +
+      '<button class="btn" data-f data-act="gh" data-full="sudq666/StarScout" data-fkey="gh">打开项目主页</button>' +
+      '</div></div>' +
+      '</div>';
+    restoreFocus();
+    fitSettings();
+  }
+
+  // 设置页整体压进一屏：内容高过可用高度就等比缩小，不出滚动条、顶部不被顶栏压住
+  function fitSettings() {
+    var box = $('#content');
+    var wrap = box && box.querySelector('.settings-fit');
+    if (!box || !wrap) return;
+    wrap.style.transform = 'none';
+    wrap.style.width = '100%';
+    var avail = box.clientHeight - 10;
+    var natural = wrap.scrollHeight;
+    if (natural <= 0 || avail <= 0) return;
+    var k = avail / natural;
+    if (k < 0.995) {
+      k = Math.max(0.55, k);
+      wrap.style.transform = 'scale(' + k.toFixed(4) + ')';
+      wrap.style.width = (100 / k).toFixed(3) + '%';
+    }
+  }
+
+  var HIST_KEY = 'ss_hist_v1';
+
+  function readHist() {
+    var h = readJson(HIST_KEY, []);
+    return Array.isArray(h) ? h.slice(0, 8) : [];
+  }
+  function pushHist(q) {
+    q = (q || '').trim();
+    if (!q) return;
+    var h = readHist().filter(function (x) { return x.toLowerCase() !== q.toLowerCase(); });
+    h.unshift(q);
+    writeJson(HIST_KEY, h.slice(0, 8));
+  }
+
+  /** 热门榜：只留一个综合榜，不堆一堆没用的分类榜 */
+  function hotGroups() {
+    var score = function (i) { return (i.stars || 0) * (i.tv ? 1.6 : 1); };
+    var top = state.items.slice()
+      .filter(function (i) { return (i.stars || 0) >= 100; })
+      .sort(function (a, b) { return score(b) - score(a); })
+      .slice(0, 16);
+    return top.length ? [{ label: '热门搜索', items: top }] : [];
+  }
+
+  function searchMatches() {
+    var q = state.query.trim().toLowerCase();
+    if (!q) return [];
+    return state.items.filter(function (i) {
+      return (i.full + ' ' + i.desc + ' ' + i.topics.join(' ')).toLowerCase().indexOf(q) >= 0;
+    }).sort(function (a, b) { return b.stars - a.stars; }).slice(0, 60);
+  }
+
+  // ── 输入框光标：左/右键移动，字母插在光标处，退格删光标前一个字 ──────────
+  function caretAt() {
+    var q = state.query || '';
+    var c = Number(state.caret);
+    if (!isFinite(c)) c = q.length;
+    return Math.max(0, Math.min(q.length, c));
+  }
+  function insertText(text) {
+    text = String(text == null ? '' : text);
+    if (!text) return;
+    var q = state.query || '', c = caretAt();
+    state.query = (q.slice(0, c) + text + q.slice(c)).slice(0, 40);
+    state.caret = Math.min(state.query.length, c + text.length);
+  }
+  function delBack() {
+    var q = state.query || '', c = caretAt();
+    if (!c) return;
+    state.query = q.slice(0, c - 1) + q.slice(c);
+    state.caret = c - 1;
+  }
+  function boxHtml() {
+    var q = state.query || '', c = caretAt();
+    if (!q) return '<span class="ph">输入应用名 / 作者名</span><span class="caret"></span>';
+    return '<span class="btxt">' + esc(q.slice(0, c)) + '</span><span class="caret"></span>' +
+      '<span class="btxt">' + esc(q.slice(c)) + '</span>';
+  }
+
+  // ── 在线搜索：本地索引之外，再问一次 GitHub，按仓库全名去重合并 ──────────
+  var SEARCH_API = 'https://api.github.com/search/repositories?q=';
+  function onlineItem(r) {
+    if (!r || !r.full_name) return null;
+    var parts = String(r.full_name).split('/');
+    var topics = Array.isArray(r.topics) ? r.topics : [];
+    var desc = r.description || '';
+    var hay = (r.full_name + ' ' + desc + ' ' + topics.join(' ')).toLowerCase();
+    var it = {
+      full: r.full_name, owner: (r.owner && r.owner.login) || parts[0], name: r.name || parts[1] || r.full_name,
+      desc: desc, stars: Number(r.stargazers_count) || 0,
+      updated: r.pushed_at || '', created: r.created_at || '', topics: topics,
+      version: '', tv: TV_WORDS.test(hay) || TV_KNOWN.test(hay), cat: categoryOf(hay),
+      pkg: state.pkgMap[r.full_name] || '', online: true
+    };
+    // 在线查到的仓库也要能点开详情、能装，先登记进索引表
+    if (!state.byFull[it.full]) state.byFull[it.full] = it;
+    return it;
+  }
+  function onlineSearch(q) {
+    q = (q || '').trim();
+    if (!q) return;
+    var had = state.oq && state.oq.q === q ? state.oq : null;
+    state.oq = { q: q, busy: true, done: false, err: (had ? '' : ''), list: had ? had.list : [] };
+    var tail = '&sort=stars&order=desc&per_page=30';
+    var enc = encodeURIComponent(q + ' in:name,description,topics');
+    var direct = SEARCH_API + enc + tail;
+    // 登录后只打直连（带令牌），镜像不透传 Authorization
+    var urls = ghToken() ? [direct] : [direct].concat(MIRRORS.map(function (m) { return m + direct; }));
+    var i = 0;
+    (function next() {
+      var oq = state.oq;
+      if (!oq || oq.q !== q) return;
+      if (i >= urls.length) {
+        oq.busy = false; oq.done = true;
+        if (!oq.err) oq.err = '接口都不通';
+        if (state.view === 'search') render();
+        return;
+      }
+      var u = urls[i++];
+      ghRequest(u, 9000).then(function (data) {
+        var cur = state.oq;
+        if (!cur || cur.q !== q) return;
+        var rows = (data && Array.isArray(data.items)) ? data.items : [];
+        cur.list = rows.map(onlineItem).filter(Boolean);
+        cur.busy = false; cur.done = true; cur.err = '';
+        if (state.view === 'search') render();
+      }).catch(function (e) {
+        var cur = state.oq;
+        if (!cur || cur.q !== q) return;
+        var msg = (e && e.message) || '不通';
+        cur.err = /40[13]|rate|limit/i.test(msg)
+          ? (ghToken() ? 'GitHub 暂时拒绝了这个请求（稍等再试）' : 'GitHub 限流了：未登录每分钟只有 10 次，可在设置里登录 GitHub 账号')
+          : ('网络不通（' + msg + '）');
+        next();
+      });
+    })();
+  }
+
+  function resultsHtml() {
+    var local = searchMatches();
+    var oq = state.oq && state.oq.q === (state.query || '').trim() ? state.oq : null;
+    var online = oq ? (oq.list || []) : [];
+    var seen = {}, merged = [];
+    local.concat(online).forEach(function (it) {
+      if (seen[it.full]) return;
+      seen[it.full] = 1;
+      merged.push(it);
+    });
+    merged.sort(function (a, b) { return (b.stars || 0) - (a.stars || 0); });
+    var head = '<div class="sr-t">搜索结果 ' + merged.length + ' 个' +
+      (oq && oq.busy ? '<span class="sr-busy">· 正在在线搜 GitHub…</span>' : '') + '</div>';
+    var note = '';
+    if (oq && oq.err) note = '<div class="sr-warn">在线搜索没成：' + esc(oq.err) + '（本地结果照常显示，再按一次「搜索」可重试）</div>';
+    else if (oq && oq.done && !online.length) note = '<div class="sr-warn">在线没搜到更多，下面是本地索引的结果。</div>';
+    var body = merged.length
+      ? '<div class="grid">' + merged.map(cardHtml).join('') + '</div>'
+      : '<div class="empty">没找到「' + esc(state.query) + '」' + (oq && oq.busy ? '，正在在线搜…' : '，换个词试试') + '</div>';
+    return head + note + body;
+  }
+
+  function hotHtml() {
+    var groups = hotGroups();
+    if (!groups.length) return '<div class="empty">索引还没拉下来</div>';
+    return groups.map(function (g) {
+      return '<div class="hot-wrap"><div class="hot-label">' + esc(g.label) + '</div>' +
+        '<div class="hot-chips">' + g.items.map(function (i, idx) {
+          var cls = idx < 3 ? ' lg' : (idx < 8 ? ' md' : '');
+          return '<button class="hot-chip' + cls + '" data-f data-act="open" data-full="' + esc(i.full) + '" data-fkey="hot:' + esc(i.full) + '">' +
+            esc(i.name) + '<span class="st">★' + fmtStars(i.stars) + '</span></button>';
+        }).join('') + '</div></div>';
+    }).join('');
+  }
+
+  function histRowsHtml() {
+    var h = readHist();
+    if (!h.length) return '<div class="hist-empty">还没有搜索记录</div>';
+    return h.map(function (x, i) {
+      return '<div class="hist-row">' +
+        '<button class="hist-chip" data-f data-act="hist" data-idx="' + i + '" data-k="' + esc(x) + '" data-fkey="h:' + i + '">' + esc(x) + '</button>' +
+        '<button class="btn tiny del" data-f data-act="histdel" data-idx="' + i + '" data-fkey="hx:' + i + '">✕</button>' +
+        '</div>';
+    }).join('');
+  }
+
+  function renderSearch(box) {
+    var keys = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789'.split('');
+    var kb = keys.map(function (k) {
+      return '<button class="key" data-f data-act="key" data-k="' + k + '" data-fkey="k:' + k + '">' + k + '</button>';
+    }).join('');
+    var hist = readHist();
+
+    box.innerHTML = '<div class="search-wrap">' +
+      // 第 1 栏：搜索历史，可删单条、可整体清空
+      '<div class="search-hist" data-domain="hist">' +
+      '<div class="sl-head"><span class="sl-t">搜索历史</span>' +
+      (hist.length ? '<button class="btn tiny" data-f data-act="histclear" data-fkey="h:clear">清空</button>' : '') +
+      '</div>' +
+      '<div class="hist-list">' + histRowsHtml() + '</div>' +
+      '</div>' +
+      // 第 2 栏：输入框 + 功能键 + 键盘（整栏右移，一屏内不滚动）
+      '<div class="search-left" data-domain="pad">' +
+      '<div class="search-box" data-f data-fkey="s:box">' + boxHtml() + '</div>' +
+      '<div class="sl-actions">' +
+      '<button class="btn primary" data-f data-act="dosearch" data-fkey="s:go">搜索</button>' +
+      '<button class="btn" data-f data-act="back" data-fkey="k:back">退格</button>' +
+      '<button class="btn" data-f data-act="qr" data-fkey="k:qr">扫码输入</button>' +
+      '<button class="btn" data-f data-act="clear" data-fkey="k:clear">清空</button>' +
+      '</div>' +
+      '<div class="keyboard">' + kb + '</div>' +
+      '</div>' +
+      // 第 3 栏：有输入是结果，没输入是热门（小字号、靠右）
+      '<div class="search-right" data-domain="list">' +
+      (state.query ? resultsHtml() : hotHtml()) +
+      '</div>' +
+      '</div>';
+
+    // 保持当前焦点所在的控件（按字母不要跳回输入框）；实在找不到才回输入框
+    var fk = state.focusKey;
+    var t = fk ? $('[data-fkey="' + fk.replace(/"/g, '\\"') + '"]') : null;
+    if (t && isVisible(t)) focusEl(t);
+    else focusEl($('[data-fkey="s:box"]'));
+  }
+
+  // ── 覆盖层 ──────────────────────────────────────────────────────────────
+  function overlayOpen() {
+    var ov = $('#overlay');
+    return ov && !ov.classList.contains('hidden');
+  }
+  function openOverlay(html, focusSelector) {
+    var ov = $('#overlay');
+    ov.innerHTML = html;
+    ov.classList.remove('hidden');
+    hostState(true, 'layer');
+    var target = focusSelector ? $(focusSelector) : $('#overlay .btn');
+    focusEl(target || $('#overlay [data-f]'));
+  }
+  function closeOverlay() {
+    var ov = $('#overlay');
+    ov.classList.add('hidden');
+    ov.innerHTML = '';
+    state.detailPkg = '';
+    hostState(false, state.view);
+    restoreFocus(true);
+  }
+
+  // ── 简介翻译：先看缓存，再走免密钥接口（Google 翻译 → MyMemory 兜底） ────
+  var trCache = null;
+  function trAll() { if (!trCache) trCache = readJson(TR_KEY, {}) || {}; return trCache; }
+  function trHash(s) {
+    var h = 5381, t = String(s || '');
+    for (var i = 0; i < t.length; i++) h = ((h << 5) + h + t.charCodeAt(i)) | 0;
+    return String(h);
+  }
+  function trGet(full, src) {
+    var e = trAll()[full];
+    return (e && e.h === trHash(src) && e.zh) ? e.zh : '';
+  }
+  function trPut(full, src, zh) {
+    var c = trAll();
+    c[full] = { h: trHash(src), zh: zh };
+    writeJson(TR_KEY, c);
+  }
+  // 只有「英文为主、没有中文」的简介才需要翻译，中文简介不显示这个按钮
+  function needTr(text) {
+    text = String(text || '');
+    return /[A-Za-z]{3}/.test(text) && !/[\u4e00-\u9fff]/.test(text);
+  }
+  function fetchText(url, ms) {
+    return new Promise(function (resolve, reject) {
+      var ctl = window.AbortController ? new AbortController() : null;
+      var timer = setTimeout(function () { if (ctl) ctl.abort(); reject(new Error('超时')); }, ms || 8000);
+      fetch(url, ctl ? { signal: ctl.signal, cache: 'no-store' } : { cache: 'no-store' })
+        .then(function (r) { clearTimeout(timer); if (!r.ok) throw new Error('HTTP ' + r.status); return r.text(); })
+        .then(resolve)
+        .catch(function (e) { clearTimeout(timer); reject(e); });
+    });
+  }
+  function parseTr(txt) {
+    try {
+      var j = JSON.parse(txt);
+      if (Array.isArray(j) && Array.isArray(j[0])) {
+        var out = j[0].map(function (seg) { return (seg && seg[0]) ? seg[0] : ''; }).join('');
+        if (out) return out;
+      }
+      if (j && j.responseData && j.responseData.translatedText) return j.responseData.translatedText;
+    } catch (e) { }
+    return '';
+  }
+  // 免密钥在线翻译：MyMemory 优先（国内能直连、CORS *、单次 500 字符），
+  // 撞 429/403 = 当天匿名额度没了，整段冷却 30 分钟，别每点一次又白等一趟；
+  // 之后才试 Google GTX（国内基本直连不通，给短超时，别让人干等）。
+  var MM_COOL_KEY = 'ss_tv_mm_cool';
+  function mmOpen() {
+    var until = 0;
+    try { until = Number(sessionStorage.getItem(MM_COOL_KEY) || 0); } catch (e) { until = 0; }
+    return Date.now() >= until;
+  }
+  function mmCool(ms) {
+    try { sessionStorage.setItem(MM_COOL_KEY, String(Date.now() + (ms || 30 * 60 * 1000))); } catch (e) { }
+  }
+  function normTr(raw) {
+    var t = String(raw || '').trim();
+    if (!t) return '';
+    // MyMemory 额度用完/超长会回一段英文警告，不能当译文
+    if (/MYMEMORY WARNING|QUERY LENGTH LIMIT|INVALID/i.test(t)) return '';
+    return t;
+  }
+  // ── 离线（设备端）翻译：跟手机版同一套 —— 词表随包、模型首次按需下载 ────────
+  var MT_STATE = { state: 'unknown', pct: 0, downloading: false, error: '', done: 0, total: 0 };
+  function mtRefresh() {
+    var r = shell('mt_status');
+    if (!r || r.ok === false) {
+      MT_STATE.state = 'unknown';
+      MT_STATE.error = (r && r.error) || '';
+      return MT_STATE;
+    }
+    MT_STATE.state = r.state || 'unknown';
+    MT_STATE.error = r.error || '';
+    MT_STATE.done = Number(r.bytes) || 0;
+    MT_STATE.total = Number(r.total) || 0;
+    return MT_STATE;
+  }
+  function mtReady() { return MT_STATE.state === 'installed'; }
+  var mtSeq = 0, mtWait = {};
+  function nativeTranslate(text) {
+    return new Promise(function (resolve, reject) {
+      if (!window.StarScoutShell || !window.StarScoutShell.call) { reject(new Error('没有原生桥')); return; }
+      var id = 'mt' + (++mtSeq) + '_' + Date.now();
+      var timer = setTimeout(function () { delete mtWait[id]; reject(new Error('设备端翻译超时')); }, 45000);
+      mtWait[id] = function (ev) {
+        clearTimeout(timer);
+        delete mtWait[id];
+        if (ev && ev.ok && ev.text) resolve(ev.text);
+        else reject(new Error('设备端没译出来'));
+      };
+      var r = shell('mt_translate', { id: id, text: text });
+      if (!r || r.ok === false) {
+        clearTimeout(timer);
+        delete mtWait[id];
+        reject(new Error((r && r.error) || '设备端翻译没起来'));
+      }
+    });
+  }
+  function mtPrepare() {
+    if (MT_STATE.downloading) return;
+    MT_STATE.downloading = true;
+    MT_STATE.pct = 0;
+    var r = shell('mt_prepare');
+    if (!r || r.ok === false) {
+      MT_STATE.downloading = false;
+      toast('离线包没起来：' + ((r && r.error) || '原生没响应'), 4200);
+      return;
+    }
+    toast('开始下载离线翻译包（约 154MB），进度在设置页', 4600);
+  }
+  function mtCancel() {
+    shell('mt_cancel');
+    MT_STATE.downloading = false;
+    toast('已取消下载离线包');
+  }
+  function mtText() {
+    if (MT_STATE.state === 'installed') return '设备端离线翻译已就绪：简介先在本机翻，译不出来再走在线。';
+    if (MT_STATE.downloading) {
+      var pct = Math.round(MT_STATE.pct || 0);
+      return '离线翻译包下载中 ' + pct + '%（约 154MB，首次要下三个模型，之后不用再下）。';
+    }
+    if (MT_STATE.state === 'unsupported') return '这台设备的 CPU 不支持设备端翻译（缺 NEON），只能走在线。';
+    return '装一次离线包（约 154MB），以后断网也能把英文简介译成中文；不装就只能走在线接口，国内经常连不上。';
+  }
+  function mtBtnHtml() {
+    if (MT_STATE.state === 'installed') return '<button class="btn" data-f data-act="mtcheck" data-fkey="mt">已启用（设备端）</button>';
+    if (MT_STATE.downloading) return '<button class="btn danger" data-f data-act="mtcancel" data-fkey="mt">取消下载</button>';
+    if (MT_STATE.state === 'unsupported') return '<button class="btn" data-f data-act="mtcheck" data-fkey="mt">不支持</button>';
+    return '<button class="btn primary" data-f data-act="mtprepare" data-fkey="mt">下载离线包</button>';
+  }
+
+  function translateText(text) {
+    var q = String(text || '').trim();
+    if (!q) return Promise.reject(new Error('没有简介可翻'));
+    mtRefresh();
+    // 顺序与手机版一致：离线包在 → 设备端先行、在线兜底；不在 → 在线先行、离线兜底
+    if (mtReady()) {
+      return nativeTranslate(q).then(function (zh) {
+        if (!zh) throw new Error('空译文');
+        return zh;
+      }).catch(function () { return onlineTranslate(q); });
+    }
+    return onlineTranslate(q).catch(function (e) {
+      return nativeTranslate(q).catch(function () { throw e; });
+    });
+  }
+
+  function onlineTranslate(text) {
+    var q = String(text || '').trim();
+    if (!q) return Promise.reject(new Error('没有简介可翻'));
+    var mm = 'https://api.mymemory.translated.net/get?q=' + encodeURIComponent(q.slice(0, 480)) + '&langpair=en%7Czh-CN';
+    var g1 = 'https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=zh-CN&dt=t&q=' + encodeURIComponent(q);
+    var g2 = 'https://translate.google.com/translate_a/single?client=gtx&sl=auto&tl=zh-CN&dt=t&q=' + encodeURIComponent(q);
+    var steps = [];
+    if (mmOpen()) steps.push({ u: mm, ms: 3000, mm: true });
+    steps.push({ u: g1, ms: 4000 });
+    steps.push({ u: g2, ms: 3000 });
+    var i = 0, why = [];
+    function step() {
+      if (i >= steps.length) {
+        var msg = why.join('；') || '接口都不通';
+        if (!mmOpen()) msg = 'MyMemory 今天免费用完了，' + msg;
+        return Promise.reject(new Error(msg));
+      }
+      var s = steps[i++];
+      var host = s.u.replace(/^https?:\/\//, '').split('/')[0];
+      return fetchText(s.u, s.ms).then(function (txt) {
+        var zh = normTr(parseTr(txt));
+        if (!zh) throw new Error(/MYMEMORY/i.test(txt) ? '额度用完' : '没取到译文');
+        return zh;
+      }).catch(function (e) {
+        var m = (e && e.message) || '不通';
+        if (s.mm && /HTTP 429|HTTP 403|额度/.test(m)) mmCool();
+        why.push(host + '：' + m);
+        return step();
+      });
+    }
+    return step();
+  }
+  function doTranslate(full) {
+    var item = state.byFull[full];
+    if (!item || !item.desc) { toast('这个项目没有简介'); return; }
+    if (state.trBusy) { toast('上一段还在翻'); return; }
+    state.trBusy = full;
+    state.trErr = ''; state.trErrFor = '';
+    state.trView = 'zh';
+    openDetail(full, true);
+    focusEl($('[data-fkey="d:tr"]'));
+    translateText(item.desc).then(function (zh) {
+      state.trBusy = '';
+      trPut(full, item.desc, zh);
+      if (overlayOpen() && state.detailFull === full) {
+        openDetail(full, true);
+        focusEl($('[data-fkey="d:tr"]'));
+      }
+      toast('已译为中文，按「显示原文」可切回去');
+    }).catch(function (e) {
+      state.trBusy = '';
+      // 给电视用户看的话，别甩接口地址和状态码
+      var raw = ((e && e.message) || '');
+      state.trErr = /429|403|额度/.test(raw) ? '免费翻译额度今天用完了，过会儿再试'
+        : /超时|timeout|Failed to fetch|NetworkError/i.test(raw) ? '翻译接口连不上，先看原文吧'
+        : mtReady() ? '设备端和在线都没译出来，先看原文吧'
+        : '翻译没成——在线接口连不上，本机又没装离线翻译包（设置 → 翻译 里可以下载）';
+      state.trErrFor = full;
+      if (overlayOpen() && state.detailFull === full) {
+        openDetail(full, true);
+        focusEl($('[data-fkey="d:tr"]'));
+      }
+      toast('翻译没成，原因写在简介下方', 3600);
+    });
+  }
+
+  function openDetail(full, keep) {
+    var item = state.byFull[full];
+    if (!item) return;
+    if (!keep) { state.trView = 'zh'; state.trErr = ''; state.trErrFor = ''; }
+    state.detailFull = full;
+    var pkg = state.pkgMap[full];
+    state.detailPkg = pkg || '';
+    var inst = pkg ? installedPkgs()[pkg] : null;
+    state.focusKey = 'd:only';
+    var actions = [];
+    if (inst) {
+      actions.push('<button class="btn primary" data-f data-act="launch" data-pkg="' + esc(pkg) + '" data-fkey="d:launch">打开应用</button>');
+      actions.push('<button class="btn danger" data-f data-act="uninstall" data-pkg="' + esc(pkg) + '" data-fkey="d:uninstall">卸载</button>');
+    } else {
+      actions.push('<button class="btn primary" data-f data-act="install" data-full="' + esc(full) + '" data-fkey="d:install">下载并安装</button>');
+    }
+    actions.push('<button class="btn favbtn' + (isFav(full) ? ' on' : '') + '" data-f data-act="fav" data-full="' + esc(full) + '" data-fkey="d:fav">' +
+      (isFav(full) ? '★ 已收藏' : '☆ 收藏') + '</button>');
+    var raw = item.desc || '';
+    var zh = raw ? trGet(full, raw) : '';
+    var showing = !!zh && state.trView !== 'raw';
+    if (zh) {
+      actions.push('<button class="btn" data-f data-act="tr" data-full="' + esc(full) + '" data-fkey="d:tr">' +
+        (showing ? '显示原文' : '显示中文') + '</button>');
+    } else if (raw && needTr(raw)) {
+      actions.push('<button class="btn" data-f data-act="tr" data-full="' + esc(full) + '" data-fkey="d:tr">' +
+        (state.trBusy === full ? '翻译中…' : '译为中文') + '</button>');
+    }
+    actions.push('<button class="btn" data-f data-act="gh" data-full="' + esc(full) + '" data-fkey="d:gh">GitHub 页面</button>');
+    actions.push('<button class="btn" data-f data-act="close" data-fkey="d:close">返回</button>');
+
+    var descHtml = '<div class="detail-desc">' + esc(raw ? (showing ? zh : raw) : '这个项目没有写简介，直接去 GitHub 看吧。') + '</div>';
+    if (state.trErr && state.trErrFor === full) {
+      descHtml += '<div class="owner" style="color:#ffb4b4">翻译没成：' + esc(state.trErr) + '</div>';
+    }
+
+    openOverlay('<div class="sheet" data-domain="overlay">' +
+      '<div class="detail-top"><div class="bigico ' + toneCls(item.owner, item.name) + '"><span class="letter">' + esc(letterOf(item.name)) + '</span><img data-step="1" data-owner="' + esc(item.owner) + '" src="' + esc(iconUrl(item.owner)) + '" onload="this.classList.add(\'on\')" onerror="ssImgFail(this)"></div>' +
+      '<div><h2>' + esc(item.name) + '</h2><div class="owner">' + esc(item.full) + '</div>' +
+      '<div class="badges" style="margin-top:10px">' + badgeHtml(item) +
+      (isFav(full) ? '<span class="badge ghost" style="color:#ffe08a">★ 已收藏</span>' : '') +
+      '<span class="badge ghost">★ ' + fmtStars(item.stars) + '</span>' +
+      (item.version ? '<span class="badge ghost">' + esc(item.version) + '</span>' : '') +
+      (item.updated ? '<span class="badge ghost">更新 ' + fmtDate(item.updated) + '</span>' : '') +
+      (inst ? '<span class="badge ghost">已装 v' + esc(inst.vn || '') + '</span>' : '') +
+      '</div></div></div>' +
+      descHtml +
+      ((item.topics || []).length ? '<div class="badges">' + item.topics.slice(0, 10).map(function (t) { return '<span class="badge ghost">' + esc(t) + '</span>'; }).join('') + '</div>' : '') +
+      '<div class="actions">' + actions.join('') + '</div></div>', '#overlay .btn.primary');
+  }
+
+  // 扫码面板：真弹层，失败原因写在面板里
+  function openQrPanel() {
+    state.qrError = '';
+    var res = shell('input_start');
+    if (!res || !res.ok) {
+      state.qrError = (res && res.error) || '局域网服务没能启动（可能是盒子还没连上路由器）';
+      renderQrPanel(null);
+      return;
+    }
+    state.qrUrl = res.url;
+    var qr = shell('qr', { text: res.url, size: 480 });
+    if (!qr || !qr.ok) {
+      state.qrError = (qr && qr.error) || '二维码生成失败';
+      renderQrPanel(null);
+      return;
+    }
+    state.qr = qr.data;
+    renderQrPanel(qr.data);
+    stopQrPoll();
+    state.qrTimer = setInterval(function () {
+      var got = shell('input_poll');
+      if (got && got.ok && got.text) {
+        insertText(got.text.trim());
+        stopQr();
+        setView('search');
+      }
+    }, 1200);
+  }
+
+  function renderQrPanel(dataUrl) {
+    var body = dataUrl
+      ? '<img src="' + esc(dataUrl) + '" alt="扫码输入">' +
+        '<div class="qtx"><b>手机扫码，在手机上打字</b>' +
+        '① 用手机相机或微信扫码<br>② 打开页面后在输入框里敲应用名<br>③ 点「发送到电视」，这里会自动填好' +
+        '<div class="url">' + esc(state.qrUrl) + '</div>' +
+        '手机和电视连同一台路由器即可，不走公网。' +
+        '<div style="margin-top:14px"><button class="btn" data-f data-act="qrstop" data-fkey="qr:stop">关闭扫码</button></div></div>'
+      : '<div class="qtx"><b>扫码输入暂时用不了</b><div class="err">' + esc(state.qrError) + '</div>' +
+        '可以先用下面的字母键盘搜，或者检查盒子是否已连上路由器。' +
+        '<div style="margin-top:14px"><button class="btn" data-f data-act="qrstop" data-fkey="qr:stop">知道了</button></div></div>';
+    openOverlay('<div class="sheet qr-panel" data-domain="overlay">' + body + '</div>', '#overlay .btn');
+  }
+
+  function stopQrPoll() {
+    if (state.qrTimer) { clearInterval(state.qrTimer); state.qrTimer = null; }
+  }
+  function stopQr() {
+    stopQrPoll();
+    state.qr = null;
+    state.qrUrl = '';
+    state.qrError = '';
+    shell('input_stop');
+    if (overlayOpen()) closeOverlay();
+  }
+
+  // ── GitHub 登录（手机扫码贴令牌，与手机版同一套 PAT 链路）────────────────────
+  function openGhLogin() {
+    state.ghErr = ''; state.ghBusy = false;
+    var res = shell('input_start', { mode: 'gh' });
+    if (!res || !res.ok) {
+      state.ghErr = (res && res.error) || '局域网服务没能启动（可能是盒子还没连上路由器）';
+      renderGhPanel(null);
+      return;
+    }
+    state.ghUrl = res.url;
+    var qr = shell('qr', { text: res.url, size: 480 });
+    if (!qr || !qr.ok) {
+      state.ghErr = (qr && qr.error) || '二维码生成失败';
+      renderGhPanel(null);
+      return;
+    }
+    renderGhPanel(qr.data);
+    stopGhPoll();
+    state.ghTimer = setInterval(function () {
+      if (state.ghBusy) return;
+      var got = shell('input_poll');
+      if (!got || !got.ok || !got.text) return;
+      var tok = String(got.text).trim();
+      if (!tok) return;
+      state.ghBusy = true;
+      renderGhPanel(state.ghQr);
+      ghLogin(tok).then(function (me) {
+        state.ghBusy = false;
+        stopGh();
+        toast('已登录 @' + String((me && me.login) || 'GitHub'));
+        render();
+      }, function (err) {
+        state.ghBusy = false;
+        state.ghErr = String((err && err.message) || '登录失败，请检查令牌');
+        renderGhPanel(state.ghQr);
+      });
+    }, 1500);
+  }
+
+  function renderGhPanel(dataUrl) {
+    state.ghQr = dataUrl || null;
+    var body;
+    if (state.ghBusy) {
+      body = '<div class="qtx"><b>正在校验令牌…</b>请稍等，马上出结果。</div>';
+    } else if (dataUrl) {
+      body = '<img src="' + esc(dataUrl) + '" alt="手机输入令牌">' +
+        '<div class="qtx"><b>用手机扫码，粘贴 GitHub 令牌</b>' +
+        '① 手机扫这个码<br>② 在页面上粘贴令牌，点「发送到电视」<br>③ 电视自动登录，搜索改用你的账号额度' +
+        (state.ghErr ? '<div class="err">' + esc(state.ghErr) + '</div>' : '') +
+        '<div class="url">' + esc(state.ghUrl) + '</div>' +
+        '令牌只存这台电视本地，只发往 api.github.com。' +
+        '<div style="margin-top:14px"><button class="btn" data-f data-act="gh-stop" data-fkey="gh:stop">关闭</button></div></div>';
+    } else {
+      body = '<div class="qtx"><b>扫码登录暂时用不了</b><div class="err">' + esc(state.ghErr || '局域网不通') + '</div>' +
+        '可以先在手机浏览器里生成令牌，等电视连上路由器再登。' +
+        '<div style="margin-top:14px"><button class="btn" data-f data-act="gh-stop" data-fkey="gh:stop">知道了</button></div></div>';
+    }
+    openOverlay('<div class="sheet qr-panel" data-domain="overlay">' + body + '</div>', '#overlay .btn');
+  }
+
+  function stopGhPoll() { if (state.ghTimer) { clearInterval(state.ghTimer); state.ghTimer = null; } }
+  function stopGh() {
+    stopGhPoll();
+    state.ghUrl = ''; state.ghBusy = false;
+    shell('input_stop');
+    if (overlayOpen()) closeOverlay();
+  }
+
+  // ── 安装 ────────────────────────────────────────────────────────────────
+  // 和手机版同一条路子：页面里 fetch 直连接口 → 官方镜像依次重试（索引就是这条路，实测能通）；
+  // 都不行再交给原生（Java）走网页解析兜底，两条腿任何一条通就能装上。
+  var pendingResolve = {};
+
+  function apkScore(name) {
+    var n = String(name || '').toLowerCase(), s = 0;
+    if (/arm64|aarch64/.test(n)) s += 40;
+    if (/armeabi|armv7/.test(n)) s += 30;
+    if (/universal/.test(n)) s += 25;
+    if (/x86/.test(n)) s -= 25;
+    if (/debug/.test(n)) s -= 30;
+    if (/tv/.test(n)) s += 3;
+    return s;
+  }
+  function bestApk(assets) {
+    var best = null, bs = -1e9;
+    (assets || []).forEach(function (a) {
+      var n = a && (a.name || '');
+      if (!/\.apk$/i.test(n)) return;
+      var s = apkScore(n);
+      if (s > bs) { bs = s; best = a; }
+    });
+    return best ? { name: best.name, url: best.browser_download_url || best.url || '', size: Number(best.size) || 0 } : null;
+  }
+  function apkList(assets) {
+    var out = [];
+    (assets || []).forEach(function (a) {
+      var n = a && (a.name || '');
+      if (!/\.apk$/i.test(n)) return;
+      out.push({ name: n, url: a.browser_download_url || a.url || '', size: Number(a.size) || 0 });
+    });
+    return out;
+  }
+  function apiUrls(full, opts) {
+    var path = '/releases/latest';
+    if (opts && opts.tag) path = '/releases/tags/' + encodeURIComponent(opts.tag);
+    else if (opts && opts.tagPrefix) path = '/releases?per_page=40';
+    var api = 'https://api.github.com/repos/' + full + path;
+    // 带令牌时不走镜像：镜像域名是第三方中转，令牌不能发过去
+    if (ghToken()) return [api];
+    var urls = [api];
+    MIRRORS.forEach(function (m) { urls.push(m + api); });
+    return urls;
+  }
+  function jsResolve(full, opts) {
+    var urls = apiUrls(full, opts), i = 0, why = [];
+    function step() {
+      if (i >= urls.length) return Promise.reject(new Error(why.join('；') || '接口都不通'));
+      var u = urls[i++];
+      var host = u.replace(/^https?:\/\//, '').split('/')[0];
+      if (opts && opts.onStage) opts.onStage('找包 ' + i + '/' + urls.length + '：问 ' + host + ' 要最新版本…');
+      return ghRequest(u, 7000).then(function (data) {
+        var rel = null, asset = null;
+        if (Array.isArray(data)) {
+          data.some(function (r) {
+            if (opts && opts.tagPrefix && String(r.tag_name || '').indexOf(opts.tagPrefix) !== 0) return false;
+            var a = bestApk(r.assets);
+            if (a) { rel = r; asset = a; return true; }
+            return false;
+          });
+        } else if (data && typeof data === 'object') {
+          rel = data;
+          asset = bestApk(data.assets);
+        }
+        if (!asset) throw new Error(host + '：没有 APK');
+        return {
+          name: asset.name, url: asset.url, size: asset.size,
+          tag: (rel && rel.tag_name) || (opts && opts.tag) || '',
+          via: '接口/' + host,
+          assets: apkList(rel && rel.assets)
+        };
+      }).catch(function (e) {
+        var msg = (e && e.message) || '不通';
+        why.push(host + '：' + msg);
+        if (opts && opts.onStage) opts.onStage('找包 ' + i + '/' + urls.length + ' 没成（' + host + '：' + msg + '），换下一个…');
+        return step();
+      });
+    }
+    return step();
+  }
+
+  function nativeResolve(full, opts) {
+    return new Promise(function (resolve, reject) {
+      var started = Date.now();
+      var hb = setInterval(function () {
+        var p = pendingResolve[full];
+        if (!p) { clearInterval(hb); return; }
+        var s = Math.round((Date.now() - started) / 1000);
+        if (opts && opts.onStage) opts.onStage('备份通道还在解析（已 ' + s + ' 秒，最多等 150 秒）…');
+      }, 4000);
+      pendingResolve[full] = {
+        resolve: function (v) { clearInterval(hb); resolve(v); },
+        reject: function (e) { clearInterval(hb); reject(e); }
+      };
+      var r = shell('resolve', { repo: full, tag: (opts && opts.tag) || '', tagPrefix: (opts && opts.tagPrefix) || '' });
+      if (!r || r.ok === false) {
+        delete pendingResolve[full];
+        clearInterval(hb);
+        reject(new Error('原生桥不可用'));
+        return;
+      }
+      setTimeout(function () {
+        var p = pendingResolve[full];
+        if (!p) return;
+        delete pendingResolve[full];
+        clearInterval(hb);
+        p.reject(new Error('150 秒还没拿到安装包地址，可能是网络太慢或被拦'));
+      }, 150000);
+    });
+  }
+  function settleResolve(full, asset) {
+    var p = pendingResolve[full];
+    if (!p) return false;
+    delete pendingResolve[full];
+    p.resolve(asset);
+    return true;
+  }
+  function failResolve(full, why) {
+    var p = pendingResolve[full];
+    if (!p) return false;
+    delete pendingResolve[full];
+    p.reject(new Error(why || '没找到安装包'));
+    return true;
+  }
+
+  function resolveAsset(full, opts) {
+    opts = opts || {};
+    return jsResolve(full, opts).catch(function (ejs) {
+      if (opts.onStage) opts.onStage('接口都不通，改用备份通道（原生网页解析）…');
+      return nativeResolve(full, opts).catch(function (enat) {
+        throw new Error(((ejs && ejs.message) || '接口不通') + '｜备份通道：' + ((enat && enat.message) || '失败'));
+      });
+    });
+  }
+
+  // 同一版本常有好几个 APK（arm64 / armeabi / universal…）：默认给一个推荐，其余让用户自己挑。
+  function devAbi() {
+    var d = shell('device') || {};
+    return String(d.abi || '').toLowerCase();
+  }
+  function abiScore(name, abi) {
+    var n = String(name || '').toLowerCase(), s = 0;
+    if (abi.indexOf('arm64') >= 0 && /arm64|aarch64/.test(n)) s += 40;
+    if (abi.indexOf('armeabi') >= 0 && /armeabi|armv7/.test(n)) s += 36;
+    if (abi.indexOf('x86_64') >= 0 && /x86_64|x64/.test(n)) s += 40;
+    if (abi.indexOf('x86') >= 0 && /x86/.test(n)) s += 30;
+    if (/universal/.test(n)) s += 20;
+    if (/debug/.test(n)) s -= 30;
+    return s;
+  }
+  // 这个包在当前盒子上到底能不能装：架构对得上、或本身就是通用包。
+  function abiFit(name, abi) {
+    var n = String(name || '').toLowerCase();
+    if (/universal|noarch|all/.test(n)) return true;
+    var tagged = /arm64|aarch64|armeabi|armv7|x86_64|x64|x86|mips/.test(n);
+    if (!tagged) return true;
+    abi = abi || '';
+    if (abi.indexOf('arm64') >= 0 && /arm64|aarch64/.test(n)) return true;
+    if (abi.indexOf('armeabi') >= 0 && /armeabi|armv7/.test(n)) return true;
+    if (abi.indexOf('x86_64') >= 0 && /x86_64|x64|x86/.test(n)) return true;
+    if (abi.indexOf('x86') >= 0 && /x86/.test(n)) return true;
+    return false;
+  }
+  function rankApks(list) {
+    var abi = devAbi();
+    return list.slice().sort(function (a, b) { return abiScore(b.name, abi) - abiScore(a.name, abi); });
+  }
+  function openApkPicker(full, list) {
+    var abi = devAbi();
+    var rows = rankApks(list);
+    var item = state.byFull[full];
+    state.pickList = rows;
+    state.pickFull = full;
+    openOverlay(
+      '<div class="sheet apk-panel" data-domain="overlay">' +
+        '<h2>选择安装包</h2>' +
+        '<div class="owner">' + esc((item && item.name) || full) + ' · 共 ' + rows.length + ' 个 APK · 本机架构 ' + esc(abi || '未知') + '</div>' +
+        '<div class="apk-list">' + rows.map(function (a, i) {
+          var fit = abiFit(a.name, abi);
+          var tag = i === 0 ? '<span class="apk-rec">推荐</span>'
+            : (fit ? '<span class="apk-rec">盒子适配</span>' : '<span class="apk-warn">架构可能不符</span>');
+          return '<button class="apk-row' + (fit ? ' fit' : '') + '" data-f data-act="pickdl" data-idx="' + i + '" data-fkey="apk:' + esc(a.name) + '">' +
+            '<span class="apk-name">' + esc(a.name) + '</span>' +
+            '<span class="apk-size">' + esc(fmtSize(a.size) || '大小未知') + '</span>' +
+            tag +
+            '</button>';
+        }).join('') + '</div>' +
+        '<div class="owner">绿色 = 适配这台盒子；其他包也能选，只是可能装不上。</div>' +
+        '<div class="actions"><button class="btn" data-f data-act="close" data-fkey="apk:cancel">取消</button></div>' +
+      '</div>',
+      '.apk-row'
+    );
+  }
+
+  function startDownload(full, a) {
+    if (!a || !a.url) { dlFail('这个安装包没有下载地址'); return; }
+    state.job = { full: full, phase: 'download' };
+    var item = state.byFull[full];
+    if (!dl.on) dlShow((item && item.name) || full);
+    dlStage('开始下载 ' + a.name + (a.size ? '（' + fmtSize(a.size) + '）' : '') + '…');
+    var res = shell('download', { url: a.url, name: a.name, repo: full, size: a.size || 0 });
+    if (!res || res.ok === false) {
+      state.job = null;
+      dlFail('下载没起来：' + ((res && res.error) || '未知原因'));
+    }
+  }
+
+  function installItem(full) {
+    if (state.job) { toast('已有下载在进行'); return; }
+    state.job = { full: full, phase: 'resolve' };
+    var item = state.byFull[full];
+    dlShow((item && item.name) || full);
+    dlStage('开始找安装包：先问 GitHub 接口，再试镜像…');
+    status('');
+    resolveAsset(full, { onStage: dlStage }).then(function (asset) {
+      if (!asset || !asset.url) { state.job = null; dlFail('没找到可下载的 APK 地址'); return; }
+      var list = (asset.assets && asset.assets.length) ? asset.assets : [{ name: asset.name, url: asset.url, size: asset.size }];
+      if (list.length > 1) {
+        state.job = null;
+        dlHide();
+        status('');
+        openApkPicker(full, list);
+        return;
+      }
+      startDownload(full, list[0]);
+    }).catch(function (e) {
+      state.job = null;
+      console.warn('[starscout] 取包失败', e && e.message);
+      dlFail('取安装包失败：' + shortReason(e), '去「设置 → 网络体检」看哪条通路不通');
+    });
+  }
+
+  // ── 自身版本更新 ────────────────────────────────────────────────────────
+  function versionOf(text) {
+    var m = String(text || '').match(/(\d+)\.(\d+)\.(\d+)/);
+    return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null;
+  }
+  function curVersion() {
+    var d = shell('device');
+    return (d && d.vn) || '1.0.9';
+  }
+  function cmpVer(a, b) {
+    for (var i = 0; i < 3; i++) if ((a[i] || 0) !== (b[i] || 0)) return (a[i] || 0) - (b[i] || 0);
+    return 0;
+  }
+  function updState() { return state.upd || { state: 'idle' }; }
+
+  // ── 网络体检 ────────────────────────────────────────────────────────────
+  function probeHtml() {
+    return '<div class="probe">' + state.probe.map(function (r) {
+      var ok = r && r.ok;
+      var right = ok ? ('通 ' + r.code + ' · ' + Math.round((r.ms || 0) / 100) / 10 + 's')
+        : (r && r.code ? ('失败 ' + r.code) : ('不通' + (r && r.note ? '：' + r.note : '')));
+      return '<div class="probe-row' + (ok ? ' ok' : ' bad') + '"><span class="pn">' + esc(r.name) + '</span>' +
+        '<span class="pv">' + esc(right) + '</span></div>';
+    }).join('') + '</div>';
+  }
+  function runProbe() {
+    state.probing = true;
+    state.probe = null;
+    render();
+    var r = shell('probe');
+    if (!r || r.ok === false) {
+      state.probing = false;
+      toast('原生桥不可用，没法测');
+      render();
+      return;
+    }
+    setTimeout(function () {
+      if (!state.probing) return;
+      state.probing = false;
+      toast('体检超时，可能网络很慢');
+      render();
+    }, 45000);
+  }
+
+  function checkSelfUpdate() {
+    state.upd = { state: 'checking', ver: '', url: '', name: '', msg: '' };
+    status('正在检查新版本…');
+    render();
+    resolveAsset('sudq666/StarScout', {
+      tagPrefix: 'tv-v',
+      onStage: function (t) { status('<span>' + esc(t) + '</span>'); }
+    }).then(function (a) {
+      status('');
+      var v = versionOf(a.tag) || versionOf(a.name);
+      var cur = versionOf(curVersion()) || [0, 0, 0];
+      if (v && cmpVer(v, cur) > 0) {
+        state.upd = { state: 'new', ver: v.join('.'), url: a.url, name: a.name, msg: '' };
+        toast('有新版本 ' + v.join('.') + '，可以覆盖安装');
+      } else {
+        state.upd = { state: 'latest', ver: (v ? v.join('.') : curVersion()), url: '', name: '', msg: '' };
+        toast('已经是最新版 ' + curVersion());
+      }
+      render();
+    }).catch(function (e) {
+      status('');
+      state.upd = { state: 'error', ver: '', url: '', name: '', msg: (e && e.message) || '检查失败' };
+      render();
+    });
+  }
+
+  function installSelfUpdate() {
+    var u = updState();
+    if (!u.url) { toast('没有可安装的新版本'); return; }
+    if (state.job) { toast('已有下载在进行'); return; }
+    state.job = { full: 'sudq666/StarScout' };
+    dlShow('StarScout TV ' + (u.ver || ''));
+    dlStage('开始下载 ' + (u.name || 'StarScout-TV.apk') + '…');
+    status('');
+    var res = shell('download', { url: u.url, name: u.name || 'StarScout-TV.apk', repo: 'sudq666/StarScout', size: 0 });
+    if (!res || res.ok === false) {
+      state.job = null;
+      dlFail('下载没起来：' + ((res && res.error) || '未知原因'));
+    }
+  }
+
+  // ── 焦点引擎（行链式） ───────────────────────────────────────────────────
+  function isVisible(el) {
+    if (!el) return false;
+    var r = el.getBoundingClientRect();
+    if (r.width < 3 || r.height < 3) return false;
+    var st = getComputedStyle(el);
+    return st.visibility !== 'hidden' && st.display !== 'none' && Number(st.opacity) > 0.1;
+  }
+  function domainKey(el) {
+    var d = el.closest('[data-domain]');
+    return d ? d.dataset.domain : 'body';
+  }
+  function focusPool() {
+    if (overlayOpen()) return $$('#overlay [data-f]').filter(isVisible);
+    return $$('[data-f]').filter(isVisible);
+  }
+  function focusEl(el) {
+    if (!el) return;
+    $$('.focused').forEach(function (x) { if (x !== el) x.classList.remove('focused'); });
+    el.classList.add('focused');
+    if (el.dataset.fkey) state.focusKey = el.dataset.fkey;
+    try { el.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'smooth' }); } catch (e) { }
+  }
+  function restoreFocus(force) {
+    var key = state.focusKey;
+    var target = key ? $('[data-fkey="' + key.replace(/"/g, '\\"') + '"]') : null;
+    if (target && isVisible(target)) { focusEl(target); return; }
+    if (force || !$('.focused')) {
+      var pool = focusPool();
+      var first = pool.filter(function (el) { return domainKey(el) === 'body'; })[0] || pool[0];
+      if (first) focusEl(first);
+    }
+  }
+  function rowsOf(list) {
+    var rows = [];
+    list.forEach(function (el) {
+      var r = el.getBoundingClientRect();
+      var cy = r.top + r.height / 2;
+      var tol = Math.max(16, Math.min(r.height, 90) * 0.45);
+      var row = null;
+      for (var i = 0; i < rows.length; i++) { if (Math.abs(rows[i].cy - cy) <= tol) { row = rows[i]; break; } }
+      if (!row) { row = { cy: cy, items: [] }; rows.push(row); }
+      row.items.push(el);
+    });
+    rows.sort(function (a, b) { return a.cy - b.cy; });
+    rows.forEach(function (r) {
+      r.items.sort(function (a, b) { return a.getBoundingClientRect().left - b.getBoundingClientRect().left; });
+    });
+    return rows;
+  }
+  function nearestByX(items, ref) {
+    var rr = ref.getBoundingClientRect();
+    var cx = rr.left + rr.width / 2;
+    var best = null, bestD = Infinity;
+    items.forEach(function (el) {
+      var r = el.getBoundingClientRect();
+      var d = Math.abs(r.left + r.width / 2 - cx);
+      if (d < bestD) { bestD = d; best = el; }
+    });
+    return best;
+  }
+  function nearestByY(items, ref) {
+    var rr = ref.getBoundingClientRect();
+    var cy = rr.top + rr.height / 2;
+    var best = null, bestD = Infinity;
+    items.forEach(function (el) {
+      var r = el.getBoundingClientRect();
+      var d = Math.abs(r.top + r.height / 2 - cy);
+      if (d < bestD) { bestD = d; best = el; }
+    });
+    return best;
+  }
+  function inDomain(pool, name) { return pool.filter(function (el) { return domainKey(el) === name; }); }
+
+  // 按当前焦点的高度找目标区域内对应那一行，并取横向最近的一个
+  function rowAtY(list, ref) {
+    var rows = rowsOf(list);
+    if (!rows.length) return null;
+    var rr = ref.getBoundingClientRect();
+    var cy = rr.top + rr.height / 2;
+    var row = null;
+    for (var i = 0; i < rows.length; i++) { if (rows[i].cy >= cy - 40) { row = rows[i]; break; } }
+    if (!row) row = rows[rows.length - 1];
+    return nearestByX(row.items, ref) || list[0];
+  }
+
+  // 键盘是严格网格：6 列，左右不出行、上下同一列，绝不按坐标乱跳
+  var KB_COLS = 6;
+  function keyboardMove(cur, dir) {
+    var keys = $$('.keyboard .key').filter(isVisible);
+    var i = keys.indexOf(cur);
+    if (i < 0) return false;
+    var col = i % KB_COLS, row = Math.floor(i / KB_COLS);
+    var j = -1;
+    if (dir === 'left' && col > 0) j = i - 1;
+    else if (dir === 'right' && col < KB_COLS - 1 && i + 1 < keys.length) j = i + 1;
+    else if (dir === 'up' && row > 0) j = i - KB_COLS;
+    else if (dir === 'down' && i + KB_COLS < keys.length) j = i + KB_COLS;
+    if (j >= 0 && keys[j]) { focusEl(keys[j]); return true; }
+    // 上到第一行之外：先回功能键那行，再上去是输入框；其余到边就停住
+    if (dir === 'up' && row === 0) {
+      var acts = $$('.sl-actions .btn').filter(isVisible);
+      if (acts.length) { focusEl(nearestByX(acts, cur)); return true; }
+      var sb0 = $('[data-fkey="s:box"]');
+      if (sb0 && isVisible(sb0)) { focusEl(sb0); return true; }
+    }
+    return true;
+  }
+
+  function move(dir) {
+    state.moved = true;
+    var pool = focusPool();
+    if (!pool.length) return;
+    var cur = $('.focused');
+    if (!cur || pool.indexOf(cur) < 0) { focusEl(pool[0]); return; }
+    if (cur.classList && cur.classList.contains('key')) { if (keyboardMove(cur, dir)) return; }
+    // 输入框里：左右键移动文字光标，方便改中间的字（不是挪焦点）
+    if (cur.dataset && cur.dataset.fkey === 's:box' && (dir === 'left' || dir === 'right')) {
+      var q0 = state.query || '', c0 = caretAt();
+      var c1 = Math.max(0, Math.min(q0.length, c0 + (dir === 'left' ? -1 : 1)));
+      if (c1 !== c0) { state.caret = c1; render(); return; }
+      // 光标已到最左：再按左就进最左侧的搜索历史栏（优先落历史条目，没有条目才落「清空」）
+      if (dir === 'left') {
+        var histGo = inDomain(pool, 'hist');
+        var histItems = histGo.filter(function (h) { return /^h:\d/.test(h.dataset.fkey || ''); });
+        if (histItems.length) { focusEl(nearestByY(histItems, cur)); return; }
+        if (histGo.length) { focusEl(nearestByY(histGo, cur)); return; }
+      }
+      return;
+    }
+    // 输入框往下：直接到「搜索」，不按坐标乱挑
+    if (cur.dataset && cur.dataset.fkey === 's:box' && dir === 'down') {
+      var go = $('[data-fkey="s:go"]');
+      if (go && isVisible(go)) { focusEl(go); return; }
+    }
+    // 功能键那行：上下都按固定对应走（上→输入框，下→键盘同一列）
+    if (cur.closest && cur.closest('.sl-actions')) {
+      var acts = $$('.sl-actions .btn').filter(isVisible);
+      var ai = acts.indexOf(cur);
+      if (dir === 'up') {
+        var sbx = $('[data-fkey="s:box"]');
+        if (sbx && isVisible(sbx)) { focusEl(sbx); return; }
+      }
+      if (dir === 'down' && ai >= 0) {
+        var keysArr = $$('.keyboard .key').filter(isVisible);
+        var t = keysArr[ai];
+        if (t) { focusEl(t); return; }
+      }
+    }
+    var dom = domainKey(cur);
+    var rows = rowsOf(inDomain(pool, dom));
+    var rowIdx = -1, colIdx = -1;
+    rows.forEach(function (r, i) {
+      var j = r.items.indexOf(cur);
+      if (j >= 0) { rowIdx = i; colIdx = j; }
+    });
+    if (rowIdx < 0) { focusEl(pool[0]); return; }
+
+    if (dir === 'left' || dir === 'right') {
+      var ni = colIdx + (dir === 'left' ? -1 : 1);
+      if (ni >= 0 && ni < rows[rowIdx].items.length) { focusEl(rows[rowIdx].items[ni]); return; }
+      // 行内到边界：内容区向左直接回左栏当前那一项（推荐/影音/…），不经过顶栏
+      if (dir === 'left' && dom === 'body') {
+        var railCur = $('#nav .nav-item.active') || $('#nav .nav-item');
+        if (railCur && isVisible(railCur)) { focusEl(railCur); return; }
+        var rail0 = inDomain(pool, 'rail');
+        if (rail0.length) { focusEl(nearestByY(rail0, cur)); return; }
+      }
+      // 顶栏向左到边才进左栏
+      if (dir === 'left' && dom === 'top') {
+        var rail = inDomain(pool, 'rail');
+        if (rail.length) { focusEl(nearestByY(rail, cur)); return; }
+      }
+      if (dir === 'right' && dom === 'rail') {
+        var bodyR = inDomain(pool, 'body');
+        if (bodyR.length) { focusEl(rowAtY(bodyR, cur)); return; }
+      }
+      // 搜索页三栏各成一体：历史 ↔ 键盘区 ↔ 结果/热门，按列横着走
+      if (dir === 'right' && dom === 'hist') {
+        var padR1 = inDomain(pool, 'pad');
+        if (padR1.length) { focusEl(rowAtY(padR1, cur)); return; }
+      }
+      if (dir === 'left' && dom === 'pad') {
+        var histL = inDomain(pool, 'hist');
+        if (histL.length) { focusEl(rowAtY(histL, cur)); return; }
+      }
+      if (dir === 'right' && dom === 'pad') {
+        var listR = inDomain(pool, 'list');
+        if (listR.length) { focusEl(rowAtY(listR, cur)); return; }
+      }
+      if (dir === 'left' && dom === 'list') {
+        var padL = inDomain(pool, 'pad');
+        if (padL.length) { focusEl(rowAtY(padL, cur)); return; }
+      }
+      return;
+    }
+
+    var targetRow = rows[rowIdx + (dir === 'up' ? -1 : 1)];
+    if (targetRow) { focusEl(nearestByX(targetRow.items, cur)); return; }
+
+    // 区域边界：只有上下越界时才跨区域，且只允许这几种
+    if (dom === 'body' && dir === 'up') {
+      var top = inDomain(pool, 'top');
+      if (top.length) focusEl(nearestByX(top, cur));
+      return;
+    }
+    if (dom === 'top' && dir === 'down') {
+      var body = inDomain(pool, 'body');
+      if (body.length) {
+        var firstRow = rowsOf(body)[0];
+        if (firstRow) focusEl(nearestByX(firstRow.items, cur));
+      }
+      return;
+    }
+    if (dom === 'rail' && dir === 'right') {
+      var body2 = inDomain(pool, 'body');
+      if (body2.length) focusEl(rowAtY(body2, cur));
+      return;
+    }
+    // 其余方向到边界就停住
+  }
+
+  // ── 交互 ────────────────────────────────────────────────────────────────
+  // 回到首页就回到最初的左上位置：菜单滚回顶部、内容滚回顶部
+  function resetHome() {
+    var nav = $('#nav');
+    if (nav) nav.scrollTop = 0;
+    var c = $('#content');
+    if (c) c.scrollTop = 0;
+  }
+
+  function setView(view) {
+    state.view = view;
+    state.limit = PAGE;
+    state.plat = 'all';   // 换页面就回到「不带平台筛选」，收藏只看当前这一屏的顶栏
+    if (view !== 'search') { stopQrPoll(); if (overlayOpen() && state.qr) closeOverlay(); state.qr = null; state.qrUrl = ''; }
+    if (view === 'installed') refreshInstalled();
+    state.focusKey = '';
+    if (view === HOME_VIEW) resetHome();
+    hostState(false, view);
+    render();
+    // 搜索页：焦点直接落在输入框，方向键再往键盘/结果走
+    if (view === 'search') {
+      var sb = $('[data-fkey="s:box"]');
+      if (sb) { focusEl(sb); return; }
+    }
+    // 设置页：焦点直接落在最上面一行，之后逐行往下；其余页保持停在当前导航项
+    if (view === 'settings') {
+      var topFirst = inDomain(focusPool(), 'top')[0];
+      if (topFirst) { focusEl(topFirst); return; }
+    }
+    focusEl($('#nav .nav-item.active') || $('#nav .nav-item'));
+  }
+
+  function onClick(e) {
+    state.moved = true;
+    var el = e.target.closest ? e.target.closest('[data-act],[data-view],[data-plat],[data-sort],[data-fkey]') : null;
+    if (!el) return;
+    // 点输入框：焦点回到框内，保留当前光标位置
+    if (el.dataset.fkey === 's:box') {
+      if (state.view === 'search') { state.focusKey = 's:box'; focusEl(el); }
+      return;
+    }
+    if (el.dataset.view) { setView(el.dataset.view); return; }
+    if (el.dataset.plat) { state.plat = el.dataset.plat; state.limit = PAGE; render(); restoreFocus(true); return; }
+    if (el.dataset.sort) { state.sort = el.dataset.sort; state.limit = PAGE; render(); restoreFocus(true); return; }
+    var act = el.dataset.act;
+    if (act === 'search') { setView('search'); return; }
+    if (act === 'open') {
+      // 从热门榜点进去的，也算一条搜索记录，下次直接能点回来
+      if (state.view === 'search' && !state.query) {
+        var it = state.byFull[el.dataset.full];
+        if (it) pushHist(it.name);
+      }
+      openDetail(el.dataset.full);
+      return;
+    }
+    if (act === 'close') { closeOverlay(); return; }
+    if (act === 'fav') {
+      var favFull = el.dataset.full || state.detailFull;
+      var on = toggleFav(favFull, state.byFull[favFull]);
+      render();
+      openDetail(favFull, true);
+      focusEl($('[data-fkey="d:fav"]'));
+      toast(on ? '已收藏，顶栏「收藏」里能找到' : '已取消收藏');
+      return;
+    }
+    if (act === 'tr') {
+      var trFull = el.dataset.full || state.detailFull;
+      var tItem = state.byFull[trFull];
+      var tRaw = (tItem && tItem.desc) || '';
+      if (trGet(trFull, tRaw)) {
+        // 已经有译文：在中文和原文之间来回切，不再请求接口
+        state.trView = state.trView === 'raw' ? 'zh' : 'raw';
+        openDetail(trFull, true);
+        focusEl($('[data-fkey="d:tr"]'));
+        return;
+      }
+      doTranslate(trFull);
+      return;
+    }
+    if (act === 'more') { state.limit += PAGE; render(); return; }
+    if (act === 'install') { installItem(el.dataset.full); return; }
+    if (act === 'pickdl') {
+      var i = Number(el.dataset.idx) || 0;
+      var pick = state.pickList && state.pickList[i];
+      var pickFull = state.pickFull;
+      state.pickList = null;
+      closeOverlay();
+      if (pick) startDownload(pickFull, pick);
+      return;
+    }
+    if (act === 'launch') {
+      var r1 = shell('launch', { pkg: el.dataset.pkg || '' });
+      if (!r1 || r1.ok === false) toast((r1 && r1.error) || '启动失败');
+      return;
+    }
+    if (act === 'uninstall') {
+      var upkg = el.dataset.pkg || '';
+      var r2 = shell('uninstall', { pkg: upkg });
+      if (!r2 || r2.ok === false) { toast((r2 && r2.error) || '卸载失败'); return; }
+      toast('已请求卸载，系统弹窗里按「确定」');
+      // 有的盒子不回 PackageInstaller 的结果，这里兜两次底：真卸掉了列表自己会少一行
+      [2500, 7000].forEach(function (ms) {
+        setTimeout(function () {
+          var before = state.installed.length;
+          refreshInstalled();
+          if (state.installed.length !== before) {
+            if (overlayOpen() && state.detailPkg === upkg) { state.detailPkg = ''; closeOverlay(); }
+            render();
+            toast('已卸载' + (upkg ? '：' + upkg : ''));
+          }
+        }, ms);
+      });
+      // 12 秒还没动静就明说到底卡在哪，别让人继续干等
+      setTimeout(function () {
+        refreshInstalled();
+        var still = state.installed.some(function (a) { return a.pkg === upkg; });
+        if (still) { render(); toast('系统没完成卸载，可到 系统设置 → 应用 里卸掉它'); }
+      }, 12000);
+      return;
+    }
+    if (act === 'gh') { shell('openurl', { url: 'https://github.com/' + el.dataset.full }); return; }
+    if (act === 'theme') { settings.theme = el.dataset.value; saveSettings(); applyTheme(); render(); return; }
+    if (act === 'accent') { settings.accent = el.dataset.value; saveSettings(); applyTheme(); render(); return; }
+    if (act === 'bgop') { settings.bgOp = parseFloat(el.dataset.value) || 0; saveSettings(); applyBg(); render(); return; }
+    if (act === 'bgpreset') {
+      state.bgUrl = el.dataset.value || '';
+      writeJson(BG_KEY, state.bgUrl);
+      applyBg(); render(); return;
+    }
+    if (act === 'pickbg') { pickBg(); return; }
+    if (act === 'clearbg') { state.bgUrl = ''; writeJson(BG_KEY, ''); applyBg(); render(); toast('已清除背景图'); return; }
+    if (act === 'layout') { settings.list = el.dataset.value === 'list'; saveSettings(); render(); return; }
+    if (act === 'reload') { state.ready = false; state.loading = true; state.error = ''; render(); loadIndex(); return; }
+    if (act === 'checkupd') { checkSelfUpdate(); return; }
+    if (act === 'probe') { runProbe(); return; }
+    if (act === 'mtprepare') { mtPrepare(); render(); return; }
+    if (act === 'mtcancel') { mtCancel(); render(); return; }
+    if (act === 'mtcheck') { mtRefresh(); render(); toast(mtText(), 4200); return; }
+    if (act === 'selfupdate') { installSelfUpdate(); return; }
+    // 按完字母焦点留在原键上，可以接着拼；拼完自己挪到「搜索」
+    if (act === 'key') { insertText(el.dataset.k); state.focusKey = 'k:' + el.dataset.k; render(); return; }
+    if (act === 'back') { delBack(); state.focusKey = 'k:back'; render(); return; }
+    if (act === 'clear') { state.query = ''; state.caret = 0; state.oq = null; state.focusKey = 'k:clear'; render(); return; }
+    if (act === 'dosearch') {
+      var qq = (state.query || '').trim();
+      if (!qq) { toast('先输入要搜的词'); return; }
+      state.caret = caretAt();
+      pushHist(qq);
+      state.focusKey = 's:go';
+      render();
+      onlineSearch(qq);
+      return;
+    }
+    if (act === 'hist') {
+      var hq = el.dataset.k || '';
+      state.query = hq; state.caret = hq.length; state.oq = null;
+      state.focusKey = el.dataset.fkey || '';
+      render();
+      return;
+    }
+    if (act === 'histdel') {
+      var hi = Number(el.dataset.idx) || 0;
+      var hList = readHist();
+      hList.splice(hi, 1);
+      writeJson(HIST_KEY, hList);
+      state.focusKey = '';
+      render();
+      var hNext = $$('.hist-chip')[Math.min(hi, $$('.hist-chip').length - 1)] || $('[data-fkey="h:clear"]') || $('[data-fkey="s:box"]');
+      if (hNext && isVisible(hNext)) focusEl(hNext);
+      return;
+    }
+    if (act === 'histclear') {
+      writeJson(HIST_KEY, []);
+      state.focusKey = '';
+      render();
+      focusEl($('[data-fkey="s:box"]'));
+      return;
+    }
+    if (act === 'preset') { state.query = el.dataset.k; state.caret = (state.query || '').length; state.oq = null; state.focusKey = 's:box'; render(); return; }
+    if (act === 'qr') { openQrPanel(); return; }
+    if (act === 'gh-login') { openGhLogin(); return; }
+    if (act === 'gh-stop') { stopGh(); return; }
+    if (act === 'gh-token-page') { shell('openurl', { url: GH_TOKEN_URL }); toast('已在电视浏览器打开 GitHub 令牌页，或在手机上打开同一地址'); return; }
+    if (act === 'gh-logout') { ghWrite(null); toast('已退出 GitHub，搜索回到匿名额度'); render(); return; }
+    if (act === 'qrstop') { stopQr(); return; }
+  }
+
+  function onKey(e) {
+    var k = e.key, code = e.keyCode;
+    if (k === 'ArrowLeft' || code === 37) { e.preventDefault(); move('left'); return; }
+    if (k === 'ArrowRight' || code === 39) { e.preventDefault(); move('right'); return; }
+    if (k === 'ArrowUp' || code === 38) { e.preventDefault(); move('up'); return; }
+    if (k === 'ArrowDown' || code === 40) { e.preventDefault(); move('down'); return; }
+    if (k === 'Enter' || k === ' ' || code === 13 || code === 23 || code === 66) {
+      var cur = $('.focused');
+      if (cur) { e.preventDefault(); cur.click(); }
+      return;
+    }
+    if (k === 'Escape') { if (goBack()) e.preventDefault(); return; }
+    // 外接键盘退格：删光标前一个字，焦点留在原处
+    if ((k === 'Backspace' || code === 8) && state.view === 'search') { e.preventDefault(); delBack(); render(); return; }
+  }
+
+  // 返回键：弹层 → 列表 → 收下载 → 首页；已在首页第一次只提示，再按一次才退
+  function goBack() {
+    if (overlayOpen()) {
+      // 扫码面板自己收尾（停轮询 + 停服务 + 关层），其余弹层直接关
+      if (state.qr || state.qrError || state.qrTimer) stopQr();
+      else closeOverlay();
+      return true;
+    }    // 下载面板开着：返回键先取消下载，不要悄悄带着下载退到首页
+    if (dl.on) { cancelDl(); return true; }
+    if (state.view !== HOME_VIEW) { setView(HOME_VIEW); return true; }
+    var now = Date.now();
+    if (now - (goBack._t || 0) < 2000) return false;   // 2 秒内第二次：真退出，交给原生
+    goBack._t = now;
+    toast('再按一次返回键退出应用', 2000);
+    return true;
+  }
+
+  function boot() {
+    loadSettings();
+    document.addEventListener('click', onClick, true);
+    document.addEventListener('keydown', onKey);
+    document.addEventListener('ss-back', function (e) {
+      // 只有真的处理了才阻止默认，否则交给原生兜底（退到桌面）
+      if (goBack() && e && e.preventDefault) e.preventDefault();
+    });
+    if (window.matchMedia) {
+      var mq = window.matchMedia('(prefers-color-scheme: light)');
+      if (mq.addEventListener) mq.addEventListener('change', function () { if (settings.theme === 'system') applyTheme(); });
+    }
+    refreshInstalled();
+    mtRefresh();
+    render();
+    loadIndex();
+    setTimeout(function () {
+      resetHome();
+      var first = $('#nav .nav-item.active') || $('#nav .nav-item');
+      if (first) focusEl(first);
+    }, 400);
+  }
+
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
+  else boot();
+})();
+
