@@ -50,7 +50,7 @@ jobs:
       - name: Assert source is 1.1.6
         run: |
           set -e
-          grep -q "version: '${VERSION}', build ${BUILDNO}'" StarScout/Web/data.js
+          grep -q "version: '${VERSION}', build: ${BUILDNO}" StarScout/Web/data.js
           grep -q "Core.avatarChain" StarScout/Web/app.js
           grep -q "Core.preferMirror" StarScout/Web/app.js
           echo "源码已是 ${VERSION} build ${BUILDNO}"
@@ -108,7 +108,7 @@ jobs:
           mkdir -p out
           cp android/app/build/outputs/apk/release/app-release.apk "out/StarScout-Android-${VERSION}-universal.apk"
           unzip -p "out/StarScout-Android-${VERSION}-universal.apk" 'assets/web/data.js' | grep -m1 "RELEASE = Object.freeze"
-          unzip -p "out/StarScout-Android-${VERSION}-universal.apk" 'assets/web/data.js' | grep -q "'${VERSION}', build ${BUILDNO}"
+          unzip -p "out/StarScout-Android-${VERSION}-universal.apk" 'assets/web/data.js' | grep -q "'${VERSION}', build: ${BUILDNO}"
           unzip -p "out/StarScout-Android-${VERSION}-universal.apk" 'assets/web/app.js' | grep -q "Core.avatarChain"
           ls -lh out
 
