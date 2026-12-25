@@ -112,6 +112,15 @@ public class MainActivity extends AppCompatActivity {
 
         webView.loadUrl(startUrl());
 
+        // 到点自动清一次缓存（设置里可选关闭/7 天/30 天）；放到页面起来之后再跑，别抢启动
+        if (shellBridge != null) {
+            webView.postDelayed(new Runnable() {
+                public void run() {
+                    if (shellBridge != null) shellBridge.autoCleanIfDue();
+                }
+            }, 6000L);
+        }
+
         // 测速入口：am start ... --ez bench true
         if (getIntent() != null && getIntent().getBooleanExtra("bench", false)) {
             MtBench.run(((StarScoutApp) getApplication()).translation());
@@ -127,6 +136,7 @@ public class MainActivity extends AppCompatActivity {
         return START_URL;
     }
 
+    /** 清缓存要用 WebView.clearCache，给 ShellBridge 一个只读入口。 */
     private void buildAssetLoader() {
         assetLoader = new WebViewAssetLoader.Builder()
                 .setDomain(ASSET_DOMAIN)

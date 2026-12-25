@@ -465,10 +465,10 @@ html[data-theme="light"] #rail{box-shadow:inset 0 1px 0 rgba(255,255,255,.9),0 1
 
 
 /* ── 1.1.0 设置页：两列四行卡片，每张卡有实心外框，焦点项整块反色 ─────────── */
-.setgrid{display:grid;grid-template-columns:1fr 1fr;gap:20px 20px;align-items:stretch}
+.setgrid{display:grid;grid-template-columns:1fr 1fr;gap:14px 14px;align-items:stretch}
 .setcard{
   position:relative;display:flex;flex-direction:column;gap:14px;min-width:0;
-  padding:20px 24px 22px;border-radius:20px;
+  padding:14px 20px 15px;border-radius:18px;
   background:linear-gradient(158deg,rgba(255,255,255,.055),rgba(255,255,255,.015) 58%),rgba(11,17,31,.91),var(--panel);
   border:1px solid var(--line-strong);
   box-shadow:0 16px 34px rgba(4,8,20,.22),inset 0 1px 0 rgba(255,255,255,.06);
@@ -484,27 +484,27 @@ html[data-theme="light"] .setcard{
   border-color:rgba(30,50,110,.14);
   box-shadow:0 12px 26px rgba(30,50,110,.09),inset 0 1px 0 #fff;
 }
-.sc-head{display:flex;align-items:center;gap:12px;padding:0 0 14px;border-bottom:1px solid var(--line)}
+.sc-head{display:flex;align-items:center;gap:11px;padding:0 0 10px;border-bottom:1px solid var(--line)}
 .sc-ico{
   width:36px;height:36px;border-radius:12px;flex:0 0 auto;display:grid;place-items:center;
   background:rgba(255,255,255,.07);border:1px solid var(--line-strong);
 }
 html[data-theme="light"] .sc-ico{background:rgba(20,40,90,.05);border-color:rgba(30,50,110,.12)}
 .sc-ico svg{width:19px;height:19px;fill:none;stroke:var(--accent);stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
-.sc-head b{font-size:20px;font-weight:750;letter-spacing:.01em;color:var(--fg)}
+.sc-head b{font-size:19px;font-weight:750;letter-spacing:.01em;color:var(--fg)}
 .sc-sub{
   margin-left:auto;font-size:12.5px;color:var(--dim);padding:5px 12px;border-radius:999px;
   background:rgba(255,255,255,.05);border:1px solid var(--line);white-space:nowrap;
 }
 html[data-theme="light"] .sc-sub{background:rgba(20,40,90,.04);border-color:rgba(30,50,110,.1)}
-.sc-body{display:flex;flex-direction:column;gap:14px;min-width:0;flex:1}
+.sc-body{display:flex;flex-direction:column;gap:10px;min-width:0;flex:1}
 .sc-row{display:flex;flex-wrap:wrap;align-items:center;gap:10px}
 .sc-row .k,.sc-line .k{color:var(--dim);font-size:14.5px;flex:0 0 76px;letter-spacing:.02em}
 .sc-line{display:flex;align-items:center;gap:10px;font-size:16px;line-height:1.5;min-width:0}
 .sc-line .v{color:var(--fg);min-width:0;overflow:hidden;text-overflow:ellipsis;word-break:break-all}
 .sc-line .v.on{color:var(--accent);font-weight:700}
 .sc-line .err{color:#ffb4b4}
-.sc-hint{font-size:13.5px;color:var(--dim);line-height:1.62;opacity:.9}
+.sc-hint{font-size:13px;color:var(--dim);line-height:1.5;opacity:.9}
 .crashlog{
   max-height:50vh;overflow:auto;margin:0;padding:10px 12px;border-radius:10px;
   font-size:12px;line-height:1.5;white-space:pre-wrap;word-break:break-all;
@@ -512,7 +512,7 @@ html[data-theme="light"] .sc-sub{background:rgba(20,40,90,.04);border-color:rgba
 }
 /* 卡内控件一律有实心底与实线边框；焦点项整块 accent 反色 + 外发光，遥控器一眼看到 */
 .setcard .chip,.setcard .pill{
-  font-size:16px;font-weight:650;min-height:48px;padding:0 20px;border-radius:999px;
+  font-size:15.5px;font-weight:650;min-height:44px;padding:0 18px;border-radius:999px;
   background:rgba(255,255,255,.05);border-color:var(--line-strong);
 }
 html[data-theme="light"] .setcard .chip,

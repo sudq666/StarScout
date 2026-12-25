@@ -158,6 +158,14 @@ public class ShellBridge {
                     cl.put("ok", true);
                     cl.put("text", CrashLog.tail(host, Math.max(500, Math.min(20000, payload.optInt("max", 4000)))));
                     return cl.toString();
+                case "cache_stat":
+                    return cacheJson();
+                case "cache_clean":
+                    return cacheClean();
+                case "apk_clean":
+                    return apkClean();
+                case "clean_set":
+                    return cleanSet(payload.optInt("days", 0));
                 default:
                     return error("未知操作：" + verb);
             }
@@ -394,6 +402,190 @@ public class ShellBridge {
         int i = 0;
         while (v >= 1024 && i < u.length - 1) { v /= 1024; i++; }
         return (i == 0 ? String.valueOf((long) v) : String.format(Locale.US, v < 10 ? "%.1f" : "%.0f", v)) + " " + u[i];
+    }
+
+    // ── 存储与清理 ──────────────────────────────────────────────────────────
+    // 两条线分得很清楚，互不牵连：
+    //   「缓存」= 取包残留的临时文件 + 网页 HTTP 缓存 + WebView 代码缓存；
+    //   「安装包」= 应用私有目录 apk/ 下所有 .apk/.part（本体升级包、商店包、手机传包都在这）。
+    // 离线翻译模型（files/mt）在清理范围外，只统计不删除；设置与收藏在 localStorage，缓存清理不碰。
+    private static final String PREFS_CLEAN = "ss_tv_store";
+    private static final String K_AUTO_DAYS = "auto_clean_days";
+    private static final String K_LAST_CLEAN = "last_clean_at";
+
+    private android.content.SharedPreferences cleanPrefs() {
+        return host.getSharedPreferences(PREFS_CLEAN, Context.MODE_PRIVATE);
+    }
+
+    private File apkDir() {
+        return new File(host.getCacheDir(), "apk");
+    }
+
+    private static long sizeDeep(File f) {
+        if (f == null || !f.exists()) return 0L;
+        if (f.isFile()) return f.length();
+        File[] kids = f.listFiles();
+        if (kids == null) return 0L;
+        long sum = 0L;
+        for (File k : kids) sum += sizeDeep(k);
+        return sum;
+    }
+
+    private static void deleteDeep(File f) {
+        if (f == null || !f.exists()) return;
+        if (f.isDirectory()) {
+            File[] kids = f.listFiles();
+            if (kids != null) for (File k : kids) deleteDeep(k);
+        }
+        //noinspection ResultOfMethodCallIgnored
+        f.delete();
+    }
+
+    private File webCacheDir(String name) {
+        File base = new File(host.getApplicationInfo().dataDir, "app_webview");
+        return new File(base, name);
+    }
+
+    /** cacheDir 里除掉 apk/ 之外的占用。 */
+    private long tempBytes() {
+        File cache = host.getCacheDir();
+        if (cache == null || !cache.isDirectory()) return 0L;
+        String apkPath = apkDir().getAbsolutePath();
+        File[] kids = cache.listFiles();
+        if (kids == null) return 0L;
+        long sum = 0L;
+        for (File k : kids) {
+            if (k.getAbsolutePath().equals(apkPath)) continue;
+            sum += sizeDeep(k);
+        }
+        return sum;
+    }
+
+    private long webBytes() {
+        return sizeDeep(webCacheDir("Cache")) + sizeDeep(webCacheDir("Code Cache"));
+    }
+
+    private long cacheBytes() {
+        return tempBytes() + webBytes();
+    }
+
+    private long apkBytes() {
+        return sizeDeep(apkDir());
+    }
+
+    private int apkCount() {
+        File[] kids = apkDir().listFiles();
+        return kids == null ? 0 : kids.length;
+    }
+
+    private long modelBytes() {
+        return sizeDeep(new File(host.getFilesDir(), "mt"));
+    }
+
+    private static String sizeText(long n) {
+        if (n <= 0L) return "0 B";
+        String[] u = new String[]{"B", "KB", "MB", "GB"};
+        double v = n;
+        int i = 0;
+        while (v >= 1024 && i < u.length - 1) { v /= 1024; i++; }
+        return (i == 0 ? String.valueOf((long) v) : String.format(Locale.US, v < 10 ? "%.1f" : "%.0f", v)) + " " + u[i];
+    }
+
+    private String cacheJson() {
+        try {
+            JSONObject o = new JSONObject();
+            o.put("ok", true);
+            long cache = cacheBytes();
+            long apk = apkBytes();
+            o.put("cache", cache);
+            o.put("cacheText", sizeText(cache));
+            o.put("tempText", sizeText(tempBytes()));
+            o.put("webText", sizeText(webBytes()));
+            o.put("apk", apk);
+            o.put("apkText", sizeText(apk));
+            o.put("apkCount", apkCount());
+            o.put("model", modelBytes());
+            o.put("modelText", sizeText(modelBytes()));
+            o.put("autoDays", cleanPrefs().getInt(K_AUTO_DAYS, 0));
+            o.put("lastClean", cleanPrefs().getLong(K_LAST_CLEAN, 0L));
+            return o.toString();
+        } catch (Exception e) {
+            return error(e.getMessage());
+        }
+    }
+
+    private String cleanSet(int days) {
+        int d = days <= 0 ? 0 : (days >= 30 ? 30 : 7);
+        cleanPrefs().edit().putInt(K_AUTO_DAYS, d).apply();
+        return cacheJson();
+    }
+
+    /** 只清缓存：临时文件 + 网页缓存。安装包和离线翻译包都不动。 */
+    private synchronized String cacheClean() {
+        try {
+            long before = cacheBytes();
+            File cache = host.getCacheDir();
+            String apkPath = apkDir().getAbsolutePath();
+            File[] kids = cache == null ? null : cache.listFiles();
+            if (kids != null) {
+                for (File k : kids) {
+                    if (k.getAbsolutePath().equals(apkPath)) continue;
+                    deleteDeep(k);
+                }
+            }
+            deleteDeep(webCacheDir("Cache"));
+            deleteDeep(webCacheDir("Code Cache"));
+            main.post(new Runnable() {
+                public void run() {
+                    WebView wv = host.webView();
+                    if (wv == null) return;
+                    try { wv.clearCache(true); } catch (Throwable ignored) { }
+                }
+            });
+            cleanPrefs().edit().putLong(K_LAST_CLEAN, System.currentTimeMillis()).apply();
+            JSONObject o = new JSONObject(cacheJson());
+            o.put("freedText", sizeText(Math.max(0L, before - cacheBytes())));
+            return o.toString();
+        } catch (Throwable t) {
+            return error(t.getClass().getSimpleName() + ": " + t.getMessage());
+        }
+    }
+
+    /** 只清安装包：apk/ 下所有残留（含 .part）。正在下载时先拒绝，避免删到一半。 */
+    private synchronized String apkClean() {
+        try {
+            if (downloading.get()) return error("正在下载安装包，先取消或等它下完再清");
+            long before = apkBytes();
+            int n = apkCount();
+            File[] kids = apkDir().listFiles();
+            if (kids != null) for (File k : kids) deleteDeep(k);
+            JSONObject o = new JSONObject(cacheJson());
+            o.put("freedText", sizeText(before));
+            o.put("removed", n);
+            return o.toString();
+        } catch (Throwable t) {
+            return error(t.getClass().getSimpleName() + ": " + t.getMessage());
+        }
+    }
+
+    /** 到点就按设置自动清一次缓存（只清缓存，不删安装包，避免装到一半的包被清掉）。 */
+    void autoCleanIfDue() {
+        try {
+            int days = cleanPrefs().getInt(K_AUTO_DAYS, 0);
+            if (days <= 0) return;
+            long last = cleanPrefs().getLong(K_LAST_CLEAN, 0L);
+            long due = (long) days * 24L * 3600L * 1000L;
+            long now = System.currentTimeMillis();
+            if (last > 0L && now - last < due) return;
+            worker.execute(new Runnable() {
+                public void run() {
+                    try {
+                        String r = cacheClean();
+                        CrashLog.note(host, "auto clean: " + r);
+                    } catch (Throwable ignored) { }
+                }
+            });
+        } catch (Throwable ignored) { }
     }
 
     private void pushProgress(String repo, String name, long done, long total) {

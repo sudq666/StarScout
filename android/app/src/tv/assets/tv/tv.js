@@ -871,6 +871,8 @@
     '离线翻译': '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.6"/><path d="M3.4 12h17.2"/><path d="M12 3.4a16 16 0 0 1 0 17.2 16 16 0 0 1 0-17.2z"/></svg>',
     '索引': '<svg viewBox="0 0 24 24"><ellipse cx="12" cy="6" rx="7.2" ry="2.9"/><path d="M4.8 6v6c0 1.6 3.2 2.9 7.2 2.9s7.2-1.3 7.2-2.9V6"/><path d="M4.8 12v6c0 1.6 3.2 2.9 7.2 2.9s7.2-1.3 7.2-2.9v-6"/></svg>',
     '关于': '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.6"/><path d="M12 11v5.6M12 7.6v.6"/></svg>',
+    '存储与清理': '<svg viewBox="0 0 24 24"><rect x="3" y="4.6" width="18" height="6" rx="2"/><rect x="3" y="13.4" width="18" height="6" rx="2"/><path d="M7 7.6v.01M7 16.4v.01"/></svg>',
+    '关于与排障': '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.6"/><path d="M12 11v5.6M12 7.6v.6"/></svg>',
     '排障': '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.1"/><path d="M12 2.6v2.6M12 18.8v2.6M2.6 12h2.6M18.8 12h2.6M5.2 5.2l1.9 1.9M16.9 16.9l1.9 1.9M18.8 5.2l-1.9 1.9M7.1 16.9l-1.9 1.9"/></svg>'
   };
 
@@ -917,6 +919,39 @@
         chipRow('<button class="chip on" data-f data-act="gh-login" data-fkey="gh:login">用手机输入令牌登录</button>' +
           '<button class="chip" data-f data-act="gh-token-page" data-fkey="gh:tpage">打开令牌页</button>');
 
+    // 缓存/安装包占用：3 秒内复用上次结果，免得每按一次键就去遍历目录；清完手动刷新
+    var nowMs = Date.now();
+    if (!state.cache || !state.cacheAt || nowMs - state.cacheAt > 3000) {
+      state.cache = shell('cache_stat') || state.cache || {};
+      state.cacheAt = nowMs;
+    }
+    var cc = state.cache || {};
+    function lastCleanText(ms) {
+      if (!ms) return '还没清过';
+      var d = new Date(ms);
+      function p2(n) { return (n < 10 ? '0' : '') + n; }
+      return (d.getMonth() + 1) + '-' + d.getDate() + ' ' + p2(d.getHours()) + ':' + p2(d.getMinutes());
+    }
+    var cacheBytesN = Number(cc.cache || 0);
+    var apkBytesN = Number(cc.apk || 0);
+    var autoDays = Number(cc.autoDays || 0);
+    function autoChip(d, label) {
+      return '<button class="chip' + (autoDays === d ? ' on' : '') + '" data-f data-act="auto-days" data-value="' + d +
+        '" data-fkey="auto:' + d + '">' + label + '</button>';
+    }
+    var storeBody =
+      '<div class="sc-line"><span class="k">缓存</span><span class="v"><b>' + esc(cc.cacheText || '0 B') + '</b>' +
+        '<span class="sc-hint" style="display:block">临时 ' + esc(cc.tempText || '0 B') + ' · 网页 ' + esc(cc.webText || '0 B') + '</span></span></div>' +
+      '<div class="sc-line"><span class="k">安装包</span><span class="v"><b>' +
+        (Number(cc.apkCount || 0) > 0 ? esc(String(cc.apkCount)) + ' 个 · ' + esc(cc.apkText || '0 B') : '没有残留') + '</b>' +
+        '<span class="sc-hint" style="display:block">本体升级包与其它安装包残留。</span></span></div>' +
+      '<div class="sc-row"><span class="k">自动清</span>' + autoChip(0, '关闭') + autoChip(7, '每 7 天') + autoChip(30, '每 30 天') + '</div>' +
+      '<div class="sc-hint">清理缓存不动离线翻译包（' + esc(cc.modelText || '0 B') + '），也不动设置和收藏；安装包删了不影响已装的 App。</div>' +
+      '<div class="sc-hint">上次清理：' + esc(lastCleanText(Number(cc.lastClean || 0))) + '（网页缓存会随浏览再生，属正常）</div>' +
+      chipRow(
+        '<button class="chip' + (cacheBytesN > 0 ? ' on' : '') + '" data-f data-act="cache-clean" data-fkey="cache:clean">清理缓存</button>' +
+        '<button class="chip' + (apkBytesN > 0 ? ' on' : '') + '" data-f data-act="apk-clean" data-fkey="apk:clean">删除安装包</button>');
+
     box.innerHTML = '<div class="settings-fit"><div class="setgrid">' +
       setCard(1, 1, '外观', '主题 · 布局',
         '<div class="sc-row"><span class="k">主题</span>' + themeChips + '</div>' +
@@ -945,21 +980,17 @@
         '<div class="sc-hint">启动先用本地缓存，再自动拉云端最新；条目都过过 APK 核验。</div>' +
         chipRow('<button class="chip" data-f data-act="reload" data-fkey="reload">重新拉取索引</button>')) +
 
-      setCard(4, 1, '关于', '版本 · 更新',
+      setCard(4, 1, '存储与清理', '缓存 · 安装包 · 自动', storeBody) +
+
+      setCard(4, 2, '关于与排障', '版本 · 更新 · 体检',
         '<div class="sc-line"><span class="k">版本</span><span class="v"><b>StarScout TV ' + esc(curVersion()) + '</b> · 可与手机版共存</span></div>' +
         '<div class="sc-hint">安装走系统安装器，首次要在系统里允许本应用安装未知应用。' +
-        (u.state === 'error' ? '<br><span class="err">上次检查失败：' + esc(u.msg || '网络不通') + '</span>' : '') + '</div>' +
-        chipRow(updBtnHtml() + '<button class="chip" data-f data-act="gh" data-full="sudq666/StarScout" data-fkey="gh">项目主页</button>')) +
-
-      setCard(4, 2, '排障', '体检 · 现场',
-        '<div class="sc-line"><span class="k">网络</span><span class="v">' +
-          (state.probe && state.probe.length
+          (u.state === 'error' ? '<br><span class="err">上次检查失败：' + esc(u.msg || '网络不通') + '</span>' : '') +
+          '<br>网络：' + (state.probe && state.probe.length
             ? (state.probe.filter(function (r) { return r && r.ok; }).length + ' 通 · ' +
                (state.probe.length - state.probe.filter(function (r) { return r && r.ok; }).length) + ' 不通')
-            : '没测过') + '</span></div>' +
-        (state.probe && state.probe.length
-          ? '<div class="sc-hint">通路明细点「看结果」，不通的那条会写清楚卡在哪一步。</div>'
-          : '<div class="sc-hint">装不上、索引拉不动时，先测一遍看是哪条通路不通。</div>') +
+            : '没测过，装不上、索引拉不动时先测一遍') + '</div>' +
+        chipRow(updBtnHtml() + '<button class="chip" data-f data-act="gh" data-full="sudq666/StarScout" data-fkey="gh">项目主页</button>') +
         chipRow('<button class="chip' + (state.probing ? '' : ' on') + '" data-f data-act="probe" data-fkey="probe">' +
           (state.probing ? '检测中…' : '网络体检') + '</button>' +
           (state.probe && state.probe.length
@@ -977,8 +1008,8 @@
     if (!box || !wrap) return;
     wrap.style.transform = 'none';
     wrap.style.width = '100%';
-    var avail = box.clientHeight - 10;
-    var natural = wrap.scrollHeight;
+    var avail = box.clientHeight - 8;
+    var natural = Math.max(wrap.scrollHeight || 0, Math.round(wrap.getBoundingClientRect().height));
     if (natural <= 0 || avail <= 0) return;
     var k = avail / natural;
     if (k < 0.995) {
@@ -2444,6 +2475,38 @@
     if (act === 'clearbg') { state.bgUrl = ''; writeJson(BG_KEY, ''); applyBg(); render(); toast('已清除背景图'); return; }
     if (act === 'layout') { settings.list = el.dataset.value === 'list'; saveSettings(); render(); return; }
     if (act === 'reload') { state.ready = false; state.loading = true; state.error = ''; render(); loadIndex(); return; }
+    if (act === 'cache-clean') {
+      var rc = shell('cache_clean');
+      if (rc && rc.ok !== false) {
+        state.cache = rc;
+        render();
+        var _b1 = document.getElementById('content'); if (_b1) _b1.scrollTop = 0;
+        toast('缓存已清理，释放 ' + (rc.freedText || '0 B'), 3200);
+      } else {
+        toast('清理失败：' + ((rc && rc.error) || '原生没响应'), 3400);
+      }
+      return;
+    }
+    if (act === 'apk-clean') {
+      var ra = shell('apk_clean');
+      if (ra && ra.ok !== false) {
+        state.cache = ra;
+        render();
+        var _b2 = document.getElementById('content'); if (_b2) _b2.scrollTop = 0;
+        toast('已删除 ' + (ra.removed || 0) + ' 个安装包，释放 ' + (ra.freedText || '0 B'), 3200);
+      } else {
+        toast('删除失败：' + ((ra && ra.error) || '原生没响应'), 3400);
+      }
+      return;
+    }
+    if (act === 'auto-days') {
+      var d = Number(el.dataset.value) || 0;
+      var rz = shell('clean_set', { days: d });
+      if (rz && rz.ok !== false) state.cache = rz;
+      render();
+      toast(d === 0 ? '已关闭自动清理' : ('打开后每 ' + d + ' 天自动清一次缓存'), 2800);
+      return;
+    }
     if (act === 'checkupd') { checkSelfUpdate(); return; }
     if (act === 'probe') { runProbe(); return; }
     if (act === 'probe-view') { openProbeSheet(); return; }
