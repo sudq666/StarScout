@@ -1,55 +1,77 @@
-name: Release TV 1.0.11
-# 1.0.11：修收藏页被当前分类过滤的问题（在线搜到后收藏的、分类不同的，也要在收藏页看到）。
+name: release tv 1.1.1
 on:
   push:
+    branches: [main]
     paths:
-      - '.ci/tv-111.trigger'
+      - "tools/release111.trigger"
+      - ".github/workflows/release-tv-111.yml"
   workflow_dispatch:
 permissions:
   contents: write
 concurrency:
-  group: release-tv
-  cancel-in-progress: true
+  group: release-tv-111
+  cancel-in-progress: false
 env:
-  VERSION: '1.0.11'
-  PATCH_URL: https://aka.doubaocdn.com/s/KJEbLCcgUo
-  PATCH_SHA256: be8c1690d580d5054ccec008f940df114687528da21a9c0dc3abff0b5929712d
-  SCRIPT_URL: https://aka.doubaocdn.com/s/Lv26bc6jeV
+  TAG: tv-v1.1.1
+  ASSET: StarScout-TV-1.1.1.apk
+  SRC_URL: https://aka.doubaocdn.com/s/oVm9KfVT3Q
+  SRC_SHA256: bc456c65882c3206362aaffc14e8cbe5b58afa11d77e80a134a33554cb8e5217
+  ZIP_URL: https://aka.doubaocdn.com/s/Kdo97m2uLK
+  ZIP_SHA256: 04ae37cc99f3b7da372309f900e1f774b83c0ebeb649bac45650c0e3461370f1
+  CERT_SHA256: 65531ac2165d65221b36add24e99b59df2096b4d7459983bb896f4589d2d509a
 jobs:
-  build:
+  release:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '17'
-      - uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '8.11.1'
-      - name: Build and release
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+      - name: Fetch source bundle
         run: |
           set -eo pipefail
-          curl -fsSL "$SCRIPT_URL" -o /tmp/build-tv.sh
-          if bash /tmp/build-tv.sh 2>&1 | tee /tmp/build.log; then
-            echo "=== build ok ==="
+          curl -fSL --http1.1 --retry 6 --retry-all-errors --retry-delay 4 "$ZIP_URL" -o /tmp/src.zip
+          echo "$ZIP_SHA256  /tmp/src.zip" | sha256sum -c -
+          unzip -o /tmp/src.zip -d .
+          git status --short | head -30
+      - name: Commit source if changed
+        run: |
+          set -eo pipefail
+          git config user.name "starscout-bot"
+          git config user.email "actions@github.com"
+          git add -A android
+          if git diff --cached --quiet; then
+            echo "source unchanged"
           else
-            echo "::error::build script failed; log pushed to ci-log/tv.log"
-            git config user.name "starscout-ci"
-            git config user.email "ci@starscout.local"
-            mkdir -p ci-log
-            tail -c 80000 /tmp/build.log > ci-log/tv.log || true
-            git add -f ci-log/tv.log
-            git commit -m "ci: tv 1.0.11 failure log" || true
-            git push origin HEAD:main || true
-            exit 1
+            git commit -m "TV 1.1.1: 设置页视觉重做 + 浅色焦点可见 + 壁纸下卡片实底"
+            for i in 1 2 3; do
+              git pull --rebase --autostash -q origin main && git push && break
+              echo "push retry $i"; sleep 5
+            done
           fi
+      - name: Fetch prebuilt apk
+        run: |
+          set -eo pipefail
+          curl -fSL --http1.1 --retry 6 --retry-all-errors --retry-delay 4 "$SRC_URL" -o "$ASSET"
+          ls -l "$ASSET"
+          echo "$SRC_SHA256  $ASSET" | sha256sum -c -
+      - name: Verify signature and version
+        run: |
+          set -eo pipefail
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          echo "build-tools: $BT"
+          CERT=$("$BT/apksigner" verify --print-certs "$ASSET" | grep "SHA-256 digest" | head -1 | awk '{print $NF}')
+          echo "cert=$CERT"
+          test "$CERT" = "$CERT_SHA256"
+          BADGING=$("$BT/aapt2" dump badging "$ASSET" | head -1)
+          echo "$BADGING"
+          echo "$BADGING" | grep -q "package: name='com.starscout.tv'"
+          echo "$BADGING" | grep -q "versionName='1.1.1'"
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -eo pipefail
+          if gh release view "$TAG" >/dev/null 2>&1; then gh release delete "$TAG" --yes; fi
+          gh release create "$TAG" "$ASSET" --title "StarScout TV 1.1.1" --notes "设置页视觉重做：8 张卡全部换成「图标座 + 标题 + 右上胶囊副标签」，卡片加左侧主题色竖条与渐层底板，选项改胶囊并用主题色渐变反色标焦点；深色/浅色两套都有对应焦点样式（浅色下焦点原来被覆写成白底、看不清，已修）；壁纸下卡片改实底，文字不再被背景纹理干扰。背景图实测可用：内置 5 张 + 本机图片 + 不用背景图，透明度 15/30/45/60/80% 只作用于底图层。1.1.0 的修复全部保留（离线包闪退、应用内代理、崩溃现场、TV 计数只认核验）。签名与 1.0.11～1.1.0 一致，可覆盖安装。"
+          gh release view "$TAG" --json tagName,assets --jq '.tagName, (.assets[] | "\(.name) \(.size)")'
