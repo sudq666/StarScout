@@ -1,57 +1,77 @@
-name: Release TV 1.0.12
-# 1.0.12：GitHub 登录（手机扫码贴令牌）+ 搜索带认证 + 首页读云端核验结果。
+name: release tv 1.1.2
 on:
   push:
+    branches: [main]
     paths:
-      - '.ci/tv-112.trigger'
+      - "tools/release112.trigger"
+      - ".github/workflows/release-tv-112.yml"
   workflow_dispatch:
 permissions:
   contents: write
 concurrency:
-  group: release-tv
-  cancel-in-progress: true
+  group: release-tv-112
+  cancel-in-progress: false
 env:
-  VERSION: '1.0.12'
-  SRC_URL: https://aka.doubaocdn.com/s/DiTfB5m3Bb
-  SRC_SHA256: e2ca1265b47d75c4b9491a6b97cb3f85abe50ed2c30e65db4eecb86dfe8b31e9
-  SCRIPT_URL: https://aka.doubaocdn.com/s/KppyHl035s
+  TAG: tv-v1.1.2
+  ASSET: StarScout-TV-1.1.2.apk
+  SRC_URL: https://aka.doubaocdn.com/s/eYzYh613Yd
+  SRC_SHA256: f906946fe97bae716d4b09daed4395b85e930a2c3ce98c311d07a72e75537010
+  ZIP_URL: https://aka.doubaocdn.com/s/XkWxpL6D5J
+  ZIP_SHA256: a7cc20796d3077cc3426b2af527178bec5ce74a46dbc89ca790d56dd3f8e533a
+  CERT_SHA256: 65531ac2165d65221b36add24e99b59df2096b4d7459983bb896f4589d2d509a
 jobs:
-  build:
+  release:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '17'
-      - uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '8.11.1'
-      - name: Build, push source and release
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-          SRC_URL: ${{ env.SRC_URL }}
-          SRC_SHA256: ${{ env.SRC_SHA256 }}
+      - name: Fetch source bundle
         run: |
           set -eo pipefail
-          curl -fsSL "$SCRIPT_URL" -o /tmp/build-tv.sh
-          if bash /tmp/build-tv.sh 2>&1 | tee /tmp/build.log; then
-            echo "=== build ok ==="
+          curl -fSL --http1.1 --retry 6 --retry-all-errors --retry-delay 4 "$ZIP_URL" -o /tmp/src.zip
+          echo "$ZIP_SHA256  /tmp/src.zip" | sha256sum -c -
+          unzip -o /tmp/src.zip -d .
+          git status --short | head -30
+      - name: Commit source if changed
+        run: |
+          set -eo pipefail
+          git config user.name "starscout-bot"
+          git config user.email "actions@github.com"
+          git add -A android
+          if git diff --cached --quiet; then
+            echo "source unchanged"
           else
-            echo "::error::build script failed; log pushed to ci-log/tv.log"
-            git config user.name "starscout-ci"
-            git config user.email "ci@starscout.local"
-            mkdir -p ci-log
-            tail -c 80000 /tmp/build.log > ci-log/tv.log || true
-            git add -f ci-log/tv.log
-            git commit -m "ci: tv 1.0.12 failure log" || true
-            git push origin HEAD:main || true
-            exit 1
+            git commit -m "TV 1.1.2: 设置页清理缓存+清理安装包两项、自动清理按时间、上次清理时间可见"
+            for i in 1 2 3; do
+              git pull --rebase --autostash -q origin main && git push && break
+              echo "push retry $i"; sleep 5
+            done
           fi
+      - name: Fetch prebuilt apk
+        run: |
+          set -eo pipefail
+          curl -fSL --http1.1 --retry 6 --retry-all-errors --retry-delay 4 "$SRC_URL" -o "$ASSET"
+          ls -l "$ASSET"
+          echo "$SRC_SHA256  $ASSET" | sha256sum -c -
+      - name: Verify signature and version
+        run: |
+          set -eo pipefail
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          echo "build-tools: $BT"
+          CERT=$("$BT/apksigner" verify --print-certs "$ASSET" | grep "SHA-256 digest" | head -1 | awk '{print $NF}')
+          echo "cert=$CERT"
+          test "$CERT" = "$CERT_SHA256"
+          BADGING=$("$BT/aapt2" dump badging "$ASSET" | head -1)
+          echo "$BADGING"
+          echo "$BADGING" | grep -q "package: name='com.starscout.tv'"
+          echo "$BADGING" | grep -q "versionName='1.1.2'"
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -eo pipefail
+          if gh release view "$TAG" >/dev/null 2>&1; then gh release delete "$TAG" --yes; fi
+          gh release create "$TAG" "$ASSET" --title "StarScout TV 1.1.2" --notes "设置页新增「存储与清理」卡：缓存占用（临时 + 网页分开显示）、安装包残留（个数 + 体积，含本体升级包与其它安装包）、一键「清理缓存」与「删除安装包」两项分开、自动清理按时间（关闭 / 每 7 天 / 每 30 天）、「上次清理」时间可见。清理边界写死：离线翻译包不在清理范围（只统计不删），设置与收藏在 localStorage 不受影响，正在下载安装包时拒绝删除以免删到一半。第 4 行「关于」与「排障」并成一张卡腾出位置，功能一条没减。签名与 1.0.11～1.1.1 一致，可覆盖安装。"
+          gh release view "$TAG" --json tagName,assets --jq '.tagName, (.assets[] | "\(.name) \(.size)")'
