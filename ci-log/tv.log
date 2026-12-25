@@ -1,0 +1,14 @@
+=== 1/7 打 TV 补丁 ===
+/tmp/tv.patch: OK
+android/app/src/tv/AndroidManifest.xml
+android/app/src/tv/assets/tv/bg/aurora.jpg
+android/app/src/tv/assets/tv/bg/city.jpg
+android/app/src/tv/assets/tv/bg/hills.jpg
+android/app/src/tv/assets/tv/bg/stars.jpg
+android/app/src/tv/assets/tv/index.html
+android/app/src/tv/assets/tv/logo-wide.jpg
+android/app/src/tv/assets/tv/tv.css
+android/app/src/tv/assets/tv/tv.js
+android/app/src/tv/res/drawable-xhdpi/tv_banner.jpg
+android/app/src/tv/res/values/strings.xml
+=== 2/7 校验 TV 变体 ===
