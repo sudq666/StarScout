@@ -1,13 +1,13 @@
 {
-  "generatedAt": "2026-12-24T13:59:55.896Z",
+  "generatedAt": "2026-12-25T02:57:58.223Z",
   "suite": "StarScout 1.0.1 clean-room Node vm regression",
-  "total": 113,
-  "passed": 113,
+  "total": 119,
+  "passed": 119,
   "failed": 0,
   "results": [
     {
       "group": "catalog",
-      "name": "release constant is 1.1.5 build 14",
+      "name": "release constant is 1.1.6 build 15",
       "ok": true
     },
     {
@@ -278,6 +278,36 @@
     {
       "group": "mirrors",
       "name": "ss-mirror override forces that mirror without probing",
+      "ok": true
+    },
+    {
+      "group": "mirrors",
+      "name": "two direct failures shrink the direct timeout to 1.2s, one success restores it",
+      "ok": true
+    },
+    {
+      "group": "mirrors",
+      "name": "mirror only leads after two direct failures plus a proven mirror",
+      "ok": true
+    },
+    {
+      "group": "mirrors",
+      "name": "a mirror that failed cools down and drops behind a healthy one",
+      "ok": true
+    },
+    {
+      "group": "mirrors",
+      "name": "a logged-in api request never falls back to the mirror",
+      "ok": true
+    },
+    {
+      "group": "mirrors",
+      "name": "auto mirror off means direct only, no mirror round-trip",
+      "ok": true
+    },
+    {
+      "group": "mirrors",
+      "name": "avatar tries direct first, then the image mirror, and remembers the winner",
       "ok": true
     },
     {

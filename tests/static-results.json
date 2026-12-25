@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-24T13:59:59.330Z",
+  "generatedAt": "2026-12-25T02:58:04.767Z",
   "total": 32,
   "passed": 32,
   "failed": 0,
@@ -57,7 +57,7 @@
     {
       "name": "only local scripts are loaded",
       "ok": true,
-      "detail": "data.js?v=146, native.js, app.js?v=147"
+      "detail": "data.js?v=148, native.js, app.js?v=149"
     },
     {
       "name": "only local stylesheet is loaded",
@@ -75,7 +75,7 @@
       "detail": ""
     },
     {
-      "name": "release label is 版本 1.1.5",
+      "name": "release label is 版本 1.1.6",
       "ok": true,
       "detail": ""
     },

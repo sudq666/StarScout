@@ -96,8 +96,16 @@
   });
   function platformIconSvg(platform) { return PLATFORM_ICONS[platform] || ''; }
   function platformIconHtml(platform) { return '<span class="st-platform-ico">' + platformIconSvg(platform) + '</span>'; }
-  var MIRROR_PRESETS = Object.freeze(['https://gh-proxy.com/', 'https://gh.llkk.cc/']);
+  // 1.1.6：镜像池按实测可用性重排。gh.llkk.cc 已长期不通（12s 超时），换成 ghproxy.net。
+  // 这三个能力是硬要求：代理 raw.githubusercontent.com、api.github.com、avatars.githubusercontent.com。
+  var MIRROR_PRESETS = Object.freeze(['https://gh-proxy.com/', 'https://ghproxy.net/']);
   var MIRROR_TTL_MS = 5 * 60 * 1000;
+  var MIRROR_COOLDOWN_MS = 10 * 60 * 1000;
+  // 头像走公共图片代理：只有它接受 github.com/{owner}.png 这种「只有用户名」的地址，
+  // 不需要数字 id，索引里那点字段就够用。实测 0.7s 出图，直连 avatars 域名经常 12s 超时。
+  var AVATAR_MIRROR = Object.freeze({ prefix: 'https://wsrv.nl/?url=', suffix: '&w=160&output=jpg' });
+  var AVATAR_SRC_KEY = 'ss_avatar_src';
+  var MIRROR_AUTO_KEY = 'ss_mirror_auto';
   // In-app update: self repository, 24h result cache, and per-platform asset naming rules.
   var UPDATE_REPO = 'sudq666/StarScout';
   var UPDATE_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
@@ -422,7 +430,7 @@
     RELEASE_CACHE_LIMIT: RELEASE_CACHE_LIMIT,
     README_CACHE_LIMIT: README_CACHE_LIMIT,
     // test seams
-    net: { fetchImpl: null, githubMs: 4500, readmeMs: 4500, probeMs: 2000, chineseReadmeMs: 3500, nativeTranslationMs: 15000, onlineTranslateMs: 3200, myMemoryMs: 3500, channelProbeMs: 2500, now: function () { return Date.now(); } },
+    net: { fetchImpl: null, githubMs: 4500, readmeMs: 4500, probeMs: 2000, chineseReadmeMs: 3500, nativeTranslationMs: 15000, onlineTranslateMs: 2200, myMemoryMs: 3000, channelProbeMs: 1200, directFails: 0, directCost: 0, now: function () { return Date.now(); } },
     ghMemo: ghMemo,
     mirrorCache: null,
     mirrorOverride: '',
@@ -521,12 +529,12 @@
     catch (err) { return Promise.reject(err); }
   }
 
-  function attemptGitHub(target) {
+  function attemptGitHub(target, timeoutMs) {
     var headers = { Accept: 'application/vnd.github+json' };
     // 只在直连 api.github.com 时带令牌：镜像域名是第三方中转，令牌不能外泄。
     var token = (typeof Core.ghAuth !== 'undefined' && Core.ghAuth) ? Core.ghAuth.token() : '';
     if (token && String(target).indexOf('https://api.github.com/') === 0) headers.Authorization = 'Bearer ' + token;
-    return fetchWithTimeout(target, { method: 'GET', headers: headers, cache: 'no-store' }, Core.net.githubMs)
+    return fetchWithTimeout(target, { method: 'GET', headers: headers, cache: 'no-store' }, Number(timeoutMs) || Core.net.githubMs)
       .then(function (res) {
         var status = Number(res && res.status) || 0;
         if (responseIsOk(res)) {
@@ -550,29 +558,58 @@
   Core.requestGitHub = function (url) {
     if (!url) return Promise.reject(makeGitHubError('network', 0, true));
     if (ghMemo.has(url)) return Promise.resolve(ghMemo.get(url));
-    return attemptGitHub(url).then(function (data) {
-      ghMemo.set(url, data);
-      return data;
-    }, function (directError) {
+
+    var token = (typeof Core.ghAuth !== 'undefined' && Core.ghAuth) ? Core.ghAuth.token() : '';
+    var authedApi = !!(token && String(url).indexOf('https://api.github.com/') === 0);
+
+    var attemptDirect = function () {
+      var startedAt = Core.net.now();
+      return attemptGitHub(url, Core.directTimeout()).then(function (data) {
+        Core.noteDirect(true, Core.net.now() - startedAt);
+        ghMemo.set(url, data);
+        return data;
+      }, function (err) {
+        // 404 是「没这个文件」，不是网络差，不能拿它当直连不行的证据。
+        if (!(err && err.kind === 'notfound')) Core.noteDirect(false, Core.net.now() - startedAt);
+        throw err;
+      });
+    };
+
+    // 直连连挂两次后，本会话直接先问镜像，省掉每次一个超时的白等；镜像全挂再回头试直连。
+    if (!authedApi && Core.preferMirror()) {
+      return tryMirrors(url).catch(function () { return attemptDirect(); });
+    }
+
+    return attemptDirect().catch(function (directError) {
       if (directError && directError.noRetry) throw directError;
       if (directError && directError.kind === 'notfound') throw directError;
-      // 直连失败后串行遍历镜像候选；任一成功即返回，镜像确定性 4xx 直接抛出，全部失败再回抛原始直连错误。
-      var mirrors = Core.mirrorOptions();
-      var chain = Promise.reject(directError);
-      mirrors.forEach(function (prefix) {
-        chain = chain.catch(function (prev) {
-          return attemptGitHub(prefix + url).then(function (data) {
-            ghMemo.set(url, data);
-            return data;
-          }, function (mirrorError) {
-            if (mirrorError && (mirrorError.kind === 'ratelimit' || mirrorError.kind === 'notfound')) throw mirrorError;
-            throw prev || mirrorError;
-          });
-        });
-      });
-      return chain;
+      // 带令牌的 api 请求绝不下沉镜像：镜像不透传 Authorization，换过去只会从 5000 次/小时掉到匿名 60 次。
+      if (authedApi) throw directError;
+      return tryMirrors(url).catch(function (mirrorError) { throw directError || mirrorError; });
     });
   };
+
+  // 串行遍历健康镜像；任一成功即返回，确定性 4xx 直接抛出。
+  function tryMirrors(url) {
+    var mirrors = Core.healthyMirrors();
+    if (!mirrors.length) return Promise.reject(makeGitHubError('network', 0, true));
+    var chain = Promise.reject(makeGitHubError('network', 0, true));
+    mirrors.forEach(function (prefix) {
+      chain = chain.catch(function (prev) {
+        var startedAt = Core.net.now();
+        return attemptGitHub(prefix + url, Math.max(2500, Core.net.githubMs)).then(function (data) {
+          Core.noteMirror(prefix, true, Core.net.now() - startedAt);
+          ghMemo.set(url, data);
+          return data;
+        }, function (mirrorError) {
+          Core.noteMirror(prefix, false, Core.net.now() - startedAt);
+          if (mirrorError && (mirrorError.kind === 'ratelimit' || mirrorError.kind === 'notfound')) throw mirrorError;
+          throw prev || mirrorError;
+        });
+      });
+    });
+    return chain;
+  }
 
   // ── GitHub 账号（可选）────────────────────────────────────────────────────────────────
   // 浏览永远不需要登录。登录只是给自己加便利：请求配额 60 → 5000 次/小时、发现页多一个
@@ -1148,6 +1185,101 @@
     });
   };
 
+  // Search is pulled one GitHub page at a time (50 rows per request), never 5 queries x 100
+  // up front: the first page paints after roughly one round-trip, and the next page is only
+  // asked for when the reader actually reaches the bottom of the list.
+  Core.SEARCH_BATCH = 50;
+  Core.SEARCH_MAX_PAGE = 10;       // GitHub stops paging at 1000 rows per query
+  Core.SEARCH_PREFETCH_LANES = 1;  // 首屏只等一条请求，第二条在后台补上来
+  Core.createSearchStream = function (requests, terms, rawText, sort) {
+    var list = Array.isArray(requests) && requests.length ? requests.slice() : [String(rawText || '')];
+    var order = sort && sort !== 'best' ? sort : 'best';
+    var queue = list.map(function (expr) { return { expr: expr, page: 1 }; });
+    var acc = [];
+    var visible = [];
+    var seenIds = {};
+    var failures = 0;
+    var stopped = false;
+
+    function fetchPage(expr, pageNo, attempt) {
+      return Core.searchRepositories(expr, { perPage: Core.SEARCH_BATCH, page: pageNo, sort: order, order: 'desc' }).then(function (records) {
+        return records;
+      }, function (err) {
+        if (attempt < 2 && err && err.kind === 'ratelimit') {
+          return new Promise(function (resolve) { setTimeout(resolve, 2200); }).then(function () {
+            return fetchPage(expr, pageNo, attempt + 1);
+          });
+        }
+        failures += 1;
+        return [];
+      });
+    }
+
+    function merge() {
+      var merged = dedupeRecords(acc);
+      var ranked;
+      if (order !== 'best') {
+        var key = order === 'velocity' ? 'velocity' : order;
+        ranked = merged.slice().sort(compareApplications({ sortKey: key }));
+      } else {
+        ranked = Core.rankSearchRecords(merged, terms, rawText);
+      }
+      // Append-only: rows already on screen keep their slot, a new page lands below them.
+      var fresh = [];
+      ranked.forEach(function (app) {
+        var id = app && app.id ? String(app.id) : '';
+        if (!id || seenIds[id]) return;
+        seenIds[id] = true;
+        fresh.push(app);
+      });
+      if (fresh.length) visible = visible.concat(fresh);
+    }
+
+    function hasMore() {
+      return !stopped && queue.length > 0 && visible.length < SEARCH_RESULT_CAP;
+    }
+
+    function snapshot(appended) {
+      return { appended: appended || 0, visible: visible.slice(), hasMore: hasMore() };
+    }
+
+    function pump(count) {
+      var take = Math.min(Math.max(1, count || 1), queue.length);
+      if (stopped || !take || visible.length >= SEARCH_RESULT_CAP) {
+        queue.length = 0;
+        return Promise.resolve(snapshot(0));
+      }
+      var jobs = queue.splice(0, take);
+      return Promise.all(jobs.map(function (job) {
+        return fetchPage(job.expr, job.page, 0).then(function (records) {
+          if (stopped) return 0;
+          if (records && records.length) {
+            acc = acc.concat(records);
+            // A full page means there is plausibly another one behind it: queue it at the tail
+            // so every query's page 1 is served before anyone's page 2.
+            if (records.length >= Core.SEARCH_BATCH && job.page < Core.SEARCH_MAX_PAGE) {
+              queue.push({ expr: job.expr, page: job.page + 1 });
+            }
+          }
+          return records ? records.length : 0;
+        });
+      })).then(function () {
+        if (stopped) return snapshot(0);
+        var before = visible.length;
+        merge();
+        return snapshot(visible.length - before);
+      });
+    }
+
+    return {
+      pump: pump,
+      hasMore: hasMore,
+      visible: function () { return visible.slice(); },
+      partial: function () { return failures > 0; },
+      stop: function () { stopped = true; queue.length = 0; }
+    };
+  };
+
   /**
    * Live GitHub search that behaves like a search engine rather than a local filter:
    * 1. the typed text is always sent to /search/repositories;
@@ -1353,9 +1485,81 @@
     Core.mirrorCache = null;
   };
 
+  // 自动镜像总开关：默认开。挂代理时直连本来就快，代码不会因为开关开着就绕远路——
+  // 只有直连真的卡住才启用镜像；怕被打扰的人可以一键关成「仅直连」。
+  Core.autoMirror = function () {
+    try {
+      var v = globalScope.localStorage ? globalScope.localStorage.getItem(MIRROR_AUTO_KEY) : null;
+      return v == null ? true : String(v) !== '0';
+    } catch (e) { return true; }
+  };
+
+  Core.setAutoMirror = function (on) {
+    try { if (globalScope.localStorage) globalScope.localStorage.setItem(MIRROR_AUTO_KEY, on ? '1' : '0'); } catch (e) { /* noop */ }
+    Core.mirrorCache = null;
+  };
+
   Core.mirrorOptions = function () {
     if (Core.mirrorOverride) return [Core.mirrorOverride];
+    if (!Core.autoMirror()) return [];
     return MIRROR_PRESETS.slice();
+  };
+
+  // 直连健康度。连续失败两次，本会话把直连超时压到 1.2s 并改为镜像优先；
+  // 只要直连成功一次就清零——用户挂上代理后，下一次请求立刻回到直连，不会一直绕镜像。
+  Core.noteDirect = function (ok, costMs) {
+    var n = Core.net;
+    if (ok) { n.directFails = 0; n.directCost = Math.max(1, Number(costMs) || 1); return; }
+    n.directFails = (n.directFails || 0) + 1;
+  };
+
+  Core.directTimeout = function () {
+    return (Core.net.directFails || 0) >= 2 ? 1200 : Math.min(2500, Core.net.githubMs);
+  };
+
+  // 镜像优先只在「直连已经连挂两次」且「确实有镜像成功过」时成立，避免无谓绕路。
+  Core.preferMirror = function () {
+    if (!Core.autoMirror()) return false;
+    if ((Core.net.directFails || 0) < 2) return false;
+    var list = Core.healthyMirrors();
+    for (var i = 0; i < list.length; i += 1) {
+      var rec = Core.mirrorHealth[normaliseMirrorPrefix(list[i])] || {};
+      if (rec.state === 'ok' && !Core.mirrorCooling(list[i])) return true;
+    }
+    return false;
+  };
+
+  // 1.1.6：镜像健康度记忆。第一次走不通的镜像冷却 10 分钟排到队尾，用户不用每次都先白等一个超时。
+  Core.mirrorHealth = Core.mirrorHealth || Object.create(null);
+
+  Core.noteMirror = function (prefix, ok, costMs) {
+    var key = normaliseMirrorPrefix(prefix);
+    if (!key) return;
+    var now = Core.net.now();
+    var rec = Core.mirrorHealth[key] || { fails: 0, okAt: 0, failAt: 0, cost: 0, state: '' };
+    if (ok) { rec.okAt = now; rec.cost = Math.max(1, Number(costMs) || 1); rec.fails = 0; rec.state = 'ok'; }
+    else { rec.failAt = now; rec.fails = (rec.fails || 0) + 1; rec.state = 'fail'; }
+    Core.mirrorHealth[key] = rec;
+  };
+
+  Core.mirrorCooling = function (prefix) {
+    var rec = Core.mirrorHealth[normaliseMirrorPrefix(prefix)];
+    if (!rec || rec.state !== 'fail') return false;
+    return Core.net.now() - rec.failAt < MIRROR_COOLDOWN_MS;
+  };
+
+  // 健康优先，其次按上次成功耗时从快到慢；全在冷却里时照原顺序兜底，总比不试强。
+  Core.healthyMirrors = function () {
+    var list = Core.mirrorOptions().slice();
+    list.sort(function (a, b) {
+      var ca = Core.mirrorCooling(a) ? 1 : 0;
+      var cb = Core.mirrorCooling(b) ? 1 : 0;
+      if (ca !== cb) return ca - cb;
+      var ra = Core.mirrorHealth[normaliseMirrorPrefix(a)] || {};
+      var rb = Core.mirrorHealth[normaliseMirrorPrefix(b)] || {};
+      return (Number(ra.cost) || 99999) - (Number(rb.cost) || 99999);
+    });
+    return list;
   };
 
   Core.mirrorLink = function (prefix, originalUrl) {
@@ -1383,7 +1587,7 @@
     var index = 0;
     var next = function () {
       if (index >= candidates.length) {
-        var fallback = candidates[0] || MIRROR_PRESETS[0];
+        var fallback = candidates[0] || (Core.autoMirror() ? MIRROR_PRESETS[0] : '');
         Core.mirrorCache = { prefix: fallback, at: Core.net.now() };
         return Promise.resolve(fallback);
       }
@@ -1499,7 +1703,7 @@
 
   // MyMemory 匿名额度按 IP 计；一旦被限流就整段冷却，别让每个 480 字片都先撞一次 429。
   function myMemoryOpen() { return trNow() >= Number(Core.translation.mmDownUntil || 0); }
-  function markMyMemoryDown(ms) { Core.translation.mmDownUntil = trNow() + Number(ms || 10 * 60 * 1000); }
+  function markMyMemoryDown(ms) { Core.translation.mmDownUntil = trNow() + Number(ms || 30 * 60 * 1000); }
   Core.mmLiving = myMemoryOpen;
 
   /** 启动后空闲探一次：本次会话记住哪个通道能用，结论存 sessionStorage 30 分钟。 */
@@ -1512,7 +1716,7 @@
     if (!opt.force && cached && nowT - Number(cached.at || 0) < 30 * 60 * 1000) {
       Core.translation.probeAt = Number(cached.at || 0);
       Core.translation.probeOk = !!cached.ok;
-      if (!cached.ok) markMyMemoryDown(10 * 60 * 1000);
+      if (!cached.ok) markMyMemoryDown(30 * 60 * 1000);
       return Promise.resolve(!!cached.ok);
     }
     var probeUrl = 'https://api.mymemory.translated.net/get?q=ok&langpair=en%7Czh-CN';
@@ -1520,7 +1724,7 @@
       .then(function (res) {
         var code = Number(res && res.status) || 0;
         var ok = responseIsOk(res);
-        if (code === 429 || code === 403) { ok = false; markMyMemoryDown(10 * 60 * 1000); }
+        if (code === 429 || code === 403) { ok = false; markMyMemoryDown(30 * 60 * 1000); }
         Core.translation.probeAt = nowT;
         Core.translation.probeOk = ok;
         try { globalScope.sessionStorage.setItem(KEY, JSON.stringify({ at: nowT, ok: ok })); } catch (ignored) { /* 存不下只留内存 */ }
@@ -1542,7 +1746,7 @@
         .then(function (res) {
           var code = Number(res && res.status) || 0;
           // 429/403 = 当天匿名额度没了，冷却期间不再尝试，省掉每片一次白等
-          if (code === 429 || code === 403) { markMyMemoryDown(10 * 60 * 1000); return null; }
+          if (code === 429 || code === 403) { markMyMemoryDown(30 * 60 * 1000); return null; }
           if (!responseIsOk(res)) return null;
           return res.json();
         })
@@ -1550,7 +1754,7 @@
           var t = payload && payload.responseData && payload.responseData.translatedText;
           if (!t) return null;
           var raw = String(t);
-          if (/MYMEMORY WARNING/i.test(raw)) { markMyMemoryDown(10 * 60 * 1000); return null; }
+          if (/MYMEMORY WARNING/i.test(raw)) { markMyMemoryDown(30 * 60 * 1000); return null; }
           if (/QUERY LENGTH LIMIT|INVALID/i.test(raw)) return null;
           return raw.trim() ? raw.trim() : null;
         }, function () { return null; });
@@ -2491,6 +2695,24 @@
   Core.normaliseMirrorPrefix = normaliseMirrorPrefix;
   Core.decodeBasicEntities = decodeBasicEntities;
 
+  // 头像双源：直连先上（挂代理时 0.3s 就出图，不会绕路），2.6s 还没到才切图片代理。
+  // 不挂代理时直连常 12s 超时，2.6s 后从 wsrv.nl 出图；两条都挂就退回首字母色块。
+  Core.avatarChain = function (owner) {
+    var enc = encodeURIComponent(String(owner || ''));
+    if (!enc) return [];
+    var direct = 'https://github.com/' + enc + '.png?size=160';
+    var mirror = AVATAR_MIRROR.prefix + 'github.com/' + enc + '.png' + AVATAR_MIRROR.suffix;
+    var pref = '';
+    try { pref = String((globalScope.localStorage && globalScope.localStorage.getItem(AVATAR_SRC_KEY)) || ''); } catch (e) { pref = ''; }
+    return pref === 'mirror' ? [mirror, direct] : [direct, mirror];
+  };
+
+  Core.noteAvatarSource = function (which) {
+    try {
+      if (globalScope.localStorage) globalScope.localStorage.setItem(AVATAR_SRC_KEY, which === 'mirror' ? 'mirror' : 'direct');
+    } catch (e) { /* noop */ }
+  };
+
   globalScope.StarScoutCore = Core;
   if (typeof module !== 'undefined' && module.exports) module.exports = Core;
 
@@ -2726,12 +2948,71 @@
     return palette[sum % palette.length];
   }
 
+  // <img> 没有超时回调，只能自己盯着：出图就收工，2.6s 还没 complete 就换下一个源。
+  var AvatarLoader = (function () {
+    var WAIT_MS = 2600;
+    var io = null;
+    if (typeof IntersectionObserver !== 'undefined') {
+      io = new IntersectionObserver(function (entries) {
+        entries.forEach(function (entry) {
+          if (!entry.isIntersecting) return;
+          io.unobserve(entry.target);
+          arm(entry.target);
+        });
+      }, { rootMargin: '240px' });
+    }
+    function chainOf(img) { return String(img.getAttribute('data-avatar') || '').split('|').filter(Boolean); }
+    function clear(img) { if (img.__ssAvatarTimer) { clearTimeout(img.__ssAvatarTimer); img.__ssAvatarTimer = null; } }
+    function arm(img) {
+      clear(img);
+      img.__ssAvatarTimer = setTimeout(function () {
+        img.__ssAvatarTimer = null;
+        if (img.complete && img.naturalWidth > 0) return;
+        next(img);
+      }, WAIT_MS);
+    }
+    function next(img) {
+      var list = chainOf(img);
+      var i = Number(img.getAttribute('data-avatar-i') || 0) + 1;
+      if (i >= list.length) { clear(img); img.style.display = 'none'; return; }
+      img.setAttribute('data-avatar-i', String(i));
+      img.src = list[i];
+      arm(img);
+    }
+    function scan() {
+      var imgs = document.querySelectorAll('img[data-avatar]');
+      for (var i = 0; i < imgs.length; i += 1) {
+        var img = imgs[i];
+        if (img.__ssAvatarSeen) continue;
+        img.__ssAvatarSeen = true;
+        if (io) io.observe(img); else arm(img);
+      }
+    }
+    function done(img) {
+      clear(img);
+      var i = Number(img.getAttribute('data-avatar-i') || 0);
+      Core.noteAvatarSource(i > 0 ? 'mirror' : 'direct');
+      img.removeAttribute('data-avatar');
+    }
+    function fail(img) { clear(img); next(img); }
+    return { scan: scan, done: done, fail: fail };
+  })();
+
+  globalScope.SSAvatar = { scan: AvatarLoader.scan, done: AvatarLoader.done, fail: AvatarLoader.fail };
+
+  function scanAvatars() {
+    try { AvatarLoader.scan(); } catch (e) { /* 头像只影响观感，绝不连累渲染 */ }
+  }
+
   function avatarHtml(app, size) {
     var px = Number(size) || 54;
-    var owner = encodeURIComponent(String(app.owner || String(app.id || '').split('/')[0] || ''));
+    var owner = String(app.owner || String(app.id || '').split('/')[0] || '');
+    var chain = Core.avatarChain(owner);
+    if (!chain.length) chain = [''];
     return '<span class="st-avatar" style="width:' + px + 'px;height:' + px + 'px;font-size:' + Math.round(px * 0.34) + 'px">' +
       '<span class="st-avatar-initial" style="background:' + avatarTone(app) + '">' + escapeHtml(initialLetters(app)) + '</span>' +
-      '<img src="https://github.com/' + owner + '.png?size=160" alt="" loading="lazy" onerror="this.style.display=\'none\'">' +
+      '<img data-avatar="' + escapeAttr(chain.join('|')) + '" data-avatar-i="0" src="' + escapeAttr(chain[0]) + '"' +
+      ' alt="" loading="lazy" onload="SSAvatar.done(this)" onerror="SSAvatar.fail(this)">' +
       '</span>';
   }
 
@@ -2841,7 +3122,7 @@
     // One request per launch at most, and a failed refresh keeps the copy already on disk.
     function load() {
       if (state.loading) return state.loading;
-      var urls = [INDEX_URL].concat(Core.mirrorOptions().map(function (p) { return Core.mirrorLink(p, INDEX_URL); }));
+      var urls = [INDEX_URL].concat(Core.healthyMirrors().map(function (p) { return Core.mirrorLink(p, INDEX_URL); }));
       state.loading = new Promise(function (resolve) {
         var settled = false;
         var finish = function (ok) { if (settled) return; settled = true; state.loading = null; resolve(!!ok); };
@@ -2849,14 +3130,14 @@
         var tryOne = function (i) {
           if (settled || started[i] || i >= urls.length) { if (i >= urls.length) finish(false); return; }
           started[i] = true;
-          fetchWithTimeout(urls[i], { method: 'GET', cache: 'no-cache' }, i === 0 ? 4000 : 7000)
+          fetchWithTimeout(urls[i], { method: 'GET', cache: 'no-cache' }, i === 0 ? Core.directTimeout() + 600 : 5000)
             .then(function (res) { return responseIsOk(res) ? readJsonResponse(res) : null; })
             .then(function (payload) {
               if (settled) return;
               if (payload && apply(payload)) { finish(true); return; }
               tryOne(i + 1);
             }, function () { if (!settled) tryOne(i + 1); });
-          if (i === 0 && urls.length > 1) setTimeout(function () { if (!settled) tryOne(1); }, 900);
+          if (i === 0 && urls.length > 1) setTimeout(function () { if (!settled) tryOne(1); }, 700);
         };
         tryOne(0);
       });
@@ -2930,8 +3211,18 @@
       };
     }
 
+    // 首装没有本地副本时先读包里那份 index.json：同目录、零网络，首屏不必等 raw.githubusercontent。
+    function bootstrap() {
+      if (state.ready) return Promise.resolve(true);
+      return fetchWithTimeout('index.json', { method: 'GET', cache: 'force-cache' }, 2500)
+        .then(function (res) { return responseIsOk(res) ? readJsonResponse(res) : null; })
+        .then(function (payload) { return !!(payload && apply(payload)); },
+          function () { return false; });
+    }
+
     return {
       restore: restore,
+      bootstrap: bootstrap,
       load: load,
       ready: function () { return state.ready; },
       count: function () {
@@ -3612,7 +3903,8 @@
     if (meta) {
       var text;
       if (s.loading) {
-        text = '<span class="st-mini-spin"></span>正在搜索 GitHub…';
+        text = '<span class="st-mini-spin"></span>正在搜索 GitHub…' +
+          (s.pool && s.pool.length ? ' 已加载 ' + results.length + ' 个，继续补充…' : '');
       }
       else if (s.pool === null) text = '';
       else if (s.platforms.size) {
@@ -3668,8 +3960,9 @@
       var moreHtml = '';
       if (s.hasMore) {
         moreHtml = s.moreLoading
-          ? '<button type="button" class="st-more-btn" disabled>正在加载…</button>'
-          : '<button type="button" class="st-more-btn" data-act="search-more">加载更多</button>';
+          ? '<button type="button" class="st-more-btn" disabled>正在加载下一批…</button>'
+          : '<button type="button" class="st-more-btn" data-act="search-more">继续加载 · 每次 ' + Core.SEARCH_BATCH + ' 个</button>' +
+            '<p class="st-more-hint">下拉到底也会自动加载</p>';
       }
       moreHost.innerHTML = moreHtml;
     }
@@ -3714,11 +4007,38 @@
     if (searchDrawerOpen()) renderSearch();
   }
 
-  function searchSortParam() {
-    var key = runtime.search.sortKey;
+  function sortParamFor(key) {
     if (key === 'updated') return 'updated';
+    // "星标最多" and "星速最高" both ask GitHub for the most-starred repos of the query,
+    // because the star *delta* of a window is never published: velocity then reorders
+    // that same candidate set locally. Only relevance keeps GitHub's best-match order.
     if (key === 'stars' || key === 'velocity') return 'stars';
     return 'best';
+  }
+
+  function searchSortParam() {
+    return sortParamFor(runtime.search.sortKey);
+  }
+
+  // GitHub can only sort relevance / stars / updated, so those three mean "ask again at page 1"
+  // (one round-trip, not a re-download of everything). 名称 is alphabetical over what is already
+  // loaded, so it never leaves the device.
+  function sortNeedsRefetch(prevKey, nextKey) {
+    if (nextKey === 'name') return false;
+    if (nextKey === 'velocity') return sortParamFor(prevKey) !== 'stars';
+    return sortParamFor(prevKey) !== sortParamFor(nextKey);
+  }
+
+  function applySearchSort(nextKey) {
+    var s = runtime.search;
+    if (s.sortKey === nextKey) return;
+    var refetch = sortNeedsRefetch(s.sortKey, nextKey);
+    s.sortKey = nextKey;
+    if (!refetch) { renderSearch(); return; }
+    // Restart the stream at page 1 in the new server order; the already-loaded tail is stale.
+    if (String(s.onlineQuery || '').trim()) executeOnlineSearch(s.onlineQuery, false);
+    else if (!searchFiltersAreDefault(s)) searchByFiltersOnly();
+    else renderSearch();
   }
 
   async function executeOnlineSearch(query, shouldRecord) {
@@ -3751,26 +4071,34 @@
     }
     s.loading = true;
     s.pool = null;
+    s.streaming = true;
+    resetSearchStream();
     refreshSearch();
+    var stream = Core.createSearchStream(s.pageQueries, s.searchTerms, q, searchSortParam());
+    s.stream = stream;
     try {
-      var records = await Core.searchMany(s.pageQueries, 1, 100, s.searchTerms, q, searchSortParam());
-      if (s.ticket !== ticket) return;
-      s.pool = records;
+      // Fastest possible first paint: wait for ONE request only, then top up in the background.
+      var first = await stream.pump(Core.SEARCH_PREFETCH_LANES);
+      if (s.ticket !== ticket) { stream.stop(); return; }
+      s.pool = first.visible;
       s.loading = false;
-      s.partial = Core.lastSearchPartial === true;
+      s.streaming = false;
+      s.partial = stream.partial();
       s.page = 1;
-      s.total = records.length;
-      s.hasMore = records.length >= 100;
+      s.total = first.visible.length;
+      s.hasMore = first.hasMore;
       runtime.source = 'live';
-      records.forEach(function (app) { runtime.known.set(app.id, app); });
+      first.visible.forEach(function (app) { runtime.known.set(app.id, app); });
       paintSourceBadge();
       refreshSearch();
       loadSearchCounts(searchCountBase(s.onlineQuery || ''));
       s.autoVerifyBatches = 0; s.verifyLimited = false;
-      maybeAutoVerifyPlatforms(records);
+      maybeAutoVerifyPlatforms(first.visible);
+      topUpSearch(ticket, stream);
     } catch (err) {
       if (s.ticket !== ticket) return;
       s.loading = false;
+      s.streaming = false;
       s.pool = null;
       s.hasMore = false;
       showToast('GitHub 搜索失败，请检查网络后重试');
@@ -3780,6 +4108,14 @@
 
   // Filters such as time/star/type always hit GitHub live: with no keyword they become a
   // qualifier-only query (e.g. "created:>=2026-12-16 stars:>=1000"), never a local scan.
+  function resetSearchStream() {
+    var s = runtime.search;
+    if (s.stream && typeof s.stream.stop === 'function') {
+      try { s.stream.stop(); } catch (ignored) { /* nothing to unwind */ }
+    }
+    s.stream = null;
+  }
+
   function searchByFiltersOnly() {
     var s = runtime.search;
     if (String(s.query || '').trim()) { executeOnlineSearch(s.query, false); return; }
@@ -3791,6 +4127,7 @@
     });
     if (!built.requests.length) {
       s.ticket += 1;
+      resetSearchStream();
       s.pool = null; s.onlineQuery = ''; s.pageQuery = ''; s.loading = false;
       s.page = 0; s.total = 0; s.hasMore = false; s.moreLoading = false;
       refreshSearch();
@@ -3805,25 +4142,32 @@
     s.page = 0; s.total = 0; s.hasMore = false; s.moreLoading = false;
     s.loading = true;
     s.pool = null;
+    s.streaming = true;
+    resetSearchStream();
     refreshSearch();
-    Core.searchMany(s.pageQueries, 1, 100, s.searchTerms, '', searchSortParam()).then(function (records) {
-      if (s.ticket !== ticket) return;
-      s.pool = records;
+    var stream = Core.createSearchStream(s.pageQueries, s.searchTerms, '', searchSortParam());
+    s.stream = stream;
+    stream.pump(Core.SEARCH_PREFETCH_LANES).then(function (first) {
+      if (s.ticket !== ticket) { stream.stop(); return; }
+      s.pool = first.visible;
       s.loading = false;
-      s.partial = Core.lastSearchPartial === true;
+      s.streaming = false;
+      s.partial = stream.partial();
       s.page = 1;
-      s.total = records.length;
-      s.hasMore = records.length >= 100;
+      s.total = first.visible.length;
+      s.hasMore = first.hasMore;
       runtime.source = 'live';
-      records.forEach(function (app) { runtime.known.set(app.id, app); });
+      first.visible.forEach(function (app) { runtime.known.set(app.id, app); });
       paintSourceBadge();
       refreshSearch();
       loadSearchCounts(searchCountBase(''));
       s.autoVerifyBatches = 0; s.verifyLimited = false;
-      maybeAutoVerifyPlatforms(records);
+      maybeAutoVerifyPlatforms(first.visible);
+      topUpSearch(ticket, stream);
     }, function () {
       if (s.ticket !== ticket) return;
       s.loading = false;
+      s.streaming = false;
       s.pool = null;
       s.hasMore = false;
       showToast('GitHub 搜索失败，请检查网络后重试');
@@ -3831,22 +4175,38 @@
     });
   }
 
-  function loadMoreSearch() {
+  // After the first page is on screen, quietly fetch one more so the list is already ~100 deep
+  // by the time the reader scrolls. Never toasts, never blocks: it is a bonus page.
+  function topUpSearch(ticket, stream) {
     var s = runtime.search;
-    var queries = s.pageQueries && s.pageQueries.length ? s.pageQueries.slice() : (s.pageQuery ? [s.pageQuery] : []);
-    if (s.moreLoading || !s.hasMore || !queries.length) return;
+    if (!stream || !stream.hasMore() || s.stream !== stream) return;
+    stream.pump(1).then(function (res) {
+      if (s.ticket !== ticket || s.stream !== stream) return;
+      s.pool = res.visible;
+      s.total = res.visible.length;
+      s.hasMore = res.hasMore;
+      s.partial = stream.partial();
+      res.visible.forEach(function (app) { runtime.known.set(app.id, app); });
+      refreshSearch();
+    }, function () { /* a failed top-up is not worth interrupting the reader */ });
+  }
+
+  // Both the scroll sentinel and the "加载更多" button land here: pull the next page only.
+  function pumpSearchMore() {
+    var s = runtime.search;
+    var stream = s.stream;
+    if (!stream || s.loading || s.moreLoading) return;
+    if (!stream.hasMore()) { s.hasMore = false; refreshSearch(); return; }
     s.moreLoading = true;
+    s.hasMore = true;
     refreshSearch();
-    var nextPage = (Number(s.page) || 1) + 1;
-    Core.searchMany(queries, nextPage, 100, s.searchTerms || [], s.onlineQuery || '', searchSortParam()).then(function (records) {
-      var existing = s.pool || [];
-      var merged = dedupeRecords(existing.concat(records));
-      s.pool = merged;
-      s.page = nextPage;
-      s.total = merged.length;
-      s.hasMore = records.length >= Math.min(100, queries.length * 20) && nextPage < 5;
+    stream.pump(1).then(function (res) {
+      s.pool = res.visible;
+      s.total = res.visible.length;
+      s.hasMore = res.hasMore;
       s.moreLoading = false;
-      records.forEach(function (app) { runtime.known.set(app.id, app); });
+      s.partial = stream.partial();
+      res.visible.forEach(function (app) { runtime.known.set(app.id, app); });
       refreshSearch();
     }, function () {
       s.moreLoading = false;
@@ -3854,6 +4214,10 @@
       showToast('加载更多失败，稍后再试');
       refreshSearch();
     });
+  }
+
+  function loadMoreSearch() {
+    pumpSearchMore();
   }
 
   function onSearchInput(value) {
@@ -4997,6 +5361,14 @@
     '</div>';
   }
 
+  function netChannelLabel() {
+    if (Core.net.gateway()) return '网关 ' + String(Core.net.gateway()).replace(/^https?:\/\//, '').replace(/\/+$/, '');
+    if (!Core.autoMirror()) return '仅直连';
+    if (Core.preferMirror()) return '镜像 ' + String(Core.healthyMirrors()[0] || '').replace(/^https?:\/\//, '').replace(/\/+$/, '');
+    var cost = Number(Core.net.directCost) || 0;
+    return cost ? ('直连 ' + Math.round(cost) + 'ms，卡住自动切镜像') : '直连，卡住自动切镜像';
+  }
+
   function settingsMarkup() {    var sw = function (act, on, label) {
       return '<button type="button" class="st-switch' + (on ? ' is-on' : '') + '" role="switch" aria-checked="' + on + '" aria-label="' + escapeAttr(label) + '" data-act="' + act + '"><span></span></button>';
     };
@@ -5015,6 +5387,8 @@
         '<div class="st-gateway-edit"><input id="gatewayInput" type="text" inputmode="url" placeholder="https://proxy.example.com/" value="' + escapeAttr(Core.net.gateway()) + '" autocomplete="off" spellcheck="false">' +
         '<button type="button" class="st-btn st-btn-pill" data-act="save-gateway">保存</button>' +
         '<button type="button" class="st-btn st-btn-pill" data-act="clear-gateway">清除</button></div>' +
+        '<div class="st-setting-row"><div class="st-setting-info"><strong>镜像加速（自动）</strong><span>直连卡住时才换 GitHub 镜像；挂着代理直连快的时候不会绕路。当前走：' + escapeHtml(netChannelLabel()) + '</span></div>' + sw('toggle-mirror', Core.autoMirror(), '镜像加速') + '</div>' +
+        '<div class="st-setting-row"><div class="st-setting-info"><strong>网络自检</strong><span>分别测直连与每个镜像，告诉你现在哪条路最快</span></div><button type="button" class="st-btn st-btn-pill" data-act="mirror-speedtest">测速</button></div>' +
       '</div>' +
       '<h4 class="st-group-label">外观</h4>' +
       '<div class="st-settings-card">' +
@@ -5457,6 +5831,36 @@
         });
         break;
       }
+      case 'toggle-mirror': {
+        var mirrorOn = !Core.autoMirror();
+        Core.setAutoMirror(mirrorOn);
+        renderSettings();
+        showToast(mirrorOn ? '已开启镜像加速：直连卡住时自动切换' : '已关闭镜像加速：只走直连');
+        break;
+      }
+      case 'mirror-speedtest': {
+        showToast('正在测速：直连与镜像…');
+        var probes = [''].concat(Core.mirrorOptions());
+        Promise.all(probes.map(function (prefix) {
+          var target = prefix ? Core.mirrorLink(prefix, INDEX_URL) : INDEX_URL;
+          var startedAt = Core.net.now();
+          var settle = function (ok) {
+            var cost = Core.net.now() - startedAt;
+            if (prefix) Core.noteMirror(prefix, ok, cost); else Core.noteDirect(ok, cost);
+            return { label: prefix || '直连', ok: ok, cost: cost };
+          };
+          return fetchWithTimeout(target, { method: 'GET', cache: 'no-store' }, 6000)
+            .then(function (res) { return settle(responseIsOk(res)); }, function () { return settle(false); });
+        })).then(function (rows) {
+          renderSettings();
+          var best = null;
+          rows.forEach(function (row) { if (row.ok && (!best || row.cost < best.cost)) best = row; });
+          showToast(best
+            ? ('最快通道：' + String(best.label).replace(/^https?:\/\//, '').replace(/\/+$/, '') + '（' + Math.round(best.cost) + 'ms）')
+            : '两种通道都不通，检查网络后重试');
+        });
+        break;
+      }
       case 'save-gateway': {
         var gi = byId('gatewayInput');
         var gv = gi ? String(gi.value || '').trim() : '';
@@ -5471,14 +5875,12 @@
       case 'cycle-sort': {
         var order = ['relevance', 'velocity', 'stars', 'updated', 'name'];
         var at = order.indexOf(s.sortKey);
-        s.sortKey = order[(at + 1) % order.length];
-        renderSearch();
+        applySearchSort(order[(at + 1) % order.length]);
         showToast('排序：' + sortLabelOf(s.sortKey));
         break;
       }
       case 'search-sort':
-        s.sortKey = nextSortKey(s.sortKey, hit.getAttribute('data-sort'));
-        renderSearch();
+        applySearchSort(nextSortKey(s.sortKey, hit.getAttribute('data-sort')));
         break;
       case 'search-flag':
         var flag = hit.getAttribute('data-flag');
@@ -5674,6 +6076,16 @@
       if (fab) fab.classList.toggle('is-visible', currentScrollTop() > 320);
     }
     globalScope.addEventListener('scroll', syncFab, {passive:true});
+    // Search pages on demand: reaching the bottom of the drawer pulls the next 50.
+    var searchScrollEl = byId('searchScroll');
+    if (searchScrollEl) {
+      searchScrollEl.addEventListener('scroll', function () {
+        var s = runtime.search;
+        if (!s.stream || s.loading || s.moreLoading) return;
+        var remaining = searchScrollEl.scrollHeight - searchScrollEl.scrollTop - searchScrollEl.clientHeight;
+        if (remaining < 480) pumpSearchMore();
+      }, { passive: true });
+    }
     var stageEl = byId('stage');
     if (stageEl) stageEl.addEventListener('scroll', syncFab, {passive:true});
     var sheets = document.querySelectorAll('.st-sheet');
@@ -5704,9 +6116,34 @@
     syncSearchInput();
     renderSearch();
     loadDiscovery('hot', false);
-    // The index is refreshed once per launch in the background; when it lands the feed is
-    // rebuilt from it, so the first paint does not wait on the network.
-    IndexStore.load().then(function (ok) {
+    // 任何一次重绘后自动补扫头像，不必在十几个渲染函数里逐个插桩。
+    if (typeof MutationObserver !== 'undefined') {
+      var avatarScanQueued = false;
+      new MutationObserver(function () {
+        if (avatarScanQueued) return;
+        avatarScanQueued = true;
+        setTimeout(function () { avatarScanQueued = false; scanAvatars(); }, 50);
+      }).observe(document.body, { childList: true, subtree: true });
+    } else {
+      scanAvatars();
+    }
+    // 原生壳能力：装完之后立刻能回报包名，下次打开就有「已安装 / 可更新」。
+    if (shellNative()) {
+      shellNative().bind({
+        releases: function (id) { return Core.apiReleases(id); },
+        onInstalled: function () { renderSettings(); paintDiscover(); }
+      });
+      shellNative().syncInstalled();
+    }
+    // 首屏三条路：内存里已恢复的索引 → 包里那份 index.json → 后台刷新。
+    IndexStore.bootstrap().then(function (ok) {
+      if (ok && runtime.view === 'discover') { loadDiscovery(runtime.feedKind || 'hot', false); paintDiscover(); }
+      if (!ok) return null;
+      paintSourceBadge();
+      return null;
+    }).then(function () {
+      return IndexStore.load();
+    }).then(function (ok) {
       if (!ok) return;
       paintSourceBadge();
       runtime.feedSource = {};

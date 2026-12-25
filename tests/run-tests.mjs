@@ -48,6 +48,8 @@ function resetNetwork() {
   Core.ghMemo.clear();
   Core.resetMirror();
   Core.mirrorOverride = '';
+  Core.mirrorHealth = Object.create(null);
+  Core.net.directFails = 0; Core.net.directCost = 0;
   Core.resetTranslation();
 }
 function jsonResponse(payload, status = 200) {
@@ -64,9 +66,9 @@ const POOL = [
 
 // ── Catalog layer ────────────────────────────────────────────────────────────────────────────────
 group('catalog');
-await test('release constant is 1.1.5 build 14', () => {
-  assert.equal(Data.RELEASE.version, '1.1.5'); assert.equal(Data.RELEASE.build, 14);
-  assert.match(Data.RELEASE.label, /1\.1\.5/);
+await test('release constant is 1.1.6 build 15', () => {
+  assert.equal(Data.RELEASE.version, '1.1.6'); assert.equal(Data.RELEASE.build, 15);
+  assert.match(Data.RELEASE.label, /1\.1\.6/);
 });
 await test('14 taxonomy chips: 全部 + 13 categories', () => {
   assert.equal(Data.TAXONOMY.length, 14);
@@ -485,11 +487,11 @@ await test('release metadata request shape', async () => {
 group('mirrors');
 await test('preset candidates and override normalisation', () => {
   resetNetwork();
-  assert.deepEqual(Core.mirrorOptions(), ['https://gh-proxy.com/', 'https://gh.llkk.cc/']);
+  assert.deepEqual(Core.mirrorOptions(), ['https://gh-proxy.com/', 'https://ghproxy.net/']);
   Core.setMirrorOverride('https://mirror.example');
   assert.deepEqual(Core.mirrorOptions(), ['https://mirror.example/']);
   assert.equal(Core.mirrorLink('https://mirror.example', 'https://github.com/a/b/releases/download/v1/x.ipa'), 'https://mirror.example/https://github.com/a/b/releases/download/v1/x.ipa');
-  Core.setMirrorOverride('not-a-url'); assert.deepEqual(Core.mirrorOptions(), ['https://gh-proxy.com/', 'https://gh.llkk.cc/']);
+  Core.setMirrorOverride('not-a-url'); assert.deepEqual(Core.mirrorOptions(), ['https://gh-proxy.com/', 'https://ghproxy.net/']);
 });
 await test('serial probe picks first reachable preset in order and caches for 5 minutes', async () => {
   resetNetwork(); let clock = 1000000; Core.net.now = () => clock;
@@ -515,8 +517,8 @@ await test('first mirror rejects, second reachable mirror wins', async () => {
     probed.push(url);
     return url.includes('gh-proxy.com') ? Promise.reject(new Error('blocked')) : Promise.resolve({ type: 'opaque', status: 0 });
   };
-  assert.equal(await Core.pickMirror(), 'https://gh.llkk.cc/');
-  assert.deepEqual(probed, ['https://gh-proxy.com/', 'https://gh.llkk.cc/']);
+  assert.equal(await Core.pickMirror(), 'https://ghproxy.net/');
+  assert.deepEqual(probed, ['https://gh-proxy.com/', 'https://ghproxy.net/']);
 });
 await test('all probes failing falls back to primary preset', async () => {
   resetNetwork(); const probed = [];
@@ -527,13 +529,79 @@ await test('all probes failing falls back to primary preset', async () => {
 await test('a hanging probe times out (3s setting) and the next mirror still wins', async () => {
   resetNetwork(); Core.net.probeMs = 35;
   Core.net.fetchImpl = (url, opts) => url.includes('gh-proxy') ? new Promise((resolve, reject) => { if (opts.signal) opts.signal.addEventListener('abort', () => reject(new Error('aborted'))); }) : Promise.resolve({ type: 'opaque', status: 0 });
-  assert.equal(await Core.pickMirror(), 'https://gh.llkk.cc/');
+  assert.equal(await Core.pickMirror(), 'https://ghproxy.net/');
 });
 await test('ss-mirror override forces that mirror without probing', async () => {
   resetNetwork(); let calls = 0; Core.net.fetchImpl = async () => { calls += 1; return { type: 'opaque', status: 0 }; };
   Core.setMirrorOverride('https://my.mirror/');
   assert.equal(await Core.pickMirror(), 'https://my.mirror/'); assert.equal(calls, 0);
   assert.equal(Core.mirrorLink(await Core.pickMirror(), 'https://github.com/x/y.zip'), 'https://my.mirror/https://github.com/x/y.zip');
+});
+
+
+// ── 1.1.6 双网络自适应 ──────────────────────────────────────────────────────────────────────────
+await test('two direct failures shrink the direct timeout to 1.2s, one success restores it', () => {
+  resetNetwork();
+  assert.equal(Core.directTimeout(), 2500);
+  Core.noteDirect(false, 0); Core.noteDirect(false, 0);
+  assert.equal(Core.directTimeout(), 1200);
+  Core.noteDirect(true, 180);
+  assert.equal(Core.directTimeout(), 2500, 'proxy back on ⇒ direct is trusted again immediately');
+});
+await test('mirror only leads after two direct failures plus a proven mirror', () => {
+  resetNetwork();
+  assert.equal(Core.preferMirror(), false);
+  Core.noteDirect(false, 0); Core.noteDirect(false, 0);
+  assert.equal(Core.preferMirror(), false, 'no mirror has succeeded yet');
+  Core.noteMirror('https://gh-proxy.com/', true, 800);
+  assert.equal(Core.preferMirror(), true);
+  Core.noteMirror('https://gh-proxy.com/', false, 4000);
+  assert.equal(Core.preferMirror(), false, 'a mirror that just failed must not lead');
+});
+await test('a mirror that failed cools down and drops behind a healthy one', () => {
+  resetNetwork(); let clock = 5000000; Core.net.now = () => clock;
+  Core.noteMirror('https://gh-proxy.com/', true, 700);
+  Core.noteMirror('https://ghproxy.net/', false, 5000);
+  assert.equal(Core.healthyMirrors()[0], 'https://gh-proxy.com/');
+  clock += 11 * 60 * 1000;
+  assert.equal(Core.mirrorCooling('https://ghproxy.net/'), false, 'cooldown expires after 10 minutes');
+});
+await test('a logged-in api request never falls back to the mirror', async () => {
+  resetNetwork(); const calls = [];
+  const original = Core.ghAuth.token;
+  Core.ghAuth.token = () => 'ghp_' + 'a'.repeat(36);
+  try {
+    Core.net.fetchImpl = async (url) => { calls.push(url); return jsonResponse({}, 500); };
+    await assert.rejects(() => Core.requestGitHub('https://api.github.com/user'), err => err.kind === 'network');
+    assert.equal(calls.length, 1, 'mirror would drop the Authorization header and fall back to 60/h');
+  } finally { Core.ghAuth.token = original; }
+});
+await test('auto mirror off means direct only, no mirror round-trip', async () => {
+  resetNetwork(); const calls = [];
+  const store = {};
+  sandbox.localStorage = { getItem: k => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); }, removeItem: k => { delete store[k]; } };
+  try {
+    Core.setAutoMirror(false);
+    assert.deepEqual(Core.mirrorOptions(), []);
+    Core.net.fetchImpl = async (url) => { calls.push(url); throw new Error('offline'); };
+    await assert.rejects(() => Core.requestGitHub('https://api.github.com/x'), err => err.kind === 'network');
+    assert.equal(calls.length, 1);
+    Core.setAutoMirror(true);
+  } finally { delete sandbox.localStorage; }
+});
+await test('avatar tries direct first, then the image mirror, and remembers the winner', () => {
+  resetNetwork();
+  const store = {};
+  sandbox.localStorage = { getItem: k => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); }, removeItem: k => { delete store[k]; } };
+  try {
+    const chain = Core.avatarChain('sindresorhus');
+    assert.match(chain[0], /^https:\/\/github\.com\/sindresorhus\.png/);
+    assert.match(chain[1], /^https:\/\/wsrv\.nl\/\?url=github\.com\/sindresorhus\.png/);
+    Core.noteAvatarSource('mirror');
+    assert.match(Core.avatarChain('sindresorhus')[0], /wsrv\.nl/, 'remembered image mirror goes first next time');
+    Core.noteAvatarSource('direct');
+    assert.match(Core.avatarChain('sindresorhus')[0], /github\.com/, 'and a direct hit switches back');
+  } finally { delete sandbox.localStorage; }
 });
 
 // ── Translation ──────────────────────────────────────────────────────────────────────────────────
