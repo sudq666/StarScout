@@ -38,6 +38,18 @@ jobs:
           KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          set -e
+          set -eo pipefail
           curl -fsSL "$SCRIPT_URL" -o /tmp/build-tv.sh
-          bash /tmp/build-tv.sh 2>&1 | tee /tmp/build.log
+          if bash /tmp/build-tv.sh 2>&1 | tee /tmp/build.log; then
+            echo "=== build ok ==="
+          else
+            echo "::error::build script failed; log pushed to ci-log/tv.log"
+            git config user.name "starscout-ci"
+            git config user.email "ci@starscout.local"
+            mkdir -p ci-log
+            tail -c 80000 /tmp/build.log > ci-log/tv.log || true
+            git add -f ci-log/tv.log
+            git commit -m "ci: tv 1.0.10 failure log" || true
+            git push origin HEAD:main || true
+            exit 1
+          fi
