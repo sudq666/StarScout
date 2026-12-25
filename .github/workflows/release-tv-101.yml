@@ -1,0 +1,139 @@
+name: Release TV 1.0.1
+
+# 大屏版 1.0.1：修焦点导航/弹层返回/扫码面板/布局裁切。
+on:
+  push:
+    paths:
+      - '.ci/tv-101.trigger'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-tv
+  cancel-in-progress: true
+
+env:
+  VERSION: 1.0.1
+  BUILDNO: 2
+  BASE_SHA: c795976cd7805f44df017c9cad10b5147130583e
+  PATCH_URL: https://aka.doubaocdn.com/s/S0R9WyvRWU
+  PATCH_SHA256: c7337d655565b83595cb6461284c9267997f38744d26bfa5acd749eb3050303e
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.BASE_SHA }}
+          fetch-depth: 0
+
+      - name: Apply TV patch
+        run: |
+          set -e
+          curl -fsSL "$PATCH_URL" -o /tmp/tv.patch
+          echo "$PATCH_SHA256  /tmp/tv.patch" | sha256sum -c -
+          git apply --binary --whitespace=nowarn /tmp/tv.patch
+          find android/app/src/tv -type f | sort
+
+      - name: Assert TV variant
+        run: |
+          set -e
+          grep -q "applicationId 'com.starscout.tv'" android/app/build.gradle
+          grep -q "versionName '${VERSION}'" android/app/build.gradle
+          grep -q "LEANBACK_LAUNCHER" android/app/src/tv/AndroidManifest.xml
+          grep -q "ss-back" android/app/src/main/java/com/starscout/app/MainActivity.java
+          grep -q "phoneInput" android/app/src/main/java/com/starscout/app/ShellBridge.java
+          node --check android/app/src/tv/assets/tv/tv.js
+          echo "TV 1.0.1 源码就位"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+
+      - name: Install SDK components
+        run: |
+          SDKMANAGER=$(ls "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager 2>/dev/null | head -1)
+          echo "Using $SDKMANAGER"
+          yes | "$SDKMANAGER" "platforms;android-35" "build-tools;35.0.1"
+
+      - name: Install python deps
+        run: pip install sentencepiece
+
+      - name: Download models and build vocab
+        working-directory: android
+        run: bash scripts/prepare.sh
+
+      - name: Configure signing
+        working-directory: android
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > android-release.jks
+            {
+              echo "storeFile=$PWD/android-release.jks"
+              echo "storePassword=$STORE_PASSWORD"
+              echo "keyAlias=$KEY_ALIAS"
+              echo "keyPassword=$KEY_PASSWORD"
+            } > keystore.properties
+            echo "已配置正式签名"
+          else
+            echo "未配置签名 secret，使用 debug 签名"
+          fi
+
+      - name: Assemble TV release
+        working-directory: android
+        run: gradle :app:assembleTvRelease --no-daemon --console=plain
+
+      - name: Stage and verify artifact
+        run: |
+          set -e
+          mkdir -p out
+          APK=$(find android/app/build/outputs/apk/tv/release -name '*.apk' | head -1)
+          ls -lh "$APK"
+          cp "$APK" "out/StarScout-TV-${VERSION}-universal.apk"
+          unzip -l "out/StarScout-TV-${VERSION}-universal.apk" | grep -q 'assets/tv/tv.js'
+          unzip -p "out/StarScout-TV-${VERSION}-universal.apk" 'assets/tv/tv.js' | grep -q 'ss-back'
+          AAPT=$(ls "$ANDROID_HOME"/build-tools/35.0.1/aapt2 | head -1)
+          "$AAPT" dump badging "out/StarScout-TV-${VERSION}-universal.apk" | head -5
+          "$AAPT" dump badging "out/StarScout-TV-${VERSION}-universal.apk" | grep -q "package: name='com.starscout.tv'"
+          "$AAPT" dump badging "out/StarScout-TV-${VERSION}-universal.apk" | grep -q "versionName='${VERSION}'"
+          cd out && sha256sum *.apk | tee ../TV-SHA256SUMS.txt
+
+      - name: Create or update release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -e
+          TAG="tv-v${VERSION}"
+          cat > /tmp/notes.md <<'NOTES'
+          StarScout TV 1.0.1（修复版，包名 com.starscout.tv）
+
+          - 焦点导航改为行链式：同区域按行左右、行间上下，到边界停住，左栏到底不再窜到内容区，设置页逐行推进（顶栏→主题→视图→索引→关于）。
+          - 焦点环不再被裁：内容区左右留出内边距，九宫格首列、搜索键盘、设置卡片都能看全。
+          - 选中态与焦点分离：当前分类只加重文字 + 左侧竖标，不再画整块底板。
+          - 详情/扫码弹层改成真模态：焦点锁在层内，背景不响应，返回键逐级退出（弹层→列表→推荐→退出）。
+          - 扫码输入改成居中弹层，二维码必显；失败原因写在面板里，不再闪一下就没。
+          - 搜索键盘固定 6 列自适应宽度，右侧整列不再被切掉。
+          - 顶栏排序改为 推荐/热度/最近更新，默认「推荐」，并给平台筛选加上数量（全部/TV/安卓包）。
+          - 设置页不再混入商品筛选，索引卡片不再溢出屏幕。
+          NOTES
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "out/StarScout-TV-${VERSION}-universal.apk" TV-SHA256SUMS.txt --clobber
+          else
+            gh release create "$TAG" "out/StarScout-TV-${VERSION}-universal.apk" TV-SHA256SUMS.txt \
+              --title "StarScout TV ${VERSION}" --notes-file /tmp/notes.md
+          fi
+          gh release view "$TAG" --json assets -q '.assets[].name'
