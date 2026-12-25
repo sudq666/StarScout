@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- 大屏版：电视可装、不要求触摸屏，仍允许在手机/平板上安装 -->
+    <uses-feature android:name="android.software.leanback" android:required="false" />
+    <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
+
+    <!-- 卸载别的应用：Android 10 起 PackageInstaller 卸载要这个权限 -->
+    <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />
+
+    <application
+        android:banner="@drawable/tv_banner">
+
+        <activity
+            android:name=".MainActivity"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <!-- PackageInstaller 的卸载结果（用户按了系统确认框之后回来） -->
+        <receiver
+            android:name=".PkgResultReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.starscout.app.PKG_STATUS" />
+            </intent-filter>
+        </receiver>
+    </application>
+</manifest>

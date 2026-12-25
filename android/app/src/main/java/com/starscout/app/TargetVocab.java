@@ -63,9 +63,9 @@ final class TargetVocab {
             sb.append(p);
         }
         String s = sb.toString().replace('\u2581', ' ').trim();
-        s = s.replaceAll("(?<=[\\p{IsHan}]) (?=[\\p{IsHan}])", "");
-        s = s.replaceAll("(?<=[\\p{IsHan}]) (?=[，。、；：！？（）《》〈〉“”‘’…—])", "");
-        s = s.replaceAll("(?<=[，。、；：！？（）《》〈〉“”‘’…—]) (?=[\\p{IsHan}])", "");
+        s = s.replaceAll("(?<=[\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF]) (?=[\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF])", "");
+        s = s.replaceAll("(?<=[\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF]) (?=[，。、；：！？（）《》〈〉“”‘’…—])", "");
+        s = s.replaceAll("(?<=[，。、；：！？（）《》〈〉“”‘’…—]) (?=[\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF])", "");
         s = s.replaceAll(" +([，。、；：！？])", "$1");
         return s;
     }
