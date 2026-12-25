@@ -1,0 +1,49 @@
+name: Attach IPA 1.1.6
+
+# Codemagic 产物需要登录态，CI 拉不到；把已下载的 IPA 传到 CDN 后由这里挂到 v1.1.6 Release。
+on:
+  push:
+    paths:
+      - '.ci/ipa-url.txt'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  attach:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download and verify IPA
+        run: |
+          set -e
+          SRC=$(head -n1 .ci/ipa-url.txt)
+          echo "source: $SRC"
+          curl -fL "$SRC" -o StarScout-iOS-1.1.6-unsigned.ipa
+          ls -l StarScout-iOS-1.1.6-unsigned.ipa
+          unzip -l StarScout-iOS-1.1.6-unsigned.ipa | head -10
+          unzip -p StarScout-iOS-1.1.6-unsigned.ipa 'Payload/StarScout.app/Web/data.js' | grep -q "version: '1.1.6', build: 15"
+          unzip -p StarScout-iOS-1.1.6-unsigned.ipa 'Payload/StarScout.app/Web/app.js' | grep -q "Core.avatarChain"
+          echo "IPA 内容校验通过：1.1.6 build 15"
+
+      - name: Upload to v1.1.6
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -e
+          gh release view v1.1.6 >/dev/null
+          gh release upload v1.1.6 StarScout-iOS-1.1.6-unsigned.ipa --clobber
+
+      - name: Refresh SHA256SUMS
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -e
+          rm -rf dist && mkdir -p dist
+          gh release download v1.1.6 -p '*.apk' -p '*.ipa' -D dist --clobber
+          (cd dist && sha256sum * > ../SHA256SUMS.txt)
+          cat SHA256SUMS.txt
+          gh release upload v1.1.6 SHA256SUMS.txt --clobber
+          gh release view v1.1.6 --json assets -q '.assets[].name'
