@@ -18,6 +18,8 @@ concurrency:
 env:
   VERSION: 1.1.6
   BUILDNO: 15
+  PATCH_URL: https://aka.doubaocdn.com/s/5JoFx5bDWX
+  PATCH_SHA256: 5468756b4abd3d88b9fc356f8b9d098998fbf3e6412f40a4d723f0375ef2b5b1
 
 jobs:
   build:
@@ -31,18 +33,27 @@ jobs:
       - name: Apply 1.1.6 patch
         run: |
           set -e
-          if [ ! -f .ci/p116.0.b64 ]; then
-            echo "补丁分片已消费，跳过落地"
+          if grep -q "version: '${VERSION}'" StarScout/Web/data.js; then
+            echo "已经是 ${VERSION}，跳过补丁"
             exit 0
           fi
-          cat .ci/p116.0.b64 .ci/p116.1.b64 | tr -d '\n\r ' | base64 -d > /tmp/116.patch
+          curl -fsSL "$PATCH_URL" -o /tmp/116.patch
+          echo "$PATCH_SHA256  /tmp/116.patch" | sha256sum -c -
           git apply --whitespace=nowarn /tmp/116.patch
-          git rm -q .ci/p116.0.b64 .ci/p116.1.b64
+          grep -m1 "RELEASE = Object.freeze" StarScout/Web/data.js
           git config user.name "StarScout CI"
           git config user.email "ci@starscout.local"
           git add -A
           git commit -m "release: 1.1.6 build 15（无代理/挂代理双通道自适应）"
           git push origin HEAD:main
+
+      - name: Assert source is 1.1.6
+        run: |
+          set -e
+          grep -q "version: '${VERSION}', build ${BUILDNO}'" StarScout/Web/data.js
+          grep -q "Core.avatarChain" StarScout/Web/app.js
+          grep -q "Core.preferMirror" StarScout/Web/app.js
+          echo "源码已是 ${VERSION} build ${BUILDNO}"
 
       - uses: actions/setup-java@v4
         with:
@@ -110,7 +121,7 @@ jobs:
           cat > /tmp/notes.md <<'NOTES'
           1.1.6 build 15：以 1.1.4 的功能面为基线（流式搜索、包内索引兜底、启动同步已装应用都保留），重做无代理可用性：
 
-          - 镜像池去掉已长期不通的 gh.llkk.cc，换成 ghproxy.net；镜像按实测耗时排序，失败镜像冷却 10 分钟不会再排前面白等。
+          - 镜像池去掉已长期不通的 gh.llkk.cc，换成 ghproxy.net；镜像按实测耗时排序，失败镜像冷却 10 分钟不会再排在前面白等。
           - 直连连续失败两次才把镜像提到前面；直连一旦成功立刻恢复直连——挂着代理时不会绕远路。
           - 头像直连先上，2.6 秒没出图才切图片代理（wsrv.nl）；两条都不通回退首字母色块，并记住上次快的那个。
           - 带令牌的 API 请求永不走镜像，避免从 5000 次/小时掉回匿名 60 次。
@@ -129,7 +140,7 @@ jobs:
         run: |
           set -e
           rm -rf dist && mkdir -p dist
-          gh release download "v${VERSION}" -p '*.apk' -p '*.ipa' -D dist --clobber
+          gh release download "v${VERSION}" -p '*.apk' -p '*.ipa' -D dist --clobber || true
           (cd dist && sha256sum * > ../SHA256SUMS.txt)
           cat SHA256SUMS.txt
           gh release upload "v${VERSION}" SHA256SUMS.txt --clobber
