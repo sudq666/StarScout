@@ -11,7 +11,7 @@ concurrency:
   group: release-tv
   cancel-in-progress: true
 env:
-  VERSION: 1.0.10
+  VERSION: '1.0.10'
   PATCH_URL: https://aka.doubaocdn.com/s/E1FyInQacN
   PATCH_SHA256: b7cf97313b0c3a5ace358c0148a57a6fa5298cdcc6336f6c0c6267ef0d1ef358
   SCRIPT_URL: https://aka.doubaocdn.com/s/xGsbsSG8qJ
