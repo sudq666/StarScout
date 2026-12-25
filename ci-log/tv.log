@@ -12,3 +12,53 @@ android/app/src/tv/assets/tv/tv.js
 android/app/src/tv/res/drawable-xhdpi/tv_banner.jpg
 android/app/src/tv/res/values/strings.xml
 === 2/7 校验 TV 变体 ===
+  ok: grep -q "applicationId 'com.starscout.tv'" android/app/build.gradle
+  ok: grep -q "versionName '${VERSION}'" android/app/build.gradle
+  ok: grep -q "LEANBACK_LAUNCHER" android/app/src/tv/AndroidManifest.xml
+  ok: grep -q "REQUEST_DELETE_PACKAGES" android/app/src/tv/AndroidManifest.xml
+  ok: grep -q "PkgResultReceiver" android/app/src/tv/AndroidManifest.xml
+  ok: test -f android/app/src/main/java/com/starscout/app/PkgResultReceiver.java
+  ok: ! grep -q "silentUninstall" android/app/src/main/java/com/starscout/app/ShellBridge.java
+  ok: grep -q "emitPkgChange" android/app/src/main/java/com/starscout/app/ShellBridge.java
+  ok: grep -q "registerPackageWatcher" android/app/src/main/java/com/starscout/app/MainActivity.java
+  ok: grep -q "emitStage" android/app/src/main/java/com/starscout/app/ShellBridge.java
+  ok: grep -q "下载通道" android/app/src/main/java/com/starscout/app/ShellBridge.java
+  ok: ! grep -q "railMini" android/app/src/tv/assets/tv/index.html
+  ok: ! grep -q "starChips" android/app/src/tv/assets/tv/index.html
+  ok: grep -q "tv.js?v=115" android/app/src/tv/assets/tv/index.html
+  ok: grep -q "GitHub 应用商店" android/app/src/tv/assets/tv/index.html
+  ok: ! grep -q "真正装得进电视" android/app/src/tv/assets/tv/tv.js
+  ok: ! grep -q "星以上" android/app/src/tv/assets/tv/tv.js
+  ok: grep -q "keyboardMove" android/app/src/tv/assets/tv/tv.js
+  ok: grep -q "onlineSearch" android/app/src/tv/assets/tv/tv.js
+  ok: grep -q "caretAt" android/app/src/tv/assets/tv/tv.js
+  ok: grep -q "hist-chip" android/app/src/tv/assets/tv/tv.js
+  ok: grep -q "histdel" android/app/src/tv/assets/tv/tv.js
+  ok: grep -q "data-domain=\"hist\"" android/app/src/tv/assets/tv/tv.js
+  ok: grep -q "再按一次返回键退出应用" android/app/src/tv/assets/tv/tv.js
+  ok: grep -q "badge on" android/app/src/tv/assets/tv/tv.js
+  ok: grep -q "data-plat=\"fav\"" android/app/src/tv/assets/tv/index.html
+  ok: ! grep -q "rail-foot" android/app/src/tv/assets/tv/index.html
+  ok: ! grep -q "railCount" android/app/src/tv/assets/tv/index.html
+  ok: grep -q "toggleFav" android/app/src/tv/assets/tv/tv.js
+  ok: grep -q "fav-mark" android/app/src/tv/assets/tv/tv.js
+  ok: grep -q "settings-fit" android/app/src/tv/assets/tv/tv.js
+  ok: grep -q "fitSettings" android/app/src/tv/assets/tv/tv.js
+  ok: grep -q "mmOpen" android/app/src/tv/assets/tv/tv.js
+  ok: grep -q "apk-panel" android/app/src/tv/assets/tv/tv.js
+  ok: ! grep -q "rail-mini" android/app/src/tv/assets/tv/tv.css
+  ok: grep -q "body.no-rail" android/app/src/tv/assets/tv/tv.css
+  ok: grep -q "hot-wrap" android/app/src/tv/assets/tv/tv.css
+  ok: ! grep -q "rail-foot" android/app/src/tv/assets/tv/tv.css
+  ok: grep -q "body.setting-fit" android/app/src/tv/assets/tv/tv.css
+  ok: grep -q ".apk-panel" android/app/src/tv/assets/tv/tv.css
+  ok: grep -q ".card .fav-mark" android/app/src/tv/assets/tv/tv.css
+  ok: ! grep -q "inset 0 0 0 var(--ring)" android/app/src/tv/assets/tv/tv.css
+  ok: grep -q "mt_translate" android/app/src/main/java/com/starscout/app/ShellBridge.java
+  ok: grep -q "pick_image" android/app/src/main/java/com/starscout/app/ShellBridge.java
+  ok: ! grep -q "p{IsHan}" android/app/src/main/java/com/starscout/app/TargetVocab.java
+  ok: grep -q "BG_PRESETS" android/app/src/tv/assets/tv/tv.js
+  ok: grep -q "accentHtml" android/app/src/tv/assets/tv/tv.js
+  ok: grep -q "bglayer" android/app/src/tv/assets/tv/tv.css
+  ok: test -f android/app/src/tv/assets/tv/bg/aurora.jpg
+  FAIL: test -f android/app/src/main/assets/mt/tokenizer.bin
