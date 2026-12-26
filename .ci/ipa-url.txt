@@ -1,1 +1,2 @@
 https://litter.catbox.moe/mkicpo.ipa
+# 1.1.7 IPA from Codemagic build #49
