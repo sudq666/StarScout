@@ -1,2 +1,2 @@
-https://litter.catbox.moe/mkicpo.ipa
-# 1.1.7 IPA from Codemagic build #49
+https://litter.catbox.moe/zw8e7g.ipa
+# 1.1.8 IPA from Codemagic build #51 (sha256 f6383119fc3522b625b34a2f838ef17ce88efc92758488472420d0a2386da265)
