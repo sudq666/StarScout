@@ -1,0 +1,77 @@
+name: release tv 1.1.5
+on:
+  push:
+    branches: [main]
+    paths:
+      - "tools/release115.trigger"
+      - ".github/workflows/release-tv-115.yml"
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: release-tv-115
+  cancel-in-progress: false
+env:
+  TAG: tv-v1.1.5
+  ASSET: StarScout-TV-1.1.5.apk
+  SRC_URL: https://aka.doubaocdn.com/s/ESBeQaPeMD
+  SRC_SHA256: b6b8f55cb9aabac670f7de6b03ce135ee815e38325b002a3589ea665676e1af1
+  ZIP_URL: https://aka.doubaocdn.com/s/PJQYjSz4Hn
+  ZIP_SHA256: 6bc5da954b53c3821388836ef53de81fe56cddd534bcf35143c5deb8026d78f5
+  CERT_SHA256: 65531ac2165d65221b36add24e99b59df2096b4d7459983bb896f4589d2d509a
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Fetch source bundle
+        run: |
+          set -eo pipefail
+          curl -fSL --http1.1 --retry 6 --retry-all-errors --retry-delay 4 "$ZIP_URL" -o /tmp/src.zip
+          echo "$ZIP_SHA256  /tmp/src.zip" | sha256sum -c -
+          unzip -o /tmp/src.zip -d .
+          git status --short | head -30
+      - name: Commit source if changed
+        run: |
+          set -eo pipefail
+          git config user.name "starscout-bot"
+          git config user.email "actions@github.com"
+          git add -A android
+          if git diff --cached --quiet; then
+            echo "source unchanged"
+          else
+            git commit -m "TV 1.1.5: settings single-column menu, token page QR fallback, translate chain fix, focus contrast"
+            for i in 1 2 3; do
+              git pull --rebase --autostash -q origin main && git push && break
+              echo "push retry $i"; sleep 5
+            done
+          fi
+      - name: Fetch prebuilt apk
+        run: |
+          set -eo pipefail
+          curl -fSL --http1.1 --retry 6 --retry-all-errors --retry-delay 4 "$SRC_URL" -o "$ASSET"
+          ls -l "$ASSET"
+          echo "$SRC_SHA256  $ASSET" | sha256sum -c -
+      - name: Verify signature and version
+        run: |
+          set -eo pipefail
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          echo "build-tools: $BT"
+          CERT=$("$BT/apksigner" verify --print-certs "$ASSET" | grep "SHA-256 digest" | head -1 | awk '{print $NF}')
+          echo "cert=$CERT"
+          test "$CERT" = "$CERT_SHA256"
+          BADGING=$("$BT/aapt2" dump badging "$ASSET" | head -1)
+          echo "$BADGING"
+          echo "$BADGING" | grep -q "package: name='com.starscout.tv'"
+          echo "$BADGING" | grep -q "versionName='1.1.5'"
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -eo pipefail
+          if gh release view "$TAG" >/dev/null 2>&1; then gh release delete "$TAG" --yes; fi
+          gh release create "$TAG" "$ASSET" --title "StarScout TV 1.1.5" --notes "settings page is now a single-column menu; chip focus is inverted highlight with larger scale; token page opens by phone QR; apk picker and installed list highlight whole row; translate now uses Microsoft Edge gateway first; 32-bit TVs state clearly that offline pack cannot run. Same signing key as 1.0.11-1.1.4, can upgrade in place."
+          gh release view "$TAG" --json tagName,assets --jq '.tagName, (.assets[] | "\(.name) \(.size)")'
