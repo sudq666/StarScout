@@ -1,0 +1,55 @@
+name: Attach IPA 1.1.8
+
+# Codemagic 产物需要登录态，CI 拉不到；把已下载的 IPA 传到可达中转后由这里挂到 v1.1.8 Release。
+on:
+  push:
+    paths:
+      - '.ci/ipa-url.txt'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: attach-ipa-118
+  cancel-in-progress: true
+
+jobs:
+  attach:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download and verify IPA
+        run: |
+          set -e
+          SRC=$(head -n1 .ci/ipa-url.txt)
+          echo "source: $SRC"
+          curl -fL --retry 3 --retry-delay 3 "$SRC" -o StarScout-iOS-1.1.8-unsigned.ipa
+          ls -l StarScout-iOS-1.1.8-unsigned.ipa
+          sha256sum StarScout-iOS-1.1.8-unsigned.ipa
+          unzip -l StarScout-iOS-1.1.8-unsigned.ipa | head -10
+          unzip -p StarScout-iOS-1.1.8-unsigned.ipa 'Payload/StarScout.app/Web/data.js' | grep -q "version: '1.1.8', build: 17"
+          unzip -p StarScout-iOS-1.1.8-unsigned.ipa 'Payload/StarScout.app/Web/app.js' | grep -q "edge.microsoft.com/translate/translatetext"
+          unzip -p StarScout-iOS-1.1.8-unsigned.ipa 'Payload/StarScout.app/Info.plist' | grep -aq "1.1.8"
+          echo "IPA 内容校验通过：1.1.8 build 17，Info.plist 1.1.8，翻译走 Edge"
+
+      - name: Upload to v1.1.8
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -e
+          gh release view v1.1.8 >/dev/null
+          gh release upload v1.1.8 StarScout-iOS-1.1.8-unsigned.ipa --clobber
+
+      - name: Refresh SHA256SUMS
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -e
+          rm -rf dist && mkdir -p dist
+          gh release download v1.1.8 -p '*.apk' -p '*.ipa' -D dist --clobber
+          (cd dist && sha256sum * > ../SHA256SUMS.txt)
+          cat SHA256SUMS.txt
+          gh release upload v1.1.8 SHA256SUMS.txt --clobber
+          gh release view v1.1.8 --json assets -q '.assets[].name'
