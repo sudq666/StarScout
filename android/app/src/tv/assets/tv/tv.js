@@ -47,7 +47,8 @@
     job: null, upd: null, probe: null, probing: false,
     pickList: null, pickFull: '', moved: false,
     fav: {}, favData: {}, detailFull: '', trView: 'zh', trBusy: '', trErr: '', trErrFor: '',
-    bgUrl: '', bgBusy: false
+    bgUrl: '', bgBusy: false,
+    setGroup: ''   // 设置页当前点开的那一组（弹层里改完即时重画用）
   };
 
   var settings = { theme: 'dark', list: false, accent: 'teal', bgOp: 1 };
@@ -906,117 +907,212 @@
     return '已开启：' + n.url;
   }
 
-  function renderSettings(box) {
-    var themes = [['system', '跟随系统'], ['dark', '深色'], ['light', '浅色']];
-    var u = updState();
-    var n = net();
+  // ── 设置页：单列菜单（一行一条，行右侧显示当前值）────────────────────────
+  // 8 组设置全部展开塞不进 540px 视口，所以主界面只列组名，
+  // 按「确认」进该组的编辑面板，改完按返回（或「完成」）回到这一列。
+  var SET_GROUPS = [
+    { k: 'look', t: '外观', sub: '主题与布局' },
+    { k: 'theme', t: '主题色与背景', sub: '主题色 · 背景图 · 透明度' },
+    { k: 'proxy', t: '网络与代理', sub: '应用内代理 · 只对本应用生效' },
+    { k: 'gh', t: 'GitHub 账号', sub: '在线搜索额度' },
+    { k: 'mt', t: '离线翻译', sub: '设备端英译中' },
+    { k: 'idx', t: '索引', sub: '条目来源与同步' },
+    { k: 'store', t: '存储与清理', sub: '缓存 · 安装包 · 自动清理' },
+    { k: 'about', t: '关于与诊断', sub: '版本 · 更新 · 网络诊断' }
+  ];
 
-    var themeChips = themes.map(function (t) {
-      return '<button class="chip' + (settings.theme === t[0] ? ' on' : '') + '" data-f data-act="theme" data-value="' + t[0] + '" data-fkey="theme:' + t[0] + '">' + t[1] + '</button>';
-    }).join('');
-    var layoutChips =
-      '<button class="chip' + (!settings.list ? ' on' : '') + '" data-f data-act="layout" data-value="grid" data-fkey="layout:grid">九宫格</button>' +
-      '<button class="chip' + (settings.list ? ' on' : '') + '" data-f data-act="layout" data-value="list" data-fkey="layout:list">列表</button>';
-
-    var proxyChips =
-      '<button class="chip' + (n.on && n.url ? ' on' : '') + '" data-f data-act="proxy-toggle" data-fkey="proxy:on">' +
-      (n.on && n.url ? '停用代理' : '启用代理') + '</button>' +
-      '<button class="chip" data-f data-act="proxy-edit" data-fkey="proxy:edit">' + (n.url ? '修改地址' : '设置地址') + '</button>' +
-      '<button class="chip" data-f data-act="proxy-test" data-fkey="proxy:test">连通性测试</button>';
-
-    var ghBody = ghToken()
-      ? '<div class="sc-line"><span class="k">账号</span><span class="v on">@' + esc((ghProfile() || {}).login || 'GitHub') + '</span></div>' +
-        '<div class="sc-hint">令牌只存这台电视本地，只发往 api.github.com。</div>' +
-        chipRow('<button class="chip" data-f data-act="gh-logout" data-fkey="gh:logout">退出登录</button>')
-      : '<div class="sc-line"><span class="k">状态</span><span class="v">未登录（匿名模式额度较低）</span></div>' +
-        '<div class="sc-hint">登录后在线搜索走你的账号额度，界面不显示剩余次数。</div>' +
-        chipRow('<button class="chip on" data-f data-act="gh-login" data-fkey="gh:login">使用手机录入令牌</button>' +
-          '<button class="chip" data-f data-act="gh-token-page" data-fkey="gh:tpage">打开令牌页面</button>');
-
-    // 缓存/安装包占用：3 秒内复用上次结果，免得每按一次键就去遍历目录；清完手动刷新
+  function themeLabel() {
+    return settings.theme === 'light' ? '浅色' : (settings.theme === 'dark' ? '深色' : '跟随系统');
+  }
+  function accentLabelNow() {
+    var id = settings.accent || 'teal';
+    for (var i = 0; i < ACCENTS.length; i++) if (ACCENTS[i].id === id) return ACCENTS[i].label + '色';
+    return '青色';
+  }
+  function bgLabelNow() {
+    if (!state.bgUrl) return '不用背景图';
+    var id = BG_SRC[state.bgUrl] || '';
+    for (var i = 0; i < BG_PRESETS.length; i++) if (BG_PRESETS[i].id === id) return BG_PRESETS[i].label;
+    return '本地图片';
+  }
+  function setCacheData() {
     var nowMs = Date.now();
     if (!state.cache || !state.cacheAt || nowMs - state.cacheAt > 3000) {
       state.cache = shell('cache_stat') || state.cache || {};
       state.cacheAt = nowMs;
     }
+    return state.cache || {};
+  }
+
+  // 菜单行右侧的当前值：一眼能看出这一组现在是什么状态
+  function setGroupValue(key) {
+    var n = net();
     var cc = state.cache || {};
-    function lastCleanText(ms) {
-      if (!ms) return '尚未清理';
-      var d = new Date(ms);
-      function p2(n) { return (n < 10 ? '0' : '') + n; }
-      return (d.getMonth() + 1) + '-' + d.getDate() + ' ' + p2(d.getHours()) + ':' + p2(d.getMinutes());
-    }
-    var cacheBytesN = Number(cc.cache || 0);
-    var apkBytesN = Number(cc.apk || 0);
-    var autoDays = Number(cc.autoDays || 0);
-    function autoChip(d, label) {
-      return '<button class="chip' + (autoDays === d ? ' on' : '') + '" data-f data-act="auto-days" data-value="' + d +
-        '" data-fkey="auto:' + d + '">' + label + '</button>';
-    }
-    var storeBody =
-      '<div class="sc-line"><span class="k">缓存占用</span><span class="v"><b>' + esc(cc.cacheText || '0 B') + '</b>' +
-        '<span class="sc-hint" style="display:block">临时文件 ' + esc(cc.tempText || '0 B') + ' · 网页缓存 ' + esc(cc.webText || '0 B') + '</span></span></div>' +
-      '<div class="sc-line"><span class="k">安装包残留</span><span class="v"><b>' +
-        (Number(cc.apkCount || 0) > 0 ? esc(String(cc.apkCount)) + ' 个 · ' + esc(cc.apkText || '0 B') : '无残留文件') + '</b>' +
-        '<span class="sc-hint" style="display:block">包含应用升级包与其他安装包文件。</span></span></div>' +
-      '<div class="sc-row"><span class="k">自动清理</span>' + autoChip(0, '关闭') + autoChip(7, '每 7 天') + autoChip(30, '每 30 天') + '</div>' +
-      '<div class="sc-row"><span class="k">安装后</span>' +
-        '<button class="chip' + (cc.delApk ? ' on' : '') + '" data-f data-act="apk-autodel" data-fkey="apk:autodel">' +
-        '自动删包' + (cc.delApk ? ' · 开' : ' · 关') + '</button></div>' +
-      '<div class="sc-hint">开启后只在装成功时删掉这次下载的安装包；装失败或取消都留着。</div>' +
-      '<div class="sc-hint">清理缓存不会删除离线语言包（' + esc(cc.modelText || '0 B') + '），也不影响设置与收藏；删除安装包不影响已安装的应用。</div>' +
-      '<div class="sc-hint">上次清理：' + esc(lastCleanText(Number(cc.lastClean || 0))) + '（网页缓存会随浏览重新生成，属正常现象）</div>' +
-      chipRow(
-        '<button class="chip' + (cacheBytesN > 0 ? ' on' : '') + '" data-f data-act="cache-clean" data-fkey="cache:clean">清理缓存</button>' +
-        '<button class="chip' + (apkBytesN > 0 ? ' on' : '') + '" data-f data-act="apk-clean" data-fkey="apk:clean">删除安装包</button>');
+    if (key === 'look') return themeLabel() + ' · ' + (settings.list ? '列表' : '九宫格');
+    if (key === 'theme') return accentLabelNow() + ' · ' + bgLabelNow();
+    if (key === 'proxy') return !n.url ? '未配置' : (n.on ? '已开启' : '未开启');
+    if (key === 'gh') return ghToken() ? '@' + String((ghProfile() || {}).login || 'GitHub') : '未登录';
+    if (key === 'mt') return mtReady() ? '已就绪' : '未安装';
+    if (key === 'idx') return (state.items.length || 0) + ' 个条目';
+    if (key === 'store') return (cc.cacheText || '0 B') + (Number(cc.apkCount || 0) > 0 ? ' · 包 ' + cc.apkCount : '');
+    if (key === 'about') return 'v' + curVersion();
+    return '';
+  }
 
-    box.innerHTML = '<div class="settings-fit"><div class="setgrid">' +
-      setCard(1, 1, '外观', '主题 · 布局',
-        '<div class="sc-row"><span class="k">主题</span>' + themeChips + '</div>' +
-        '<div class="sc-row"><span class="k">布局</span>' + layoutChips + '</div>') +
-
-      setCard(1, 2, '主题色与背景', '主题色 · 背景图 · 透明度',
-        '<div class="sc-row"><span class="k">主题色</span>' + accentHtmlInner() + '</div>' +
+  // 各组的控件内容（原两列卡片的 body 原样搬过来，一行一条排）
+  function setGroupBody(key) {
+    var n = net();
+    if (key === 'look') {
+      var themes = [['system', '跟随系统'], ['dark', '深色'], ['light', '浅色']];
+      var themeChips = themes.map(function (t) {
+        return '<button class="chip' + (settings.theme === t[0] ? ' on' : '') + '" data-f data-act="theme" data-value="' + t[0] + '" data-fkey="theme:' + t[0] + '">' + t[1] + '</button>';
+      }).join('');
+      var layoutChips =
+        '<button class="chip' + (!settings.list ? ' on' : '') + '" data-f data-act="layout" data-value="grid" data-fkey="layout:grid">九宫格</button>' +
+        '<button class="chip' + (settings.list ? ' on' : '') + '" data-f data-act="layout" data-value="list" data-fkey="layout:list">列表</button>';
+      return '<div class="sc-row"><span class="k">主题</span>' + themeChips + '</div>' +
+        '<div class="sc-row"><span class="k">布局</span>' + layoutChips + '</div>' +
+        '<div class="sc-hint">「跟随系统」跟着电视的系统深色/浅色走；首页与列表的卡片排布用「布局」切换。</div>';
+    }
+    if (key === 'theme') {
+      return '<div class="sc-row"><span class="k">主题色</span>' + accentHtmlInner() + '</div>' +
         '<div class="sc-row"><span class="k">背景图</span>' + bgChipsHtml() + '</div>' +
-        (state.bgUrl ? '<div class="sc-row"><span class="k">透明度</span>' + bgOpHtml() + '</div>' : '')) +
-
-      setCard(2, 1, '网络与代理', '应用内代理 · 仅对本应用生效',
-        '<div class="sc-line"><span class="k">代理</span><span class="v' + (n.on && n.url ? ' on' : '') + '">' + esc(proxyText()) + '</span></div>' +
-        '<div class="sc-hint">支持 HTTP 与 SOCKS5 代理。启用后，下载、索引与搜索请求均经此代理转发，不修改系统代理设置。</div>' +
-        chipRow(proxyChips)) +
-
-      setCard(2, 2, 'GitHub 账号', '搜索额度', ghBody) +
-
-      setCard(3, 1, '离线翻译', '设备端英译中',
-        '<div class="sc-line"><span class="k">状态</span><span class="v' + (mtReady() ? ' on' : '') + '">' + esc(mtShortText()) + '</span></div>' +
-        '<div class="sc-hint">约 154 MB。安装后应用简介将优先在本地翻译；建议在 Wi-Fi 或以太网下下载。</div>' +
-        chipRow(mtBtnHtml())) +
-
-      setCard(3, 2, '索引', '缓存 · 每天更新',
-        '<div class="sc-line"><span class="k">可装</span><span class="v"><b>' + state.items.length + '</b> 个 · TV 可装 ' + counts().tv + ' · 待核验 ' + counts().guess + ' · 安卓包 ' + counts().android + '</span></div>' +
+        (state.bgUrl
+          ? '<div class="sc-row"><span class="k">透明度</span>' + bgOpHtml() + '</div>'
+          : '<div class="sc-hint">选一张背景图后可以再调它的透明度。</div>');
+    }
+    if (key === 'proxy') {
+      return '<div class="sc-line"><span class="k">代理</span><span class="v' + (n.on && n.url ? ' on' : '') + '">' + esc(proxyText()) + '</span></div>' +
+        '<div class="sc-hint">支持 HTTP 与 SOCKS5。启用后下载、索引与搜索请求都经它转发，不修改系统代理设置。</div>' +
+        '<div class="sc-row">' +
+        '<button class="chip' + (n.on && n.url ? ' on' : '') + '" data-f data-act="proxy-toggle" data-fkey="proxy:on">' +
+        (n.on && n.url ? '停用代理' : '启用代理') + '</button>' +
+        '<button class="chip" data-f data-act="proxy-edit" data-fkey="proxy:edit">' + (n.url ? '修改地址' : '设置地址') + '</button>' +
+        '<button class="chip" data-f data-act="proxy-test" data-fkey="proxy:test">连通性测试</button>' +
+        '</div>';
+    }
+    if (key === 'gh') {
+      return ghToken()
+        ? '<div class="sc-line"><span class="k">账号</span><span class="v on">@' + esc((ghProfile() || {}).login || 'GitHub') + '</span></div>' +
+          '<div class="sc-hint">令牌只存这台电视本地，只发往 api.github.com。</div>' +
+          '<div class="sc-row"><button class="chip" data-f data-act="gh-logout" data-fkey="gh:logout">退出登录</button></div>'
+        : '<div class="sc-line"><span class="k">状态</span><span class="v">未登录（匿名模式额度较低）</span></div>' +
+          '<div class="sc-hint">登录后在线搜索走你自己的账号额度，界面不显示剩余次数。</div>' +
+          '<div class="sc-row">' +
+          '<button class="chip on" data-f data-act="gh-login" data-fkey="gh:login">使用手机录入令牌</button>' +
+          '<button class="chip" data-f data-act="gh-token-page" data-fkey="gh:tpage">打开令牌页面</button>' +
+          '</div>';
+    }
+    if (key === 'mt') {
+      return '<div class="sc-line"><span class="k">状态</span><span class="v' + (mtReady() ? ' on' : '') + '">' + esc(mtShortText()) + '</span></div>' +
+        '<div class="sc-hint">约 154 MB。装好后应用简介优先在本地翻译，不走网络也不占在线额度；建议在 Wi-Fi 或以太网下下载。</div>' +
+        '<div class="sc-row">' + mtBtnHtml() + '</div>';
+    }
+    if (key === 'idx') {
+      return '<div class="sc-line"><span class="k">可装</span><span class="v"><b>' + state.items.length + '</b> 个 · TV 可装 ' + counts().tv + ' · 待核验 ' + counts().guess + ' · 安卓包 ' + counts().android + '</span></div>' +
         '<div class="sc-line"><span class="k">来源</span><span class="v">' + esc(state.indexFrom || '—') + '　' + esc(state.indexAt || '—') + '</span></div>' +
         '<div class="sc-hint">启动先用本地缓存，再自动拉云端最新；条目都过过 APK 核验。</div>' +
-        chipRow('<button class="chip" data-f data-act="reload" data-fkey="reload">重新同步索引</button>')) +
-
-      setCard(4, 1, '存储与清理', '缓存 · 安装包 · 自动清理', storeBody) +
-
-      setCard(4, 2, '关于与诊断', '版本 · 更新 · 诊断',
-        '<div class="sc-line"><span class="k">版本</span><span class="v"><b>StarScout TV ' + esc(curVersion()) + '</b> · 可与手机版共存</span></div>' +
+        '<div class="sc-row"><button class="chip" data-f data-act="reload" data-fkey="reload">重新同步索引</button></div>';
+    }
+    if (key === 'store') {
+      var cc = setCacheData();
+      var cacheBytesN = Number(cc.cache || 0);
+      var apkBytesN = Number(cc.apk || 0);
+      var autoDays = Number(cc.autoDays || 0);
+      var lastCleanText = function (ms) {
+        if (!ms) return '尚未清理';
+        var d = new Date(ms);
+        var p2 = function (x) { return (x < 10 ? '0' : '') + x; };
+        return (d.getMonth() + 1) + '-' + d.getDate() + ' ' + p2(d.getHours()) + ':' + p2(d.getMinutes());
+      };
+      var autoChip = function (d, label) {
+        return '<button class="chip' + (autoDays === d ? ' on' : '') + '" data-f data-act="auto-days" data-value="' + d +
+          '" data-fkey="auto:' + d + '">' + label + '</button>';
+      };
+      return '<div class="sc-line"><span class="k">缓存占用</span><span class="v"><b>' + esc(cc.cacheText || '0 B') + '</b>' +
+        '<span class="sc-hint" style="display:block">临时文件 ' + esc(cc.tempText || '0 B') + ' · 网页缓存 ' + esc(cc.webText || '0 B') + '</span></span></div>' +
+        '<div class="sc-line"><span class="k">安装包残留</span><span class="v"><b>' +
+        (Number(cc.apkCount || 0) > 0 ? esc(String(cc.apkCount)) + ' 个 · ' + esc(cc.apkText || '0 B') : '无残留文件') + '</b>' +
+        '<span class="sc-hint" style="display:block">包含应用升级包与其他安装包文件。</span></span></div>' +
+        '<div class="sc-row"><span class="k">自动清理</span>' + autoChip(0, '关闭') + autoChip(7, '每 7 天') + autoChip(30, '每 30 天') + '</div>' +
+        '<div class="sc-row"><span class="k">安装后</span>' +
+        '<button class="chip' + (cc.delApk ? ' on' : '') + '" data-f data-act="apk-autodel" data-fkey="apk:autodel">' +
+        '自动删包' + (cc.delApk ? ' · 开' : ' · 关') + '</button></div>' +
+        '<div class="sc-hint">开启后只在装成功时删掉这次下载的安装包；装失败或取消都留着。</div>' +
+        '<div class="sc-hint">清理缓存不会删离线语言包（' + esc(cc.modelText || '0 B') + '），也不影响设置与收藏；删除安装包不影响已装应用。</div>' +
+        '<div class="sc-hint">上次清理：' + esc(lastCleanText(Number(cc.lastClean || 0))) + '（网页缓存会随浏览重新生成，属正常现象）</div>' +
+        '<div class="sc-row">' +
+        '<button class="chip' + (cacheBytesN > 0 ? ' on' : '') + '" data-f data-act="cache-clean" data-fkey="cache:clean">清理缓存</button>' +
+        '<button class="chip' + (apkBytesN > 0 ? ' on' : '') + '" data-f data-act="apk-clean" data-fkey="apk:clean">删除安装包</button>' +
+        '</div>';
+    }
+    if (key === 'about') {
+      var u = updState();
+      return '<div class="sc-line"><span class="k">版本</span><span class="v"><b>StarScout TV ' + esc(curVersion()) + '</b> · 可与手机版共存</span></div>' +
         '<div class="sc-hint">安装走系统安装器，首次要在系统里允许本应用安装未知应用。' +
-          (u.state === 'error' ? '<br><span class="err">上次检查失败：' + esc(u.msg || '网络不通') + '</span>' : '') +
-          '<br>网络：' + (state.probe && state.probe.length
-            ? (state.probe.filter(function (r) { return r && r.ok; }).length + ' 通 · ' +
-               (state.probe.length - state.probe.filter(function (r) { return r && r.ok; }).length) + ' 不通')
-            : '没测过，装不上、索引拉不动时先测一遍') + '</div>' +
-        chipRow(updBtnHtml() + '<button class="chip" data-f data-act="gh" data-full="sudq666/StarScout" data-fkey="gh">项目主页</button>') +
-        chipRow('<button class="chip' + (state.probing ? '' : ' on') + '" data-f data-act="probe" data-fkey="probe">' +
-          (state.probing ? '检测中…' : '网络诊断') + '</button>' +
-          (state.probe && state.probe.length
-            ? '<button class="chip" data-f data-act="probe-view" data-fkey="probe:view">查看结果</button>' : '') +
-          '<button class="chip" data-f data-act="crashlog" data-fkey="crash">崩溃日志</button>')) +
-      '</div></div>';
+        (u.state === 'error' ? '<br><span class="err">上次检查失败：' + esc(u.msg || '网络不通') + '</span>' : '') +
+        '<br>网络：' + (state.probe && state.probe.length
+          ? (state.probe.filter(function (r) { return r && r.ok; }).length + ' 通 · ' +
+            (state.probe.length - state.probe.filter(function (r) { return r && r.ok; }).length) + ' 不通')
+          : '没测过，装不上、索引拉不动时先测一遍') + '</div>' +
+        '<div class="sc-row">' + updBtnHtml() +
+        '<button class="chip" data-f data-act="gh" data-full="sudq666/StarScout" data-fkey="gh">项目主页</button></div>' +
+        '<div class="sc-row">' +
+        '<button class="chip' + (state.probing ? '' : ' on') + '" data-f data-act="probe" data-fkey="probe">' +
+        (state.probing ? '检测中…' : '网络诊断') + '</button>' +
+        (state.probe && state.probe.length
+          ? '<button class="chip" data-f data-act="probe-view" data-fkey="probe:view">查看结果</button>' : '') +
+        '<button class="chip" data-f data-act="crashlog" data-fkey="crash">崩溃日志</button>' +
+        '</div>';
+    }
+    return '';
+  }
+
+  function setSheetHtml(key) {
+    var g = null;
+    for (var i = 0; i < SET_GROUPS.length; i++) if (SET_GROUPS[i].k === key) g = SET_GROUPS[i];
+    if (!g) return '';
+    return '<div class="sheet set-sheet" data-domain="overlay">' +
+      '<h2>' + g.t + '</h2>' +
+      '<div class="owner">' + g.sub + '</div>' +
+      '<div class="sc-body">' + setGroupBody(key) + '</div>' +
+      '<div class="set-foot"><button class="btn" data-f data-act="close" data-fkey="set:close">完成</button></div>' +
+      '</div>';
+  }
+
+  function openSetGroup(key) {
+    openOverlay(setSheetHtml(key), '#overlay .set-sheet [data-f]', key);
+    // 进来先把焦点放在这一组当前选中的那一项上，按方向键就是换选项
+    var on = $('#overlay .set-sheet .chip.on');
+    if (on && isVisible(on)) focusEl(on);
+  }
+
+  // 面板里改了选项（主题、代理、清理…）后，把面板内容按最新状态重画，焦点留在刚按的控件上
+  function refreshSetSheet() {
+    if (!state.setGroup) return;
+    var ov = $('#overlay');
+    if (!ov || !overlayOpen() || !$('.set-sheet')) return;
+    var fk = state.focusKey || '';
+    ov.innerHTML = setSheetHtml(state.setGroup);
+    var t = fk ? $('[data-fkey="' + fk.replace(/"/g, '\\"') + '"]') : null;
+    if (t && isVisible(t)) { focusEl(t); return; }
+    var f0 = $('#overlay .set-sheet [data-f]');
+    if (f0) focusEl(f0);
+  }
+
+  function renderSettings(box) {
+    setCacheData();
+    var html = SET_GROUPS.map(function (g) {
+      return '<button class="setrow" data-f data-act="set-open" data-group="' + g.k + '" data-fkey="set:' + g.k + '">' +
+        '<span class="sc-ico">' + (CARD_ICONS[g.t] || '') + '</span>' +
+        '<span class="sr-name">' + g.t + '</span>' +
+        '<span class="sr-val">' + esc(setGroupValue(g.k)) + '</span>' +
+        '<span class="sr-arrow">›</span></button>';
+    }).join('');
+    box.innerHTML = '<div class="settings-fit"><div class="setlist">' + html + '</div></div>';
     restoreFocus();
     fitSettings();
+    if (state.setGroup) refreshSetSheet();
   }
 
   // 设置页一屏放完：内容比可用高度高就整体等比缩一点（文字仍是可读字号），
@@ -1224,7 +1320,7 @@
       '<div class="search-left" data-domain="pad">' +
       '<div class="search-box" data-f data-fkey="s:box">' + boxHtml() + '</div>' +
       '<div class="sl-actions">' +
-      '<button class="btn primary" data-f data-act="dosearch" data-fkey="s:go">搜索</button>' +
+      '<button class="btn" data-f data-act="dosearch" data-fkey="s:go">搜索</button>' +
       '<button class="btn" data-f data-act="back" data-fkey="k:back">退格</button>' +
       '<button class="btn" data-f data-act="qr" data-fkey="k:qr">扫码输入</button>' +
       '<button class="btn" data-f data-act="clear" data-fkey="k:clear">清空</button>' +
@@ -1249,8 +1345,9 @@
     var ov = $('#overlay');
     return ov && !ov.classList.contains('hidden');
   }
-  function openOverlay(html, focusSelector) {
+  function openOverlay(html, focusSelector, group) {
     var ov = $('#overlay');
+    state.setGroup = group || '';
     ov.innerHTML = html;
     ov.classList.remove('hidden');
     hostState(true, 'layer');
@@ -1262,6 +1359,7 @@
     ov.classList.add('hidden');
     ov.innerHTML = '';
     state.detailPkg = '';
+    state.setGroup = '';
     hostState(false, state.view);
     // 回到进来之前那张卡片，并把列表滚回原位置（焦点滚动会带动容器，最后再校一次）
     var snap = state.retSnap;
@@ -1315,6 +1413,22 @@
         .catch(function (e) { clearTimeout(timer); reject(e); });
     });
   }
+  // POST 版：微软 Edge 翻译网关只收 POST + application/json（GET 会 400）
+  function fetchPostText(url, bodyText, ms) {
+    return new Promise(function (resolve, reject) {
+      var ctl = window.AbortController ? new AbortController() : null;
+      var timer = setTimeout(function () { if (ctl) ctl.abort(); reject(new Error('超时')); }, ms || 8000);
+      fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: bodyText,
+        cache: 'no-store',
+        signal: ctl ? ctl.signal : undefined
+      }).then(function (r) { clearTimeout(timer); if (!r.ok) throw new Error('HTTP ' + r.status); return r.text(); })
+        .then(resolve)
+        .catch(function (e) { clearTimeout(timer); reject(e); });
+    });
+  }
   function parseTr(txt) {
     try {
       var j = JSON.parse(txt);
@@ -1326,9 +1440,12 @@
     } catch (e) { }
     return '';
   }
-  // 免密钥在线翻译：MyMemory 优先（国内能直连、CORS *、单次 500 字符），
-  // 撞 429/403 = 当天匿名额度没了，整段冷却 30 分钟，别每点一次又白等一趟；
-  // 之后才试 Google GTX（国内基本直连不通，给短超时，别让人干等）。
+  // 免密钥在线翻译，四个源按顺序试：
+  // ① 微软 Edge 翻译网关 —— 国内直连可达、没有每日额度、CORS 开放（返回 text/plain 但内容是 JSON），
+  //    只收 POST + application/json，body 是 ["待翻文本"] 数组；
+  // ② MyMemory —— 额度很小（约 500 字/天），撞 429/403 就冷却 30 分钟，别每点一次又白等一趟；
+  // ③④ Google GTX —— 国内基本直连不通，给短超时放最后。
+  var EDGE_TR_URL = 'https://edge.microsoft.com/translate/translatetext?fromLang=en&to=zh-Hans';
   var MM_COOL_KEY = 'ss_tv_mm_cool';
   function mmOpen() {
     var until = 0;
@@ -1405,13 +1522,15 @@
       var pct = Math.round(MT_STATE.pct || 0);
       return '离线翻译包下载中 ' + pct + '%（约 154MB，首次要下三个模型，之后不用再下）。';
     }
+    // 32 位电视：模型放不进 32 位地址空间，硬加载就是闪退，这里说清楚别再让人白等下载
+    if (MT_STATE.arch32) return '这台电视是 32 位系统，设备端翻译跑不起来（模型约 154MB，32 位进程装不下，之前就是这里闪退）。简介翻译走在线源，已经换成国内能直连的微软翻译。';
     if (MT_STATE.state === 'unsupported') return '这台设备的 CPU 不支持设备端翻译（缺 NEON），只能走在线。';
     return '装一次离线包（约 154MB），以后断网也能把英文简介译成中文；不装就只能走在线接口，国内经常连不上。';
   }
   /** 设置卡片里的一行短状态：卡片窄，长句放不下 */
   function mtShortText() {
     // 32 位电视：模型放不下，硬加载就是闪退，这里直接说清楚
-    if (MT_STATE.arch32) return '这台电视是 32 位系统，不支持设备端翻译（自动用在线翻译）';
+    if (MT_STATE.arch32) return '32 位系统跑不了离线包，简介只走在线翻译';
     if (MT_STATE.state === 'installed') return '已就绪（设备端）';
     if (MT_STATE.downloading) {
       var pct = Math.round(MT_STATE.pct || 0);
@@ -1422,7 +1541,7 @@
     return '未安装（约 154MB）';
   }
   function mtBtnHtml() {
-    if (MT_STATE.arch32) return '<button class="chip" data-f data-act="mtcheck" data-fkey="mt">32 位不支持</button>';
+    if (MT_STATE.arch32) return '<button class="chip" data-f data-act="mtcheck" data-fkey="mt">32 位：只用在线</button>';
     if (MT_STATE.state === 'installed') return '<button class="chip" data-f data-act="mtcheck" data-fkey="mt">已启用（设备端）</button>';
     if (MT_STATE.downloading) return '<button class="chip" data-f data-act="mtcancel" data-fkey="mt">取消下载</button>';
     if (MT_STATE.state === 'unsupported') return '<button class="chip" data-f data-act="mtcheck" data-fkey="mt">不支持</button>';
@@ -1445,35 +1564,64 @@
     });
   }
 
+  // ① 微软 Edge：返回 [{"detectedLanguage":…,"translations":[{"text":"…"}]}]
+  function edgeTranslate(q) {
+    return fetchPostText(EDGE_TR_URL, JSON.stringify([q.slice(0, 1800)]), 6000).then(function (txt) {
+      var j = null;
+      try { j = JSON.parse(txt); } catch (e) { j = null; }
+      var zh = '';
+      if (Array.isArray(j) && j[0] && j[0].translations && j[0].translations[0]) zh = j[0].translations[0].text || '';
+      else if (Array.isArray(j)) zh = String(j[0] || '');   // 兼容直接回 ["译文"] 的情形
+      zh = normTr(zh);
+      if (!zh) throw new Error('没给译文');
+      return zh;
+    });
+  }
+  // ② MyMemory：单次 500 字符，额度用完会回一段英文警告
+  function myMemoryTranslate(q) {
+    var u = 'https://api.mymemory.translated.net/get?q=' + encodeURIComponent(q.slice(0, 480)) + '&langpair=en%7Czh-CN';
+    return fetchText(u, 3000).then(function (txt) {
+      if (/MYMEMORY WARNING|QUERY LENGTH LIMIT|INVALID/i.test(txt)) throw new Error('当天额度用完');
+      var zh = normTr(parseTr(txt));
+      if (!zh) throw new Error('没给译文');
+      return zh;
+    });
+  }
+  // ③④ Google GTX
+  function googleTranslate(base, q) {
+    return fetchText(base + encodeURIComponent(q), 3500).then(function (txt) {
+      var zh = normTr(parseTr(txt));
+      if (!zh) throw new Error('没给译文');
+      return zh;
+    });
+  }
+
   function onlineTranslate(text) {
     var q = String(text || '').trim();
     if (!q) return Promise.reject(new Error('没有简介可翻'));
-    var mm = 'https://api.mymemory.translated.net/get?q=' + encodeURIComponent(q.slice(0, 480)) + '&langpair=en%7Czh-CN';
-    var g1 = 'https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=zh-CN&dt=t&q=' + encodeURIComponent(q);
-    var g2 = 'https://translate.google.com/translate_a/single?client=gtx&sl=auto&tl=zh-CN&dt=t&q=' + encodeURIComponent(q);
-    var steps = [];
-    if (mmOpen()) steps.push({ u: mm, ms: 3000, mm: true });
-    steps.push({ u: g1, ms: 4000 });
-    steps.push({ u: g2, ms: 3000 });
+    var g1 = 'https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=zh-CN&dt=t&q=';
+    var g2 = 'https://translate.google.com/translate_a/single?client=gtx&sl=auto&tl=zh-CN&dt=t&q=';
+    var jobs = [
+      { n: '微软翻译', f: function () { return edgeTranslate(q); } },
+      { n: 'MyMemory', f: function () { return myMemoryTranslate(q); }, cool: true },
+      { n: 'Google 谷歌', f: function () { return googleTranslate(g1, q); } },
+      { n: 'Google 谷歌', f: function () { return googleTranslate(g2, q); } }
+    ];
     var i = 0, why = [];
     function step() {
-      if (i >= steps.length) {
-        var msg = why.join('；') || '接口都不通';
-        if (!mmOpen()) msg = 'MyMemory 今天免费用完了，' + msg;
-        return Promise.reject(new Error(msg));
+      while (i < jobs.length) {
+        var job = jobs[i++];
+        if (job.cool && !mmOpen()) { why.push(job.n + ' 当天额度用完'); continue; }
+        return (function (jb) {
+          return jb.f().catch(function (e) {
+            var m = (e && e.message) || '不通';
+            if (jb.cool && /429|403|额度/.test(m)) mmCool();
+            why.push(jb.n + ' ' + m);
+            return step();
+          });
+        })(job);
       }
-      var s = steps[i++];
-      var host = s.u.replace(/^https?:\/\//, '').split('/')[0];
-      return fetchText(s.u, s.ms).then(function (txt) {
-        var zh = normTr(parseTr(txt));
-        if (!zh) throw new Error(/MYMEMORY/i.test(txt) ? '额度用完' : '没取到译文');
-        return zh;
-      }).catch(function (e) {
-        var m = (e && e.message) || '不通';
-        if (s.mm && /HTTP 429|HTTP 403|额度/.test(m)) mmCool();
-        why.push(host + '：' + m);
-        return step();
-      });
+      return Promise.reject(new Error('在线翻译没连上（' + (why.join('；') || '网络不通') + '）'));
     }
     return step();
   }
@@ -1498,10 +1646,12 @@
       state.trBusy = '';
       // 给电视用户看的话，别甩接口地址和状态码
       var raw = ((e && e.message) || '');
-      state.trErr = /429|403|额度/.test(raw) ? '免费翻译额度今天用完了，过会儿再试'
-        : /超时|timeout|Failed to fetch|NetworkError/i.test(raw) ? '翻译接口连不上，先看原文吧'
-        : mtReady() ? '设备端和在线都没译出来，先看原文吧'
-        : '翻译没成——在线接口连不上，本机又没装离线翻译包（设置 → 翻译 里可以下载）';
+      state.trErr = mtReady() ? '设备端和在线都没译出来，先看原文吧'
+        : /在线翻译没连上/.test(raw)
+          ? (MT_STATE.arch32
+            ? '在线翻译没连上。这台电视是 32 位系统，离线包跑不了，只能靠在线源，换个网络或稍后再试'
+            : '在线翻译没连上。设置 → 离线翻译 里装个包（约 154MB），以后断网也能翻')
+          : '翻译没成，先看原文吧';
       state.trErrFor = full;
       if (overlayOpen() && state.detailFull === full) {
         openDetail(full, true);
@@ -1630,6 +1780,29 @@
     state.qrError = '';
     shell('input_stop');
     if (overlayOpen()) closeOverlay();
+  }
+
+  // 令牌页：电视没开代理时 github.com 打不开（gh-proxy 这类镜像只代理 release/raw 文件，
+  // 转网页只会转出镜像自己的首页，实测不可用），所以给两条路：
+  // ① 手机扫二维码，直接在手机上打开令牌页，生成后回来贴令牌（手机一般能上 GitHub）
+  // ② 电视浏览器直连打开（电视自己的代理开了才通）
+  function openGhTokenPanel() {
+    var qr = shell('qr', { text: GH_TOKEN_URL, size: 460 });
+    var ok = !!(qr && qr.ok && qr.data);
+    var body = (ok ? '<img src="' + esc(qr.data) + '" alt="令牌页二维码">' : '') +
+      '<div class="qtx"><b>打开 GitHub 令牌页</b>' +
+      '① 手机相机或微信扫' + (ok ? '左边的二维码' : '下方地址') + '，直接在手机上打开令牌页<br>' +
+      '② 在手机上新建令牌，勾上 read:user 与 public_repo<br>' +
+      '③ 回来点「使用手机录入令牌」，把令牌贴到电视上' +
+      (ok ? '' : '<div class="err">' + esc((qr && qr.error) || '二维码生成失败') + '</div>') +
+      '<div class="url">' + esc(GH_TOKEN_URL) + '</div>' +
+      '电视没开代理时自带浏览器打不开 github.com，别在这里等它转圈。' +
+      '<div style="margin-top:14px;display:flex;gap:10px;flex-wrap:wrap">' +
+      '<button class="btn primary" data-f data-act="gh-login" data-fkey="ghtk:login">用手机录入令牌</button>' +
+      '<button class="btn" data-f data-act="ghtoken-open" data-fkey="ghtk:open">电视浏览器直连打开</button>' +
+      '<button class="btn" data-f data-act="close" data-fkey="ghtk:close">关闭</button>' +
+      '</div></div>';
+    openOverlay('<div class="sheet qr-panel" data-domain="overlay">' + body + '</div>', '#overlay .btn.primary');
   }
 
   // ── GitHub 登录（手机扫码贴令牌，与手机版同一套 PAT 链路）────────────────────
@@ -2108,6 +2281,11 @@
     if (!el) return;
     $$('.focused').forEach(function (x) { if (x !== el) x.classList.remove('focused'); });
     el.classList.add('focused');
+    // 已装列表是「整行 + 行内按钮」结构：焦点可能落在整行、也可能落在「打开/卸载」上，
+    // 两种情况都要把整行点亮（否则电视上只有一枚小按钮亮，看着像没焦点）
+    var row = el.closest ? el.closest('.row') : null;
+    $$('.row.focused').forEach(function (r) { if (r !== row) r.classList.remove('focused'); });
+    if (row) row.classList.add('focused');
     if (el.dataset.fkey) state.focusKey = el.dataset.fkey;
     try { el.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'smooth' }); } catch (e) { }
   }
@@ -2343,11 +2521,11 @@
       var sb = $('[data-fkey="s:box"]');
       if (sb) { focusEl(sb); return; }
     }
-    // 设置页：焦点直接落在第一张卡的第一个控件上，方向键再一层层走；
+    // 设置页：焦点直接落在菜单第一行（单列菜单），方向键再一条一条走；
     // 这样进设置页不会出现「焦点停在顶栏、按左键不知道去哪」的情况
     if (view === 'settings') {
-      var firstCard = $('#content .setcard [data-f]');
-      if (firstCard && isVisible(firstCard)) { focusEl(firstCard); return; }
+      var firstRow = $('#content .setrow') || $('#content .setcard [data-f]');
+      if (firstRow && isVisible(firstRow)) { focusEl(firstRow); return; }
       var topFirst = inDomain(focusPool(), 'top')[0];
       if (topFirst) { focusEl(topFirst); return; }
     }
@@ -2378,6 +2556,7 @@
       return;
     }
     if (act === 'close') { closeOverlay(); return; }
+    if (act === 'set-open') { openSetGroup(el.dataset.group || ''); return; }
     if (act === 'fav') {
       var favFull = el.dataset.full || state.detailFull;
       var on = toggleFav(favFull, state.byFull[favFull]);
@@ -2571,7 +2750,12 @@
     if (act === 'qr') { openQrPanel(); return; }
     if (act === 'gh-login') { openGhLogin(); return; }
     if (act === 'gh-stop') { stopGh(); return; }
-    if (act === 'gh-token-page') { shell('openurl', { url: GH_TOKEN_URL }); toast('已在电视浏览器打开 GitHub 令牌页，或在手机上打开同一地址'); return; }
+    if (act === 'gh-token-page') { openGhTokenPanel(); return; }
+    if (act === 'ghtoken-open') {
+      shell('openurl', { url: GH_TOKEN_URL });
+      toast('已在电视浏览器打开，打不开就回上一层用手机扫码', 3000);
+      return;
+    }
     if (act === 'gh-logout') { ghWrite(null); toast('已退出 GitHub，搜索回到匿名额度'); render(); return; }
     if (act === 'qrstop') { stopQr(); return; }
   }

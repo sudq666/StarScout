@@ -198,6 +198,30 @@ html[data-theme="light"] body{
 .row .t{display:block;font-size:15px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .row .d{display:block;font-size:12.5px;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .row .tail{display:flex;gap:8px;align-items:center;font-size:12.5px;color:var(--dim)}
+/* 已安装应用这类整行列表：焦点 = 整条铺主题色 + 行内按钮反色，默认态保持低亮 */
+.row .tail .btn{padding:7px 16px;font-size:13px;background:transparent;border-color:var(--line-strong);color:var(--fg)}
+.row.focused{
+  border-color:transparent;
+  background:linear-gradient(96deg,var(--accent),var(--accent2));
+  color:#04121a;
+  box-shadow:0 10px 24px rgba(0,0,0,.32);
+}
+.row.focused .t{color:#04121a;font-weight:800}
+.row.focused .d{color:rgba(4,18,26,.72)}
+.row.focused .ico{background:rgba(4,18,26,.14)}
+.row.focused .ico .letter{color:#04121a}
+.row.focused .tail{color:rgba(4,18,26,.7)}
+.row.focused .tail .btn{background:rgba(4,18,26,.12);border-color:rgba(4,18,26,.24);color:#04121a;font-weight:750}
+/* 行内的按钮自己再被聚焦（左右走到按钮上）时，反相成深底浅字，和整行色块区分开 */
+.row.focused .tail .btn.focused,
+.row .tail .btn.focused{
+  background:#04121a;border-color:#04121a;color:#eafffb;font-weight:800;
+  box-shadow:0 6px 16px rgba(0,0,0,.34);transform:scale(1.05);
+}
+html[data-theme="light"] .row.focused{
+  background:linear-gradient(96deg,var(--accent),var(--accent2));
+  box-shadow:0 10px 22px rgba(20,40,90,.18);
+}
 
 /* ── 焦点：不画环 —— 环画在卡片内侧会被封面/圆角裁掉，改「放大提亮 + 左栏反色」 ── */
 [data-f]{outline:none}
@@ -211,8 +235,33 @@ html[data-theme="light"] body{
   background:linear-gradient(120deg,var(--accent),var(--accent2));color:#04121a;font-weight:800;
 }
 .nav-item.focused svg{stroke:#04121a;opacity:1}
-.chip.focused,.pill.focused,.key.focused,.preset.focused,
-.hist-chip.focused,.hot-chip.focused{background:var(--panel-strong);border-color:rgba(94,234,212,.5)}
+/* 通用胶囊/按钮焦点：默认态是透明底淡字，焦点必须「强对比 + 明显放大 + 发光」。
+   焦点色不再用主题色实底 —— 主题色是青的时候，青胶囊上落了焦点几乎看不出变化，
+   改成整颗反相成亮白底 + 深字（浅色主题反过来用深底浅字），两米外也能一眼看到焦点在哪 */
+.chip,.pill,.hist-chip,.preset,.btn{transition:transform .12s ease,background .12s ease,box-shadow .12s ease,color .12s ease,border-color .12s ease}
+.chip.focused,.pill.focused,.preset.focused,.hist-chip.focused{
+  background:#f4fffd;border-color:transparent;color:#04121a;font-weight:800;
+  box-shadow:0 12px 26px rgba(0,0,0,.46),0 0 26px rgba(94,234,212,.58);
+  transform:scale(1.1);
+}
+/* 焦点正好落在「当前选中」的胶囊上：白底不变，用一圈内阴影标出它还是选中的那个 */
+.chip.focused.on,.pill.focused.on{
+  box-shadow:0 12px 26px rgba(0,0,0,.46),inset 0 0 0 2px rgba(4,18,26,.34),0 0 26px rgba(94,234,212,.58);
+  color:#04121a;
+}
+html[data-theme="light"] .chip.focused,
+html[data-theme="light"] .pill.focused,
+html[data-theme="light"] .preset.focused,
+html[data-theme="light"] .hist-chip.focused{
+  background:#0d1626;color:#eafffb;
+  box-shadow:0 12px 24px rgba(20,40,90,.3),0 0 22px rgba(20,150,130,.42);
+}
+html[data-theme="light"] .chip.focused.on,
+html[data-theme="light"] .pill.focused.on{
+  box-shadow:0 12px 24px rgba(20,40,90,.3),inset 0 0 0 2px rgba(255,255,255,.5),0 0 22px rgba(20,150,130,.42);
+}
+.chip.focused .n{opacity:.62}
+.chip.dot.focused .sw{box-shadow:inset 0 0 0 1px rgba(4,18,26,.4)}
 .card.focused{
   background:var(--panel-strong);
   transform:scale(1.04);
@@ -251,22 +300,28 @@ html[data-theme="light"] .sheet{background:linear-gradient(160deg,rgba(255,255,2
   padding:13px 18px;border-radius:14px;border:1px solid var(--line);background:var(--panel);color:var(--fg);
   transition:transform .12s ease,box-shadow .12s ease,background .12s ease;
 }
-/* 每行都要有明确焦点：只变边框颜色在电视上根本看不出来 */
+/* 焦点行整条铺满高亮色：不画描边、不放大 —— 描边会溢出行外被弹层裁掉，放大也一样 */
 .apk-row.focused{
-  border-color:rgba(94,234,212,.9);color:var(--fg);
-  background:linear-gradient(96deg,rgba(94,234,212,.22),rgba(124,140,255,.18));
-  box-shadow:0 10px 24px rgba(0,0,0,.38),inset 0 0 0 2px rgba(94,234,212,.7);
-  transform:scale(1.012);
+  border-color:transparent;
+  background:linear-gradient(96deg,var(--accent),var(--accent2));
+  color:#04121a;
+  box-shadow:0 10px 24px rgba(0,0,0,.32);
 }
+.apk-row.focused .apk-name{color:#04121a;font-weight:800}
+.apk-row.focused .apk-size{color:rgba(4,18,26,.7)}
+.apk-row.focused .apk-rec,
+.apk-row.focused .apk-warn{background:rgba(4,18,26,.15);color:#04121a}
 html[data-theme="light"] .apk-row.focused{
-  background:linear-gradient(96deg,rgba(15,158,138,.16),rgba(68,87,214,.12));
-  box-shadow:0 8px 18px rgba(30,50,110,.16),inset 0 0 0 2px rgba(15,158,138,.6);
+  background:linear-gradient(96deg,var(--accent),var(--accent2));
+  box-shadow:0 10px 22px rgba(20,40,90,.18);
 }
 .apk-name{flex:1;min-width:0;font-size:15px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .apk-size{flex:0 0 auto;font-size:13px;color:var(--dim);font-variant-numeric:tabular-nums}
 .apk-rec{flex:0 0 auto;font-size:12px;font-weight:700;padding:3px 9px;border-radius:999px;background:rgba(80,220,170,.18);color:#69e6b6}
 .apk-warn{flex:0 0 auto;font-size:12px;font-weight:700;padding:3px 9px;border-radius:999px;background:rgba(255,190,90,.14);color:#ffc27a}
 .apk-row.fit{border-color:rgba(80,220,170,.34);background:linear-gradient(90deg,rgba(80,220,170,.10),var(--panel) 42%)}
+/* 适配行被选中时同样整条铺色，别让「适配」的淡绿底盖掉焦点 */
+.apk-row.fit.focused{background:linear-gradient(96deg,var(--accent),var(--accent2))}
 html[data-theme="light"] .apk-rec{background:rgba(20,150,110,.14);color:#128a63}
 html[data-theme="light"] .apk-warn{background:rgba(190,120,20,.12);color:#9a6410}
 html[data-theme="light"] .apk-row.fit{border-color:rgba(20,150,110,.3);background:linear-gradient(90deg,rgba(20,150,110,.08),#fff 42%)}
@@ -362,16 +417,26 @@ html[data-theme="light"] .sl-actions .btn.focused{box-shadow:0 6px 14px rgba(20,
   font-size:13px;font-weight:800;letter-spacing:.02em;text-align:right;
   background:linear-gradient(96deg,var(--accent),var(--accent2));-webkit-background-clip:text;background-clip:text;color:transparent;
 }
-/* 热门：按文字自然宽度换行，前几名更大更重，不做一列列等宽格子 */
-.hot-chips{display:flex;flex-wrap:wrap;gap:7px;justify-content:flex-end}
+/* 热门：按文字自然宽度换行，前几名更大更重；不套胶囊外框，只留词 + 星数 */
+.hot-chips{display:flex;flex-wrap:wrap;gap:4px 10px;justify-content:flex-end}
 .hot-chip{
-  appearance:none;cursor:pointer;border-radius:10px;padding:7px 13px;font-size:12.5px;font-weight:600;
-  border:1px solid var(--line);background:var(--panel-strong);color:var(--fg);max-width:100%;
+  appearance:none;cursor:pointer;border-radius:8px;padding:4px 7px;font-size:12.5px;font-weight:600;
+  border:1px solid transparent;background:transparent;color:var(--fg);max-width:100%;
   white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:left;
+  transition:background .12s ease,color .12s ease,transform .12s ease;
 }
-.hot-chip.lg{font-size:15.5px;font-weight:800;padding:10px 19px;border-radius:12px}
-.hot-chip.md{font-size:13.5px;font-weight:700;padding:8px 15px}
+.hot-chip.lg{font-size:16px;font-weight:800;padding:4px 8px}
+.hot-chip.md{font-size:13.5px;font-weight:700;padding:4px 7px}
 .hot-chip .st{color:var(--dim);font-weight:600;font-size:10.5px;margin-left:4px}
+/* 焦点：整块淡青底 + 提亮，不用描边框 */
+.hot-chip.focused{
+  background:linear-gradient(120deg,rgba(94,234,212,.3),rgba(124,140,255,.22));
+  color:var(--fg);font-weight:800;border-color:transparent;
+  box-shadow:0 6px 16px rgba(0,0,0,.28);transform:scale(1.04);
+}
+.hot-chip.focused .st{color:rgba(255,255,255,.8)}
+html[data-theme="light"] .hot-chip.focused{background:rgba(15,158,138,.16);color:#0a3a34;box-shadow:0 6px 14px rgba(20,40,90,.14)}
+html[data-theme="light"] .hot-chip.focused .st{color:#2c6b62}
 .badge.on{color:#0b1428;background:var(--accent2)}
 
 /* ── 搜索结果：一列、矮卡，跟首页同一套样式，只是压小一号 ────────────────
@@ -524,8 +589,58 @@ html[data-theme="light"] #rail{box-shadow:inset 0 1px 0 rgba(255,255,255,.9),0 1
 
 
 
-/* ── 设置页：两列紧凑排布（8 组设置单列放不进电视 540px 高的视口） ──────── */
-.setgrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;align-items:start}
+/* ── 设置页：单列菜单，一行一条；右列显示当前值，点开进该组的编辑层 ────────
+   两列卡片并排已被否掉；8 组设置全部展开单列也塞不进 540px 视口，
+   所以主界面只留菜单行，控件放到点开后的面板里。 */
+.setgrid{display:grid;grid-template-columns:1fr;gap:9px;align-items:start}
+.setlist{display:flex;flex-direction:column;gap:9px}
+.setrow{
+  appearance:none;cursor:pointer;display:flex;align-items:center;gap:13px;width:100%;
+  padding:9px 15px;border-radius:14px;border:1px solid var(--line-strong);
+  background:linear-gradient(158deg,rgba(255,255,255,.05),rgba(255,255,255,.012) 58%),rgba(11,17,31,.9),var(--panel);
+  color:var(--fg);text-align:left;
+  box-shadow:0 8px 20px rgba(4,8,20,.14),inset 0 1px 0 rgba(255,255,255,.04);
+  transition:transform .12s ease,background .12s ease,box-shadow .12s ease,color .12s ease;
+}
+.setlist .setrow .sc-ico{width:26px;height:26px;border-radius:8px}
+.setlist .setrow .sc-ico svg{width:14px;height:14px}
+html[data-theme="light"] .setrow{
+  background:linear-gradient(158deg,rgba(255,255,255,.98),rgba(244,247,255,.94)),#fff;
+  border-color:rgba(30,50,110,.14);
+  box-shadow:0 8px 20px rgba(30,50,110,.07),inset 0 1px 0 #fff;
+}
+.setrow .sr-name{font-size:15.5px;font-weight:750;flex:0 0 auto;letter-spacing:.01em}
+.setrow .sr-val{
+  flex:1;min-width:0;text-align:right;font-size:13px;color:var(--dim);
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+}
+.setrow .sr-arrow{flex:0 0 auto;color:var(--dim);font-size:16px;font-weight:700;opacity:.7}
+/* 焦点：整条铺满主题色，行内图标与箭头反色 —— 与列表行同一套规则 */
+.setrow.focused{
+  border-color:transparent;
+  background:linear-gradient(96deg,var(--accent),var(--accent2));
+  color:#04121a;box-shadow:0 12px 26px rgba(0,0,0,.34);
+}
+.setrow.focused .sc-ico{background:rgba(4,18,26,.16);border-color:transparent}
+.setrow.focused .sc-ico svg{stroke:#04121a}
+.setrow.focused .sr-name{color:#04121a;font-weight:800}
+.setrow.focused .sr-val{color:rgba(4,18,26,.74)}
+.setrow.focused .sr-arrow{color:#04121a;opacity:1}
+html[data-theme="light"] .setrow.focused{
+  background:linear-gradient(96deg,var(--accent),var(--accent2));
+  box-shadow:0 12px 24px rgba(20,40,90,.2);
+}
+/* 点开后的编辑面板：宽一点、一屏之内，组标题与控件用设置卡同一套排版 */
+.set-sheet{width:min(760px,88vw);padding:20px 24px 16px;max-height:calc(100vh - 52px)}
+.set-sheet h2{font-size:21px}
+.set-sheet .sc-body{gap:9px}
+.set-sheet .sc-row{gap:8px}
+.set-sheet .chip{min-height:34px;padding:0 15px;font-size:14px}
+.set-sheet .sc-hint{font-size:12.5px}
+/* 面板底部「完成」按钮靠右下，返回键同样能回到菜单 */
+.set-sheet .set-foot{margin-top:6px;display:flex;justify-content:flex-end;gap:10px}
+.set-sheet .set-foot .btn{padding:8px 20px;font-size:14px}
+.set-sheet{overflow:auto}
 .setcard{
   position:relative;display:flex;flex-direction:column;gap:9px;min-width:0;
   padding:10px 16px 12px;border-radius:14px;
@@ -584,15 +699,15 @@ html[data-theme="light"] .setcard .pill{background:rgba(255,255,255,.96);border-
 }
 html[data-theme="light"] .setcard .chip.on{background:linear-gradient(120deg,var(--accent),var(--accent2));box-shadow:0 4px 12px rgba(20,110,100,.2)}
 .setcard .chip.focused{
-  border-color:transparent;background:linear-gradient(120deg,var(--accent),var(--accent2));color:#04121a;font-weight:800;
-  box-shadow:0 6px 16px rgba(0,0,0,.3),0 0 0 2px rgba(255,255,255,.18);
-  transform:scale(1.02);
+  border-color:transparent;background:#f4fffd;color:#04121a;font-weight:800;
+  box-shadow:0 12px 26px rgba(0,0,0,.46),0 0 26px rgba(94,234,212,.58);
+  transform:scale(1.1);
 }
-/* 浅色主题下焦点必须同样醒目：反相实底 + 深色外框，不能只剩一层白光 */
+/* 浅色主题下焦点必须同样醒目：反相成深底亮字 */
 html[data-theme="light"] .setcard .chip.focused,
 html[data-theme="light"] .setcard .pill.focused{
-  border-color:transparent;background:linear-gradient(120deg,var(--accent),var(--accent2));color:#04121a;font-weight:800;
-  box-shadow:0 6px 14px rgba(20,40,90,.18),0 0 0 2px rgba(20,40,90,.22);transform:scale(1.02);
+  border-color:transparent;background:#0d1626;color:#eafffb;font-weight:800;
+  box-shadow:0 12px 24px rgba(20,40,90,.3),0 0 22px rgba(20,150,130,.42);transform:scale(1.1);
 }
 .setcard .chip.dot.focused .sw{box-shadow:inset 0 0 0 1px rgba(0,0,0,.32)}
 .badge.guess{color:#0d1b2a;background:rgba(120,170,255,.55)}
@@ -616,17 +731,18 @@ html[data-theme="light"] .setcard .pill.focused{
 #overlay .chip.focused,
 .sheet .btn.focused{
   border-color:transparent !important;
-  background:linear-gradient(120deg,var(--accent),var(--accent2)) !important;
+  background:#f4fffd !important;
   color:#04121a !important;
   font-weight:800;
-  box-shadow:0 12px 28px rgba(0,0,0,.42),0 0 0 3px rgba(255,255,255,.2) !important;
-  transform:scale(1.05);
+  box-shadow:0 14px 30px rgba(0,0,0,.5),0 0 28px rgba(94,234,212,.6) !important;
+  transform:scale(1.1);
   z-index:6;
 }
 html[data-theme="light"] #overlay .btn.focused,
 html[data-theme="light"] #overlay .chip.focused,
 html[data-theme="light"] .sheet .btn.focused{
-  box-shadow:0 12px 24px rgba(20,40,90,.24),0 0 0 3px rgba(20,40,90,.26) !important;
+  background:#0d1626 !important;color:#eafffb !important;
+  box-shadow:0 14px 28px rgba(20,40,90,.3),0 0 24px rgba(20,150,130,.45) !important;
 }
 #overlay .btn,#overlay .chip{transition:transform .12s ease,background .12s ease,box-shadow .12s ease}
 #overlay .btn.primary:not(.focused){opacity:.62}
