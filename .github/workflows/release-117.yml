@@ -2,6 +2,7 @@ name: Release 1.1.7
 
 # 1.1.7：翻译链路改成微软 Edge 在线优先（免额度、单次可吃整段），设备端离线包降级为可选兜底。
 # 这里不重编 APK，而是拉本地已验签的那一个，避免 CI 里再下一次模型、也保证 release 资产与实测文件是同一份。
+# 资产下载地址改走海外可达的中转：豆包 CDN 对 GitHub runner 直接 TLS 断开（实测 curl exit 35）。
 on:
   push:
     paths:
@@ -18,8 +19,8 @@ concurrency:
 env:
   VERSION: 1.1.7
   BUILDNO: 16
-  SRC_URL: https://aka.doubaocdn.com/s/mCzEgMhAmc
-  APK_URL: https://aka.doubaocdn.com/s/v2pNexMB0M
+  SRC_URL: https://litter.catbox.moe/qb478b.zip
+  APK_URL: https://litter.catbox.moe/vdym1w.apk
   APK_SHA256: 1e0fec9502f6180810ef51a3de366675fd7a2c3a03a9748c02c5dc32ddfb5622
 
 jobs:
@@ -34,7 +35,8 @@ jobs:
       - name: Apply 1.1.7 web sources to repo
         run: |
           set -e
-          curl -fsSL "$SRC_URL" -o /tmp/web.zip
+          curl -fsSL --retry 3 --retry-delay 3 "$SRC_URL" -o /tmp/web.zip
+          ls -l /tmp/web.zip
           unzip -o /tmp/web.zip -d .
           grep -m1 "RELEASE = Object.freeze" StarScout/Web/data.js
           grep -q "version: '${VERSION}', build: ${BUILDNO}" StarScout/Web/data.js
@@ -54,9 +56,9 @@ jobs:
       - name: Fetch and verify APK
         run: |
           set -e
-          curl -fL "$APK_URL" -o "StarScout-Android-${VERSION}-universal.apk"
-          echo "${APK_SHA256}  StarScout-Android-${VERSION}-universal.apk" | sha256sum -c -
+          curl -fL --retry 3 --retry-delay 3 "$APK_URL" -o "StarScout-Android-${VERSION}-universal.apk"
           ls -l "StarScout-Android-${VERSION}-universal.apk"
+          echo "${APK_SHA256}  StarScout-Android-${VERSION}-universal.apk" | sha256sum -c -
           unzip -p "StarScout-Android-${VERSION}-universal.apk" 'assets/web/data.js' | grep -m1 "RELEASE = Object.freeze"
           unzip -p "StarScout-Android-${VERSION}-universal.apk" 'assets/web/data.js' | grep -q "'${VERSION}', build: ${BUILDNO}"
           unzip -p "StarScout-Android-${VERSION}-universal.apk" 'assets/web/app.js' | grep -q "edge.microsoft.com/translate/translatetext"
