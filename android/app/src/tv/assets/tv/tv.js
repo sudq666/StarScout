@@ -1035,6 +1035,7 @@
         (Number(cc.apkCount || 0) > 0 ? esc(String(cc.apkCount)) + ' 个 · ' + esc(cc.apkText || '0 B') : '无残留文件') + '</b>' +
         '<span class="sc-hint" style="display:block">包含应用升级包与其他安装包文件。</span></span></div>' +
         '<div class="sc-row"><span class="k">自动清理</span>' + autoChip(0, '关闭') + autoChip(7, '每 7 天') + autoChip(30, '每 30 天') + '</div>' +
+        '<span class="sc-hint" style="display:block">到点自动清一次：缓存（临时文件 + 网页缓存）和残留安装包都清，正在下载的包会跳过。</span>' +
         '<div class="sc-row"><span class="k">安装后</span>' +
         '<button class="chip' + (cc.delApk ? ' on' : '') + '" data-f data-act="apk-autodel" data-fkey="apk:autodel">' +
         '自动删包' + (cc.delApk ? ' · 开' : ' · 关') + '</button></div>' +
@@ -1076,7 +1077,6 @@
       '<h2>' + g.t + '</h2>' +
       '<div class="owner">' + g.sub + '</div>' +
       '<div class="sc-body">' + setGroupBody(key) + '</div>' +
-      '<div class="set-foot"><button class="btn" data-f data-act="close" data-fkey="set:close">完成</button></div>' +
       '</div>';
   }
 
@@ -1796,10 +1796,9 @@
       '③ 回来点「使用手机录入令牌」，把令牌贴到电视上' +
       (ok ? '' : '<div class="err">' + esc((qr && qr.error) || '二维码生成失败') + '</div>') +
       '<div class="url">' + esc(GH_TOKEN_URL) + '</div>' +
-      '电视没开代理时自带浏览器打不开 github.com，别在这里等它转圈。' +
+      '电视自己连不上 github.com（没代理时），所以令牌页只在手机上打开，电视只负责接收令牌。' +
       '<div style="margin-top:14px;display:flex;gap:10px;flex-wrap:wrap">' +
       '<button class="btn primary" data-f data-act="gh-login" data-fkey="ghtk:login">用手机录入令牌</button>' +
-      '<button class="btn" data-f data-act="ghtoken-open" data-fkey="ghtk:open">电视浏览器直连打开</button>' +
       '<button class="btn" data-f data-act="close" data-fkey="ghtk:close">关闭</button>' +
       '</div></div>';
     openOverlay('<div class="sheet qr-panel" data-domain="overlay">' + body + '</div>', '#overlay .btn.primary');
@@ -2663,7 +2662,7 @@
       var rz = shell('clean_set', { days: d });
       if (rz && rz.ok !== false) state.cache = rz;
       render();
-      toast(d === 0 ? '已关闭自动清理' : ('打开后每 ' + d + ' 天自动清一次缓存'), 2800);
+      toast(d === 0 ? '已关闭自动清理' : ('打开后每 ' + d + ' 天自动清一次缓存和安装包'), 2800);
       return;
     }
     if (act === 'apk-autodel') {
@@ -2751,11 +2750,6 @@
     if (act === 'gh-login') { openGhLogin(); return; }
     if (act === 'gh-stop') { stopGh(); return; }
     if (act === 'gh-token-page') { openGhTokenPanel(); return; }
-    if (act === 'ghtoken-open') {
-      shell('openurl', { url: GH_TOKEN_URL });
-      toast('已在电视浏览器打开，打不开就回上一层用手机扫码', 3000);
-      return;
-    }
     if (act === 'gh-logout') { ghWrite(null); toast('已退出 GitHub，搜索回到匿名额度'); render(); return; }
     if (act === 'qrstop') { stopQr(); return; }
   }

@@ -106,8 +106,8 @@ android {
         tv {
             dimension 'edition'
             applicationId 'com.starscout.tv'
-            versionCode 19
-            versionName '1.1.5'
+            versionCode 20
+            versionName '1.1.6'
         }
     }
 

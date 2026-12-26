@@ -582,7 +582,7 @@ public class ShellBridge {
         }
     }
 
-    /** 到点就按设置自动清一次缓存（只清缓存，不删安装包，避免装到一半的包被清掉）。 */
+    /** 到点就按设置自动清一次：缓存（临时文件 + 网页缓存）+ 残留安装包（正在下载的包跳过）。 */
     void autoCleanIfDue() {
         try {
             int days = cleanPrefs().getInt(K_AUTO_DAYS, 0);
@@ -595,7 +595,8 @@ public class ShellBridge {
                 public void run() {
                     try {
                         String r = cacheClean();
-                        CrashLog.note(host, "auto clean: " + r);
+                        String a = apkClean();
+                        CrashLog.note(host, "auto clean: " + r + " | " + a);
                     } catch (Throwable ignored) { }
                 }
             });

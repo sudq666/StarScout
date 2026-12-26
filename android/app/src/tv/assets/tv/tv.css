@@ -88,7 +88,9 @@ html[data-theme="light"] body{
 
 /* ── 主区域 ─────────────────────────────────────────────────────────────── */
 #main{flex:1;min-width:0;display:flex;flex-direction:column;gap:12px;overflow:hidden}
-#topbar{display:flex;align-items:center;gap:9px;flex-wrap:nowrap;padding:0 8px;min-height:40px}
+#topbar{display:flex;align-items:center;gap:9px;flex-wrap:nowrap;padding:5px 8px 4px;min-height:40px}
+/* 顶栏紧贴内容区，胶囊焦点放大要压到 1.06，否则上边会被 #main 的 overflow 裁掉一条 */
+#topbar .pill.focused{transform:scale(1.06)}
 .pill{
   appearance:none;border:1px solid var(--line-strong);border-radius:13px;cursor:pointer;flex:0 0 auto;
   background:var(--panel);color:var(--fg);font-size:15px;font-weight:600;
@@ -168,8 +170,8 @@ html[data-theme="light"] body{
 .card .name{font-size:14.5px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .card .sub{font-size:11px;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .card .badges{margin-top:auto}
-.badges{display:flex;gap:5px;flex-wrap:wrap}
-.badge{font-size:10.5px;font-weight:700;padding:1px 7px;border-radius:999px;white-space:nowrap}
+.badges{display:flex;gap:5px;flex-wrap:wrap;align-items:center}
+.badge{display:inline-flex;align-items:center;line-height:1;font-size:11px;font-weight:700;padding:3px 9px;border-radius:999px;white-space:nowrap}
 .badge.tv{color:#04231c;background:var(--badge-tv)}
 .badge.android{color:#2a1c00;background:var(--badge-android)}
 .badge.ghost{color:var(--dim);border:1px solid var(--line);background:transparent}
@@ -235,30 +237,31 @@ html[data-theme="light"] .row.focused{
   background:linear-gradient(120deg,var(--accent),var(--accent2));color:#04121a;font-weight:800;
 }
 .nav-item.focused svg{stroke:#04121a;opacity:1}
-/* 通用胶囊/按钮焦点：默认态是透明底淡字，焦点必须「强对比 + 明显放大 + 发光」。
-   焦点色不再用主题色实底 —— 主题色是青的时候，青胶囊上落了焦点几乎看不出变化，
-   改成整颗反相成亮白底 + 深字（浅色主题反过来用深底浅字），两米外也能一眼看到焦点在哪 */
-.chip,.pill,.hist-chip,.preset,.btn{transition:transform .12s ease,background .12s ease,box-shadow .12s ease,color .12s ease,border-color .12s ease}
+/* 通用胶囊/按钮焦点：默认态透明底淡字，焦点统一成「主题色实底 + 深字 + 明显放大 + 发光」，
+   与左栏 .nav-item.focused 完全同一套色 —— 全站只有一种焦点色，不再另搞反相白 */
 .chip.focused,.pill.focused,.preset.focused,.hist-chip.focused{
-  background:#f4fffd;border-color:transparent;color:#04121a;font-weight:800;
-  box-shadow:0 12px 26px rgba(0,0,0,.46),0 0 26px rgba(94,234,212,.58);
+  background:linear-gradient(120deg,var(--accent),var(--accent2));border-color:transparent;color:#04121a;font-weight:800;
+  box-shadow:0 12px 26px rgba(0,0,0,.46),0 0 24px rgba(94,234,212,.50);
   transform:scale(1.1);
 }
-/* 焦点正好落在「当前选中」的胶囊上：白底不变，用一圈内阴影标出它还是选中的那个 */
+/* 焦点正好落在「当前选中」的胶囊上：实底不变，用一圈内阴影标出它还是选中的那个 */
 .chip.focused.on,.pill.focused.on{
-  box-shadow:0 12px 26px rgba(0,0,0,.46),inset 0 0 0 2px rgba(4,18,26,.34),0 0 26px rgba(94,234,212,.58);
+  background:linear-gradient(120deg,var(--accent),var(--accent2));
+  box-shadow:0 12px 26px rgba(0,0,0,.46),inset 0 0 0 2px rgba(4,18,26,.38),0 0 24px rgba(94,234,212,.50);
   color:#04121a;
 }
 html[data-theme="light"] .chip.focused,
 html[data-theme="light"] .pill.focused,
 html[data-theme="light"] .preset.focused,
 html[data-theme="light"] .hist-chip.focused{
-  background:#0d1626;color:#eafffb;
-  box-shadow:0 12px 24px rgba(20,40,90,.3),0 0 22px rgba(20,150,130,.42);
+  background:linear-gradient(120deg,var(--accent),var(--accent2));color:#04121a;
+  box-shadow:0 10px 22px rgba(20,40,90,.26),0 0 18px rgba(20,150,130,.36);
 }
 html[data-theme="light"] .chip.focused.on,
 html[data-theme="light"] .pill.focused.on{
-  box-shadow:0 12px 24px rgba(20,40,90,.3),inset 0 0 0 2px rgba(255,255,255,.5),0 0 22px rgba(20,150,130,.42);
+  background:linear-gradient(120deg,var(--accent),var(--accent2));
+  box-shadow:0 10px 22px rgba(20,40,90,.26),inset 0 0 0 2px rgba(4,18,26,.38),0 0 18px rgba(20,150,130,.36);
+  color:#04121a;
 }
 .chip.focused .n{opacity:.62}
 .chip.dot.focused .sw{box-shadow:inset 0 0 0 1px rgba(4,18,26,.4)}
@@ -405,7 +408,7 @@ html[data-theme="light"] .sl-actions .btn.focused{box-shadow:0 6px 14px rgba(20,
 .key.act{background:var(--panel-strong);border-color:var(--line-strong);font-size:12.5px}
 
 /* 第 3 栏：有输入是结果，没输入是热门（小字号、整体靠右） */
-.search-right{flex:1;min-width:0;display:flex;flex-direction:column;gap:10px;min-height:0;max-height:100%;overflow:auto;padding-right:2px}
+.search-right{flex:1;min-width:0;display:flex;flex-direction:column;gap:10px;min-height:0;max-height:100%;overflow:auto;padding:4px 4px 4px 1px}
 .search-right::-webkit-scrollbar{width:5px}
 .search-right::-webkit-scrollbar-thumb{background:var(--line-strong);border-radius:3px}
 .search-right::-webkit-scrollbar-track{background:transparent}
@@ -441,15 +444,16 @@ html[data-theme="light"] .hot-chip.focused .st{color:#2c6b62}
 
 /* ── 搜索结果：一列、矮卡，跟首页同一套样式，只是压小一号 ────────────────
    不加多列（多列会太小），去掉卡片静息态那圈细外框，焦点只靠变色 + 轻微放大 */
-.sr-grid{grid-template-columns:1fr;gap:9px;padding:1px}
-.sr-grid .card{height:112px;border-color:transparent;background:var(--panel-strong)}
-.sr-grid .card .thumb{height:56px;flex:0 0 56px}
-.sr-grid .card .thumb img{width:38px;height:38px;border-radius:10px}
-.sr-grid .card .thumb .letter{font-size:19px}
-.sr-grid .card .meta{padding:7px 11px 8px;gap:2px}
-.sr-grid .card .name{font-size:14px}
-.sr-grid .card .sub{font-size:11px}
-.sr-grid .card .badge{font-size:10px;padding:1px 6px}
+.sr-grid{grid-template-columns:1fr;gap:7px;padding:0;align-content:start}
+.sr-grid .card{height:min(96px,15.6vh);border-color:transparent;background:var(--panel-strong)}
+.sr-grid .card .thumb{height:42%;flex:0 0 42%}
+.sr-grid .card .thumb img{width:clamp(24px,3.2vh,30px);height:clamp(24px,3.2vh,30px);border-radius:9px}
+.sr-grid .card .thumb .letter{font-size:clamp(13px,1.9vh,16px)}
+.sr-grid .card .meta{padding:0.4vh 10px 0.5vh;gap:0}
+.sr-grid .card .name{font-size:clamp(11px,1.55vh,13.5px);line-height:1.28}
+.sr-grid .card .sub{font-size:clamp(9px,1.2vh,10.5px);line-height:1.28}
+.sr-grid .card .badges{gap:4px}
+.sr-grid .card .badge{font-size:clamp(8.5px,1.05vh,9.5px);padding:2px 7px}
 .sr-grid .card.focused{
   transform:scale(1.02);border-color:transparent;
   background:linear-gradient(96deg,rgba(94,234,212,.22),rgba(124,140,255,.18));
@@ -731,18 +735,19 @@ html[data-theme="light"] .setcard .pill.focused{
 #overlay .chip.focused,
 .sheet .btn.focused{
   border-color:transparent !important;
-  background:#f4fffd !important;
+  background:linear-gradient(120deg,var(--accent),var(--accent2)) !important;
   color:#04121a !important;
   font-weight:800;
-  box-shadow:0 14px 30px rgba(0,0,0,.5),0 0 28px rgba(94,234,212,.6) !important;
+  box-shadow:0 14px 30px rgba(0,0,0,.5),0 0 26px rgba(94,234,212,.55) !important;
   transform:scale(1.1);
   z-index:6;
 }
 html[data-theme="light"] #overlay .btn.focused,
 html[data-theme="light"] #overlay .chip.focused,
 html[data-theme="light"] .sheet .btn.focused{
-  background:#0d1626 !important;color:#eafffb !important;
-  box-shadow:0 14px 28px rgba(20,40,90,.3),0 0 24px rgba(20,150,130,.45) !important;
+  background:linear-gradient(120deg,var(--accent),var(--accent2)) !important;
+  color:#04121a !important;
+  box-shadow:0 12px 24px rgba(20,40,90,.26),0 0 20px rgba(20,150,130,.40) !important;
 }
 #overlay .btn,#overlay .chip{transition:transform .12s ease,background .12s ease,box-shadow .12s ease}
 #overlay .btn.primary:not(.focused){opacity:.62}
