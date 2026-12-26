@@ -88,6 +88,30 @@ final class TranslationService {
     }
 
     /**
+     * 32 位进程（armeabi-v7a 的老电视）地址空间只够放一个会话，
+     * 再 createSession 就是 native 层 SIGABRT —— Java 里 catch 不到，进程直接消失。
+     * 所以 32 位一律不碰 ONNX，翻译退到在线通道，宁可不翻也不闪退。
+     */
+    static boolean is32BitProcess() {
+        try {
+            if (android.os.Build.VERSION.SDK_INT >= 23) return !android.os.Process.is64Bit();
+        } catch (Throwable ignored) {
+        }
+        String abi = "";
+        try {
+            if (android.os.Build.SUPPORTED_ABIS != null && android.os.Build.SUPPORTED_ABIS.length > 0) {
+                abi = android.os.Build.SUPPORTED_ABIS[0];
+            }
+        } catch (Throwable ignored) {
+        }
+        return abi.indexOf("64") < 0;
+    }
+
+    boolean offlineSupported() {
+        return !is32BitProcess();
+    }
+
+    /**
      * 只负责把无人可替代的分词词表从 assets 释放到私有目录（1.4MB，几乎瞬时）。
      * 三个 ONNX 由 {@link ModelStore#downloadAll} 按需下载，不在包里。
      */
@@ -134,6 +158,10 @@ final class TranslationService {
 
     private void ensureLoaded() throws Exception {
         if (encoder != null && decoder != null && tokenizer != null && targetVocab != null) return;
+        if (is32BitProcess()) {
+            lastError = "这台电视是 32 位系统，离线模型放不下，已自动改用在线翻译";
+            throw new IllegalStateException(lastError);
+        }
         synchronized (loadLock) {
             if (encoder != null && decoder != null && tokenizer != null && targetVocab != null) return;
             refreshState();

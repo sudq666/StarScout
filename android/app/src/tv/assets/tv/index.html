@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>StarScout TV</title>
-<link rel="stylesheet" href="tv.css?v=130">
+<link rel="stylesheet" href="tv.css?v=132">
 </head>
 <body>
 <div id="app">
@@ -14,8 +14,9 @@
       <button class="nav-item" data-f data-view="video"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.4"/><path d="M10.2 8.7l5.3 3.3-5.3 3.3z"/></svg><span>影音</span></button>
       <button class="nav-item" data-f data-view="music"><svg viewBox="0 0 24 24"><circle cx="8" cy="17.2" r="2.5"/><circle cx="17" cy="15.2" r="2.5"/><path d="M10.5 17.2V7.4l9-2.2v10"/></svg><span>音乐</span></button>
       <button class="nav-item" data-f data-view="tool"><svg viewBox="0 0 24 24"><path d="M15 4.6a4 4 0 00-5.3 5.3L4.6 15v4.4H9l5.1-5.1A4 4 0 0019.4 9l-3.4 3.4-4.4-4.4L15 4.6z"/></svg><span>工具</span></button>
+      <button class="nav-item" data-f data-view="net"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.3 2.4 3.5 5.3 3.5 8.5S14.3 18.1 12 20.5C9.7 18.1 8.5 15.2 8.5 12S9.7 5.9 12 3.5z"/></svg><span>网络</span></button>
       <button class="nav-item" data-f data-view="game"><svg viewBox="0 0 24 24"><rect x="2.8" y="8" width="18.4" height="8.5" rx="4.2"/><path d="M7.5 10.5v3.4M5.8 12.2h3.4"/><circle cx="16.4" cy="11.4" r=".9"/><circle cx="18.2" cy="13.3" r=".9"/></svg><span>游戏</span></button>
-      <button class="nav-item" data-f data-view="life"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 3.2v2.4M12 18.4v2.4M3.2 12h2.4M18.4 12h2.4M5.9 5.9l1.7 1.7M16.4 16.4l1.7 1.7M18.1 5.9l-1.7 1.7M7.6 16.4l-1.7 1.7"/></svg><span>生活</span></button>
+      <button class="nav-item" data-f data-view="other"><svg viewBox="0 0 24 24"><path d="M12 4.4v15.2M5.4 8.2l13.2 7.6M18.6 8.2L5.4 15.8"/></svg><span>其他</span></button>
       <button class="nav-item" data-f data-view="installed"><svg viewBox="0 0 24 24"><path d="M12 4.2v8.6M8.5 9.4L12 12.9l3.5-3.5"/><path d="M4.8 16v2.2a1.8 1.8 0 001.8 1.8h10.8a1.8 1.8 0 001.8-1.8V16"/></svg><span>安装/卸载</span></button>
       <button class="nav-item" data-f data-view="settings"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2"/><path d="M12 3.4v2.2M12 18.4v2.2M3.4 12h2.2M18.4 12h2.2M6.1 6.1l1.6 1.6M16.3 16.3l1.6 1.6M17.9 6.1l-1.6 1.6M7.7 16.3l-1.6 1.6"/></svg><span>设置</span></button>
     </nav>
@@ -36,7 +37,6 @@
         <button class="chip" data-f data-sort="star" data-fkey="sort:star">星数</button>
         <button class="chip" data-f data-sort="new" data-fkey="sort:new">最近更新</button>
       </div>
-      <div id="status" class="status"></div>
     </header>
     <section id="content" class="content"></section>
   </main>
@@ -55,7 +55,7 @@
   <div class="dl-hint">下载中按「返回键」可以取消</div>
 </div>
 <div id="toast" class="toast hidden"></div>
-<script src="tv.js?v=130"></script>
+<script src="tv.js?v=132"></script>
 </body>
 </html>
 

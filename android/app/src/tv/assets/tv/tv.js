@@ -18,6 +18,8 @@
   // TV 判定：名字/标签里的强信号 + 已知大屏应用名，宁可漏也不乱标
   var TV_WORDS = /(^|[^a-z])(tv|atv)([^a-z]|$)|android ?tv|androidtv|leanback|smart ?tv|google ?tv|tv ?box|tvbox|iptv|television|hometheater|media ?center|电视|大屏|机顶盒|遥控/i;
   var TV_KNOWN = /smarttube|tivimate|tvbro|atvlauncher|jellyfin|emby|plex|kodi|stremio|vlc|otter|s0undtv|tubio|newpipe|tvirl|perfect ?player|mx ?player|juice|aurora|fantasy|cloudstream|ott|live ?tv|livetv|tivimate|mytv/i;
+  // 明确离不开手机的：必须触屏/只能竖屏/手机专用。只把这类挡在分类列表外，搜索仍可命中
+  var MOBILE_ONLY = /touch ?screen|touchscreen|触屏|触摸屏|竖屏|portrait only|phone only|手机版|手机专用|指纹解锁|手写笔|gyroscope|陀螺仪|摇一摇/i;
 
   // 首页落地分类：左栏已去掉「推荐/全部」，落到剩下的第一项「影音」
   var HOME_VIEW = 'video';
@@ -26,8 +28,10 @@
     { id: 'video', label: '影音', re: /video|movie|film|stream|player|media|影视|播放|直播|iptv|live|youtube|netflix|bilibili|emby|jellyfin|kodi|subtitle|字幕|vlc|m3u|tv|电视台/i },
     { id: 'music', label: '音乐', re: /music|audio|音乐|播客|podcast|radio|电台|sound|lyric|歌词/i },
     { id: 'game', label: '游戏', re: /game|游戏|emulator|模拟器|retro|arcade|mame|dosbox|nes|snes|psp|n64|gba|手柄|joypad/i },
-    { id: 'tool', label: '工具', re: /tool|util|file|文件|download|下载|browser|浏览|clean|清理|vpn|网络|proxy|代理|backup|备份|clipboard|剪贴板|adb|terminal|ssh|manager|管理器|apk|remote|遥控|launcher|桌面|input|keyboard|输入法/i },
-    { id: 'life', label: '生活', re: /weather|天气|note|笔记|health|健康|read|阅读|calendar|日历|photo|相册|wallpaper|壁纸|translate|翻译|dictionary|词典/i }
+    // 网络单列一类：代理/翻墙/组网在电视上是独立需求，混在「工具」里翻不到
+    { id: 'net', label: '网络', re: /vpn|proxy|代理|clash|v2ray|xray|shadowsocks|trojan|sing-?box|hysteria|wireguard|openvpn|tun2socks|adguard|frp|内网穿透|加速器|节点|订阅|dns|hosts|网络/i },
+    { id: 'tool', label: '工具', re: /tool|util|file|文件|download|下载|browser|浏览|clean|清理|backup|备份|clipboard|剪贴板|adb|terminal|ssh|manager|管理器|apk|remote|遥控|launcher|桌面|input|keyboard|输入法/i },
+    { id: 'other', label: '其他', re: /weather|天气|note|笔记|health|健康|read|阅读|calendar|日历|photo|相册|wallpaper|壁纸|translate|翻译|dictionary|词典/i }
   ];
 
   var state = {
@@ -197,7 +201,13 @@
     clearTimeout(toast._t);
     toast._t = setTimeout(function () { el.classList.add('hidden'); }, ms || 2600);
   }
-  function status(html) { $('#status').innerHTML = html || ''; }
+  // 顶栏那行细状态字已经去掉了（贴右边界，永远被裁成半句）：
+  // 下载有下载面板的进度条、安装/卸载系统自己有确认框，这里只在真需要时弹底部短提示
+  function status(html) {
+    var text = String(html || '').replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').trim();
+    if (!text) return;
+    toast(text, 2200);
+  }
 
   // ── 下载面板：取包 → 下载 → 校验 → 安装，每一步都看得见 ─────────────────
   // 电视离人 3 米，顶栏那行 12px 小字根本看不见，所以单独做一块大面板。
@@ -329,26 +339,21 @@
     try { ev = typeof payload === 'string' ? JSON.parse(payload) : payload; } catch (e) { return; }
     if (!ev || !ev.type) return;
     if (ev.type === 'progress') {
-      var pct = Math.round(Number(ev.pct) || 0);
       if (dl.on && !dl.cancel) dlProgress(ev.done, ev.total);
-      status('<span>' + esc(ev.name || '下载中') + '</span><span class="bar"><i style="width:' + pct + '%"></i></span><span>' + pct + '%</span>');
       return;
     }
     if (ev.type === 'stage') {
       // 原生报的是「第几跳、卡在哪」：取包 1/6、下载通道 2/3、已连上开始接收…
       if (dl.on) dlStage(ev.message || '');
-      else status('<span>' + esc(ev.message || '') + '</span>');
       return;
     }
     if (ev.type === 'downloaded') {
       var f1 = dlNode('dlFill'); if (f1) f1.style.width = '100%';
       var p1 = dlNode('dlPct'); if (p1) p1.textContent = '100%';
       dlStage('下载完成，正在调起系统安装器…');
-      status('正在调起系统安装器…');
       var res = shell('install', { path: ev.path || ev.file || '', repo: ev.repo || '' });
       if (res && res.ok === false) {
         dlFail('安装没起来：' + (res.error || ''));
-        status('安装失败：' + esc(res.error || ''));
       } else {
         toast('已交给系统安装器，按提示确认安装');
         state.job = null;
@@ -380,7 +385,6 @@
     if (ev.type === 'uninstall_req') {
       // 系统确认框已经弹出来了，先把话说明白，别让人对着屏幕等
       toast('请在系统弹窗里选「确定」，卸完这里会自动消失');
-      status('等待系统确认卸载…');
       return;
     }
     if (ev.type === 'uninstalled') {
@@ -583,12 +587,19 @@
       // 没核验过、只是名字/简介像 TV 的，单独标「TV 待核验」，不再混进 TV 可装计数。
       var tv = (e.tv === true);
       var tvGuess = !tv && !e.v && (TV_WORDS.test(hay) || TV_KNOWN.test(hay));
+      // 硬证据分级：A=manifest 核验过 TV，B=解析出安卓包名，C=两样都没有。
+      // 分类列表只放 A/B 档，C 档（几千条只有名字的）留给搜索和在线结果。
+      var pkName = String(e.pk || '');
+      var grade = tv ? 'A' : (pkName ? 'B' : 'C');
+      // 明显离不开手机的词：触屏/竖屏/手机专用。只用来把条目挡在分类列表外，搜索照样能搜到
+      var mobileOnly = !tv && MOBILE_ONLY.test(hay);
       var item = {
         full: full, owner: parts[0], name: parts[1] || full,
         desc: desc, stars: Number(e.s) || 0,
         updated: e.u || '', created: e.c || '', topics: topics,
         version: e.t || '', tv: tv, tvGuess: tvGuess, cat: categoryOf(hay),
-        checked: e.v || '', pkgName: e.pk || '', size: Number(e.sz) || 0
+        checked: e.v || '', pkgName: pkName, size: Number(e.sz) || 0,
+        grade: grade, mob: mobileOnly
       };
       items.push(item);
       byFull[full] = item;
@@ -640,6 +651,9 @@
     }
     // 收藏不分分类：当前停在「影音」也能看到「工具」里收藏的，否则在线收藏会像丢了
     if (categoryScoped() && plat !== 'fav') list = list.filter(function (i) { return i.cat === state.view; });
+    // 分类列表只留有硬证据的（A/B 档），外加把只认触屏/竖屏的手机专属挡在外面；
+    // C 档和手机专属都不删，进搜索还能搜到、在线也能补
+    if (categoryScoped() && plat !== 'fav') list = list.filter(function (i) { return i.grade !== 'C' && !i.mob; });
     return list;
   }
   // 不做星数门槛：列表就按星数从高到低排，看不看低星由用户自己决定
@@ -946,6 +960,10 @@
         (Number(cc.apkCount || 0) > 0 ? esc(String(cc.apkCount)) + ' 个 · ' + esc(cc.apkText || '0 B') : '无残留文件') + '</b>' +
         '<span class="sc-hint" style="display:block">包含应用升级包与其他安装包文件。</span></span></div>' +
       '<div class="sc-row"><span class="k">自动清理</span>' + autoChip(0, '关闭') + autoChip(7, '每 7 天') + autoChip(30, '每 30 天') + '</div>' +
+      '<div class="sc-row"><span class="k">安装后</span>' +
+        '<button class="chip' + (cc.delApk ? ' on' : '') + '" data-f data-act="apk-autodel" data-fkey="apk:autodel">' +
+        '自动删包' + (cc.delApk ? ' · 开' : ' · 关') + '</button></div>' +
+      '<div class="sc-hint">开启后只在装成功时删掉这次下载的安装包；装失败或取消都留着。</div>' +
       '<div class="sc-hint">清理缓存不会删除离线语言包（' + esc(cc.modelText || '0 B') + '），也不影响设置与收藏；删除安装包不影响已安装的应用。</div>' +
       '<div class="sc-hint">上次清理：' + esc(lastCleanText(Number(cc.lastClean || 0))) + '（网页缓存会随浏览重新生成，属正常现象）</div>' +
       chipRow(
@@ -1001,12 +1019,26 @@
     fitSettings();
   }
 
-  // 设置页单列、内容高过可用高度就上下滚动：不做整页缩小（缩小会把字压小）
+  // 设置页一屏放完：内容比可用高度高就整体等比缩一点（文字仍是可读字号），
+  // 缩到 0.8 还放不下才让内容区自己滚，绝不出现「半张卡被切掉还看不到底」的情况
   function fitSettings() {
     var box = $('#content');
     if (!box) return;
     var wrap = box.querySelector('.settings-fit');
-    if (wrap) { wrap.style.transform = 'none'; wrap.style.width = '100%'; }
+    if (!wrap) return;
+    wrap.style.transform = 'none';
+    wrap.style.width = '100%';
+    wrap.style.marginBottom = '0px';
+    var avail = box.clientHeight - 8;
+    var h = wrap.scrollHeight;
+    if (h > avail && h > 0) {
+      var k = Math.max(0.8, avail / h);
+      wrap.style.transformOrigin = 'top left';
+      wrap.style.transform = 'scale(' + k.toFixed(3) + ')';
+      wrap.style.width = (100 / k).toFixed(2) + '%';
+      // 缩放不改变布局高度，用负 margin 把多占的空白收掉，否则内容区还留着一条滚不动的滚动条
+      wrap.style.marginBottom = Math.round((k - 1) * h) + 'px';
+    }
   }
 
   var HIST_KEY = 'ss_hist_v1';
@@ -1144,7 +1176,7 @@
     if (oq && oq.err) note = '<div class="sr-warn">在线搜索没成：' + esc(oq.err) + '（本地结果照常显示，再按一次「搜索」可重试）</div>';
     else if (oq && oq.done && !online.length) note = '<div class="sr-warn">在线没搜到更多，下面是本地索引的结果。</div>';
     var body = merged.length
-      ? '<div class="grid">' + merged.map(cardHtml).join('') + '</div>'
+      ? '<div class="grid sr-grid">' + merged.map(cardHtml).join('') + '</div>'
       : '<div class="empty">没找到「' + esc(state.query) + '」' + (oq && oq.busy ? '，正在在线搜…' : '，换个词试试') + '</div>';
     return head + note + body;
   }
@@ -1231,6 +1263,23 @@
     ov.innerHTML = '';
     state.detailPkg = '';
     hostState(false, state.view);
+    // 回到进来之前那张卡片，并把列表滚回原位置（焦点滚动会带动容器，最后再校一次）
+    var snap = state.retSnap;
+    state.retSnap = null;
+    if (snap && snap.view === state.view) {
+      var cont = $('#content');
+      if (cont) cont.scrollTop = snap.scroll;
+      var key = snap.key;
+      var t = key ? $('[data-fkey="' + key.replace(/"/g, '\\"') + '"]') : null;
+      if (t && isVisible(t)) {
+        focusEl(t);
+        if (cont) cont.scrollTop = snap.scroll;
+        return;
+      }
+      restoreFocus(true);
+      if (cont) cont.scrollTop = snap.scroll;
+      return;
+    }
     restoreFocus(true);
   }
 
@@ -1297,7 +1346,7 @@
     return t;
   }
   // ── 离线（设备端）翻译：跟手机版同一套 —— 词表随包、模型首次按需下载 ────────
-  var MT_STATE = { state: 'unknown', pct: 0, downloading: false, error: '', done: 0, total: 0 };
+  var MT_STATE = { state: 'unknown', pct: 0, downloading: false, error: '', done: 0, total: 0, arch32: false };
   function mtRefresh() {
     var r = shell('mt_status');
     if (!r || r.ok === false) {
@@ -1307,6 +1356,7 @@
     }
     MT_STATE.state = r.state || 'unknown';
     MT_STATE.error = r.error || '';
+    MT_STATE.arch32 = !!r.arch32;
     MT_STATE.done = Number(r.bytes) || 0;
     MT_STATE.total = Number(r.total) || 0;
     return MT_STATE;
@@ -1360,6 +1410,8 @@
   }
   /** 设置卡片里的一行短状态：卡片窄，长句放不下 */
   function mtShortText() {
+    // 32 位电视：模型放不下，硬加载就是闪退，这里直接说清楚
+    if (MT_STATE.arch32) return '这台电视是 32 位系统，不支持设备端翻译（自动用在线翻译）';
     if (MT_STATE.state === 'installed') return '已就绪（设备端）';
     if (MT_STATE.downloading) {
       var pct = Math.round(MT_STATE.pct || 0);
@@ -1370,6 +1422,7 @@
     return '未安装（约 154MB）';
   }
   function mtBtnHtml() {
+    if (MT_STATE.arch32) return '<button class="chip" data-f data-act="mtcheck" data-fkey="mt">32 位不支持</button>';
     if (MT_STATE.state === 'installed') return '<button class="chip" data-f data-act="mtcheck" data-fkey="mt">已启用（设备端）</button>';
     if (MT_STATE.downloading) return '<button class="chip" data-f data-act="mtcancel" data-fkey="mt">取消下载</button>';
     if (MT_STATE.state === 'unsupported') return '<button class="chip" data-f data-act="mtcheck" data-fkey="mt">不支持</button>';
@@ -1461,7 +1514,22 @@
   function openDetail(full, keep) {
     var item = state.byFull[full];
     if (!item) return;
-    if (!keep) { state.trView = 'zh'; state.trErr = ''; state.trErrFor = ''; }
+    if (!keep) {
+      state.trView = 'zh'; state.trErr = ''; state.trErrFor = '';
+      // 记下进来之前停在哪张卡片、列表滚到哪：返回时原样还原，别弹回左上角
+      var c0 = $('#content');
+      var curEl = $('.focused');
+      var curKey = (curEl && curEl.dataset) ? (curEl.dataset.fkey || '') : '';
+      if (!curKey || curKey.indexOf('d:') === 0) curKey = full;   // 鼠标/触屏直接点进来的，就按这个条目还原
+      state.retSnap = {
+        key: curKey,
+        scroll: c0 ? c0.scrollTop : 0,
+        view: state.view,
+        plat: state.plat,
+        query: state.query,
+        limit: state.limit
+      };
+    }
     state.detailFull = full;
     var pkg = state.pkgMap[full];
     state.detailPkg = pkg || '';
@@ -2119,6 +2187,15 @@
     else if (dir === 'up' && row > 0) j = i - KB_COLS;
     else if (dir === 'down' && i + KB_COLS < keys.length) j = i + KB_COLS;
     if (j >= 0 && keys[j]) { focusEl(keys[j]); return true; }
+    // 最左列按左进「搜索历史」，最右列按右进「搜索结果/热门」；中间列左右只在键盘内走
+    if (dir === 'left' && col === 0) {
+      var histOut = inDomain(focusPool(), 'hist');
+      if (histOut.length) { focusEl(nearestByY(histOut, cur)); return true; }
+    }
+    if (dir === 'right' && (col === KB_COLS - 1 || i === keys.length - 1)) {
+      var listOut = inDomain(focusPool(), 'list');
+      if (listOut.length) { focusEl(nearestByY(listOut, cur)); return true; }
+    }
     // 上到第一行之外：先回功能键那行，再上去是输入框；其余到边就停住
     if (dir === 'up' && row === 0) {
       var acts = $$('.sl-actions .btn').filter(isVisible);
@@ -2410,6 +2487,14 @@
       toast(d === 0 ? '已关闭自动清理' : ('打开后每 ' + d + ' 天自动清一次缓存'), 2800);
       return;
     }
+    if (act === 'apk-autodel') {
+      var want = !(state.cache && state.cache.delApk);
+      var rd = shell('apk_del_set', { on: want });
+      if (rd && rd.ok !== false) { state.cache = rd; state.cacheAt = Date.now(); }
+      render();
+      toast(want ? '安装成功后会删掉安装包' : '安装包一律保留', 2600);
+      return;
+    }
     if (act === 'checkupd') { checkSelfUpdate(); return; }
     if (act === 'probe') { runProbe(); return; }
     if (act === 'probe-view') { openProbeSheet(); return; }
@@ -2507,7 +2592,18 @@
     if ((k === 'Backspace' || code === 8) && state.view === 'search') { e.preventDefault(); delBack(); render(); return; }
   }
 
-  // 返回键：弹层 → 列表 → 收下载 → 首页；已在首页第一次只提示，再按一次才退
+  // 回首页左上角：内容滚回顶部，焦点落到左栏当前这一项
+  function toHomeCorner() {
+    var c = $('#content');
+    if (c) c.scrollTop = 0;
+    state.focusKey = '';
+    var navA = $('#nav .nav-item.active') || $('#nav .nav-item');
+    if (navA && isVisible(navA)) { focusEl(navA); return; }
+    var rail0 = $('#nav .nav-item');
+    if (rail0) focusEl(rail0);
+  }
+
+  // 返回键：弹层 → 列表原位 → 首页左上角 → 再按一次才退
   function goBack() {
     if (overlayOpen()) {
       // 扫码面板自己收尾（停轮询 + 停服务 + 关层），其余弹层直接关
@@ -2517,15 +2613,24 @@
     }    // 下载面板开着：返回键先取消下载，不要悄悄带着下载退到首页
     if (dl.on) { cancelDl(); return true; }
     if (state.view !== HOME_VIEW) { setView(HOME_VIEW); return true; }
-    var now = Date.now();
-    if (now - (goBack._t || 0) < 2000) return false;   // 2 秒内第二次：真退出，交给原生
-    goBack._t = now;
-    toast('再按一次返回键退出应用', 2000);
+    // 已经在首页：先归位到左上角，再按才提示退出
+    var cont = $('#content');
+    var cur = $('.focused');
+    var onRail = !!(cur && cur.closest && cur.closest('#rail'));
+    if ((!cont || cont.scrollTop <= 2) && onRail) {
+      var now = Date.now();
+      if (now - (goBack._t || 0) < 2000) return false;   // 2 秒内第二次：真退出，交给原生
+      goBack._t = now;
+      toast('再按一次返回键退出应用', 2000);
+      return true;
+    }
+    toHomeCorner();
     return true;
   }
 
   function boot() {
     loadSettings();
+    window.__ss = { state: state, settings: settings, CATS: CATS };   // 排查用：控制台里能直接看状态
     document.addEventListener('click', onClick, true);
     document.addEventListener('keydown', onKey);
     document.addEventListener('ss-back', function (e) {

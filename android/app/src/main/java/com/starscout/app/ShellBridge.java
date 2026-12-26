@@ -166,6 +166,8 @@ public class ShellBridge {
                     return apkClean();
                 case "clean_set":
                     return cleanSet(payload.optInt("days", 0));
+                case "apk_del_set":
+                    return apkDelSet(payload.optBoolean("on", false));
                 default:
                     return error("未知操作：" + verb);
             }
@@ -412,6 +414,11 @@ public class ShellBridge {
     private static final String PREFS_CLEAN = "ss_tv_store";
     private static final String K_AUTO_DAYS = "auto_clean_days";
     private static final String K_LAST_CLEAN = "last_clean_at";
+    private static final String K_DEL_APK = "del_apk_after_install";
+
+    // 本次安装用的包：系统装完广播回来时，按设置决定要不要删掉它
+    private volatile String pendingApkPath = "";
+    private volatile String pendingApkPkg = "";
 
     private android.content.SharedPreferences cleanPrefs() {
         return host.getSharedPreferences(PREFS_CLEAN, Context.MODE_PRIVATE);
@@ -507,6 +514,7 @@ public class ShellBridge {
             o.put("model", modelBytes());
             o.put("modelText", sizeText(modelBytes()));
             o.put("autoDays", cleanPrefs().getInt(K_AUTO_DAYS, 0));
+            o.put("delApk", cleanPrefs().getInt(K_DEL_APK, 0) == 1);
             o.put("lastClean", cleanPrefs().getLong(K_LAST_CLEAN, 0L));
             return o.toString();
         } catch (Exception e) {
@@ -517,6 +525,12 @@ public class ShellBridge {
     private String cleanSet(int days) {
         int d = days <= 0 ? 0 : (days >= 30 ? 30 : 7);
         cleanPrefs().edit().putInt(K_AUTO_DAYS, d).apply();
+        return cacheJson();
+    }
+
+    /** 安装成功后自动删掉这次下载的安装包（默认关）。失败/取消不删。 */
+    private String apkDelSet(boolean on) {
+        cleanPrefs().edit().putInt(K_DEL_APK, on ? 1 : 0).apply();
         return cacheJson();
     }
 
@@ -681,6 +695,26 @@ public class ShellBridge {
     /** 安装/卸载变化统一回推给页面：让已装列表、卡片「已装」角标自己变。 */
     void onPackageChanged(String pkg, boolean added) {
         emitPkgChange(added ? "installed_ok" : "uninstalled", pkg);
+        if (added) deletePendingApk(pkg);
+    }
+
+    /** 勾了「安装后自动删包」：确认这次真的装上了，再把安装包删掉；失败、取消都保留。 */
+    private void deletePendingApk(String pkg) {
+        String path = pendingApkPath;
+        String mine = pendingApkPkg;
+        if (path == null || path.isEmpty()) return;
+        if (mine != null && !mine.isEmpty() && pkg != null && !pkg.isEmpty() && !pkg.equals(mine)) return;
+        if (cleanPrefs().getInt(K_DEL_APK, 0) != 1) return;
+        pendingApkPath = "";
+        pendingApkPkg = "";
+        try {
+            File f = new File(path);
+            if (f.exists()) {
+                //noinspection ResultOfMethodCallIgnored
+                f.delete();
+            }
+        } catch (Throwable ignored) {
+        }
     }
 
     /** PackageInstaller 卸载结果回调（PkgResultReceiver 转进来）。 */
@@ -734,6 +768,14 @@ public class ShellBridge {
         if (path == null || path.isEmpty()) return error("安装包路径为空");
         File file = new File(path);
         if (!file.exists()) return error("安装包不存在：" + path);
+        // 记下这次要装的包：系统装完广播回来时才知道该删哪个文件
+        pendingApkPath = file.getAbsolutePath();
+        pendingApkPkg = "";
+        try {
+            PackageInfo api = host.getPackageManager().getPackageArchiveInfo(pendingApkPath, 0);
+            if (api != null) pendingApkPkg = api.packageName;
+        } catch (Throwable ignored) {
+        }
         try {
             Uri uri = FileProvider.getUriForFile(host, host.getPackageName() + ".files", file);
             Intent intent = new Intent(Intent.ACTION_VIEW);
@@ -1157,6 +1199,7 @@ public class ShellBridge {
             translator.refreshState();
             o.put("ok", true);
             o.put("state", mtStateName());
+            o.put("arch32", TranslationService.is32BitProcess());
             o.put("bytes", mtStore.installedBytes());
             o.put("total", ModelStore.totalBytes());
             o.put("error", mtStore.lastError() == null ? "" : mtStore.lastError());
@@ -1249,6 +1292,12 @@ public class ShellBridge {
         }
         translator.refreshState();
         if (translator.state() != TranslationService.State.INSTALLED) {
+            emitMtResult(id, false, "");
+            return;
+        }
+        // 32 位电视不碰 ONNX：加载就是 native 崩溃，直接让页面走在线翻译
+        if (TranslationService.is32BitProcess()) {
+            android.util.Log.w("StarScoutMT", "32-bit process, skip onnx");
             emitMtResult(id, false, "");
             return;
         }
