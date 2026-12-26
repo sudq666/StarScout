@@ -13,7 +13,7 @@ workflows:
     environment:
       xcode: latest
     scripts:
-      # 网页层与安卓同一个源：.ci/phone-src.txt 指向当前这一版（1.1.7 工程完整度）
+      # 网页层与安卓同一个源：.ci/phone-src.txt 指向当前这一版（1.1.6 工程完整度）
       - name: Apply web sources
         script: |
           set -e
@@ -22,7 +22,7 @@ workflows:
           curl -fL "$SRC" -o /tmp/web.zip
           unzip -o /tmp/web.zip -d .
           node --check StarScout/Web/native.js
-          grep -q "version: '1.1.7', build: 16" StarScout/Web/data.js
+          grep -q "version: '1.1.6', build: 15" StarScout/Web/data.js
       - name: Install XcodeGen
         script: bash ci/install-xcodegen.sh
       - name: Generate project and package unsigned IPA

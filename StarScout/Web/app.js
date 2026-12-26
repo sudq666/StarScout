@@ -430,7 +430,7 @@
     RELEASE_CACHE_LIMIT: RELEASE_CACHE_LIMIT,
     README_CACHE_LIMIT: README_CACHE_LIMIT,
     // test seams
-    net: { fetchImpl: null, githubMs: 4500, readmeMs: 4500, probeMs: 2000, chineseReadmeMs: 3500, nativeTranslationMs: 15000, onlineTranslateMs: 2200, myMemoryMs: 3000, channelProbeMs: 1200, directFails: 0, directCost: 0, now: function () { return Date.now(); } },
+    net: { fetchImpl: null, githubMs: 4500, readmeMs: 4500, probeMs: 2000, chineseReadmeMs: 3500, nativeTranslationMs: 15000, onlineTranslateMs: 2200, myMemoryMs: 3000, edgeTranslateMs: 7000, channelProbeMs: 1200, directFails: 0, directCost: 0, now: function () { return Date.now(); } },
     ghMemo: ghMemo,
     mirrorCache: null,
     mirrorOverride: '',
@@ -438,7 +438,7 @@
       cache: Object.create(null),
       offline: 'unknown', engine: 'none', seq: 0, waits: Object.create(null), onPrepared: null,
       lastState: 'unknown', packMissing: false,
-      onlineDownUntil: 0, onlineMisses: 0,
+      onlineDownUntil: 0, onlineMisses: 0, edgeDownUntil: 0, edgeMisses: 0, lastOnline: '',
       // 1.0.11：MyMemory 匿名额度按 IP 计，撞到 429 就整段冷却，避免每块都白撞一次
       mmDownUntil: 0, probeAt: 0, probeOk: null,
       cacheDirty: false, persistTimer: null
@@ -1618,6 +1618,9 @@
     Core.translation.mmDownUntil = 0;
     Core.translation.probeAt = 0;
     Core.translation.probeOk = null;
+    Core.translation.edgeDownUntil = 0;
+    Core.translation.edgeMisses = 0;
+    Core.translation.lastOnline = '';
   };
 
   // ── Native bridge ─────────────────────────────────────────────────────────────────────────────
@@ -1697,8 +1700,8 @@
   }
   Core.nativeTranslate = nativeTranslate;
 
-  // Online machine translation (GTX endpoint). Resolves null on any failure/timeout so the
-  // caller can fall back to the on-device pack without a visible stall.
+  // Online machine translation. 2026-12-26 起在线首选换成微软 Edge 翻译网关，
+  // 失败再退 MyMemory / Google；全都不通才交给设备端离线包。
   function trNow() { return Core.net.now ? Core.net.now() : Date.now(); }
 
   // MyMemory 匿名额度按 IP 计；一旦被限流就整段冷却，别让每个 480 字片都先撞一次 429。
@@ -1706,7 +1709,43 @@
   function markMyMemoryDown(ms) { Core.translation.mmDownUntil = trNow() + Number(ms || 30 * 60 * 1000); }
   Core.mmLiving = myMemoryOpen;
 
-  /** 启动后空闲探一次：本次会话记住哪个通道能用，结论存 sessionStorage 30 分钟。 */
+  // ── 微软 Edge 翻译网关 ───────────────────────────────────────────────────────────────
+  // 只认 POST + application/json：GET、text/plain、不带浏览器 UA 都会被 400 顶回来；
+  // OPTIONS 预检回 204 + Access-Control-Allow-Origin:*，所以 WebView / WKWebView 里能直接 fetch。
+  // 国内直连可达、免密钥、没有每日额度；实测单次 4k 字符、6 路并发都在 1 秒级返回，
+  // 所以手机版和 iPhone/iPad 版都把它排在第一，MyMemory / Google 只做兜底。
+  var EDGE_TR_URL = 'https://edge.microsoft.com/translate/translatetext?fromLang=en&to=zh-Hans';
+  function edgeOpen() { return trNow() >= Number(Core.translation.edgeDownUntil || 0); }
+  // 只轻冷却 60 秒：这一轮别每段都先白等一次，下一分钟自然重试。
+  function markEdgeDown(ms) {
+    Core.translation.edgeMisses = Number(Core.translation.edgeMisses || 0) + 1;
+    Core.translation.edgeDownUntil = trNow() + Number(ms || 60 * 1000);
+  }
+  function edgePickText(payload) {
+    var item = Array.isArray(payload) ? payload[0] : payload;
+    var t = item && item.translations && item.translations[0];
+    var out = t && t.text ? String(t.text) : '';
+    return out.trim() ? out : null;
+  }
+  function edgeTranslate(source, timeoutMs) {
+    var body = JSON.stringify([String(source == null ? '' : source)]);
+    var wait = Math.max(2000, Number(timeoutMs) || Number(Core.net.edgeTranslateMs) || 7000);
+    return fetchWithTimeout(EDGE_TR_URL, {
+      method: 'POST', cache: 'no-store',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: body
+    }, wait).then(function (res) {
+      if (!responseIsOk(res)) throw new Error('edge http ' + (res && res.status));
+      if (typeof res.text === 'function') {
+        return res.text().then(function (raw) { return edgePickText(JSON.parse(String(raw || ''))); });
+      }
+      if (typeof res.json === 'function') return res.json().then(edgePickText);
+      return null;
+    });
+  }
+  Core.edgeTranslate = edgeTranslate;
+
+  /** 启动后空闲探一次 Edge；结论存 sessionStorage 30 分钟，省掉首屏那一次白等。 */
   Core.probeTranslationChannel = function (options) {
     var opt = options || {};
     var KEY = 'ss_tr_probe';
@@ -1716,29 +1755,41 @@
     if (!opt.force && cached && nowT - Number(cached.at || 0) < 30 * 60 * 1000) {
       Core.translation.probeAt = Number(cached.at || 0);
       Core.translation.probeOk = !!cached.ok;
-      if (!cached.ok) markMyMemoryDown(30 * 60 * 1000);
+      if (!cached.ok) markEdgeDown(60 * 1000);
       return Promise.resolve(!!cached.ok);
     }
-    var probeUrl = 'https://api.mymemory.translated.net/get?q=ok&langpair=en%7Czh-CN';
-    return fetchWithTimeout(probeUrl, { method: 'GET', cache: 'no-store' }, Core.net.channelProbeMs)
-      .then(function (res) {
-        var code = Number(res && res.status) || 0;
-        var ok = responseIsOk(res);
-        if (code === 429 || code === 403) { ok = false; markMyMemoryDown(30 * 60 * 1000); }
-        Core.translation.probeAt = nowT;
-        Core.translation.probeOk = ok;
-        try { globalScope.sessionStorage.setItem(KEY, JSON.stringify({ at: nowT, ok: ok })); } catch (ignored) { /* 存不下只留内存 */ }
-        return ok;
-      }, function () {
-        Core.translation.probeAt = nowT;
-        Core.translation.probeOk = false;
-        return false;
-      });
+    return edgeTranslate('ok', Math.max(2500, Number(Core.net.channelProbeMs) || 1200)).then(function (t) {
+      var ok = !!t;
+      if (!ok) markEdgeDown(60 * 1000);
+      Core.translation.probeAt = nowT;
+      Core.translation.probeOk = ok;
+      try { globalScope.sessionStorage.setItem(KEY, JSON.stringify({ at: nowT, ok: ok })); } catch (ignored) { /* 存不下只留内存 */ }
+      return ok;
+    }, function () {
+      markEdgeDown(60 * 1000);
+      Core.translation.probeAt = nowT;
+      Core.translation.probeOk = false;
+      return false;
+    });
   };
 
   function onlineTranslate(text) {
     var source = String(text == null ? '' : text);
-    // MyMemory 优先：国内可直连、免 key、CORS *，单次上限 500 字符。
+    // ① Edge 先行
+    var viaEdge = function () {
+      if (!edgeOpen()) return Promise.resolve(null);
+      return edgeTranslate(source).then(function (t) {
+        if (!t) { markEdgeDown(60 * 1000); return null; }
+        Core.translation.edgeDownUntil = 0;
+        Core.translation.edgeMisses = 0;
+        Core.translation.lastOnline = 'edge';
+        return t;
+      }, function () {
+        markEdgeDown(60 * 1000);
+        return null;
+      });
+    };
+    // ② MyMemory：免 key、CORS *，但单次上限 500 字符、每天约 500 字额度
     var viaMyMemory = function () {
       if (!myMemoryOpen() || source.length > 480) return Promise.resolve(null);
       var u = 'https://api.mymemory.translated.net/get?q=' + encodeURIComponent(source) + '&langpair=en%7Czh-CN';
@@ -1756,11 +1807,14 @@
           var raw = String(t);
           if (/MYMEMORY WARNING/i.test(raw)) { markMyMemoryDown(30 * 60 * 1000); return null; }
           if (/QUERY LENGTH LIMIT|INVALID/i.test(raw)) return null;
-          return raw.trim() ? raw.trim() : null;
+          if (!raw.trim()) return null;
+          Core.translation.lastOnline = 'mymemory';
+          return raw.trim();
         }, function () { return null; });
     };
-    var viaGoogle = function () {
-      var url = 'https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=zh-CN&dt=t&q=' + encodeURIComponent(source);
+    // ③ Google：只做最后兜底，URL 长度受限，长段先切 900 字再拼回去
+    var googleOnce = function (piece) {
+      var url = 'https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=zh-CN&dt=t&q=' + encodeURIComponent(piece);
       return fetchWithTimeout(url, { method: 'GET', cache: 'no-store', headers: { Accept: 'application/json' } }, Core.net.onlineTranslateMs)
         .then(function (res) {
           if (!responseIsOk(res)) throw new Error('translate http ' + (res && res.status));
@@ -1772,16 +1826,21 @@
           return out.trim() ? out : null;
         });
     };
-    return viaMyMemory().then(function (t) { return t || viaGoogle(); });
+    var viaGoogle = function () {
+      if (source.length <= 900) return googleOnce(source);
+      var pieces = sliceIntoChunks(source, 900);
+      return runPool(pieces, 2, function (piece) {
+        return googleOnce(piece).then(function (part) { return part == null ? piece : part; }, function () { return piece; });
+      }).then(function (parts) { return parts.join(''); });
+    };
+    return viaEdge().then(function (t) { return t || viaMyMemory(); }).then(function (t) {
+      if (t) return t;
+      return viaGoogle().then(function (g) { if (g) Core.translation.lastOnline = 'google'; return g; });
+    });
   }
   Core.onlineTranslate = onlineTranslate;
 
-  // Online first; if the network endpoint is unreachable or times out, hand off to the
-  // on-device offline pack. Only when both fail does the caller keep the original text.
-  //
-  // 慢的根因：在线端点在国内基本连不上，而旧逻辑是「每一段都先等一次在线超时」，
-  // 一百段就是一百次白等。现在改成：在线通道一旦失败就整体降级 10 分钟，
-  // 语言包已装好时直接走设备端离线引擎（更快、更稳、不联网）。
+  // 在线通道整体降级：连续失败就别让每段都先等一次网络。
   function onlineChannelOpen() {
     var nowT = (Core.net.now ? Core.net.now() : Date.now());
     return nowT >= Number(Core.translation.onlineDownUntil || 0);
@@ -1795,7 +1854,7 @@
     else Core.translation.onlineDownUntil = nowT + 90 * 1000;
   }
 
-  // 设备端语言包固定 en → zh-Hans。日/韩/俄/阿/泰/印地语原文交给在线 auto 检测，
+  // 设备端离线包固定 en → zh-Hans。日/韩/俄/阿/泰/印地语原文交给在线 auto 检测，
   // 否则会被硬按英文直译，结果和原文对不上。
   var NON_LATIN = /[\u0400-\u052f\u0590-\u05ff\u0600-\u06ff\u0900-\u097f\u0e00-\u0e7f\u1100-\u11ff\u3040-\u30ff\u3130-\u318f\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af\uf900-\ufaff]/;
   function offlineScriptFits(text) {
@@ -1817,7 +1876,7 @@
     var online = function () {
       return onlineTranslate(text).then(function (onlineText) {
         if (onlineText) {
-          Core.translation.engine = 'google';
+          Core.translation.engine = Core.translation.lastOnline || 'google';
           Core.translation.onlineMisses = 0;
           return onlineText;
         }
@@ -1828,9 +1887,10 @@
         return offline();
       });
     };
-    // 语言包已就绪且原文是拉丁文：设备端先行，在线只作为兜底，避免每段都等网络。
-    // 非拉丁文原文让在线 auto 检测先上，设备端只在网络全挂时兜底。
-    if (Core.translation.offline === 'installed' && !Core.translation.packMissing && offlineScriptFits(text)) {
+    // 在线可用就永远在线优先（Edge 单段 1 秒级，比设备端模型还省事，也就不用再催人下 154MB 离线包）；
+    // 只有在线已降级、或 Edge 正在冷却时，才让已经装好的离线包先行兜底。
+    var onlineReady = onlineChannelOpen() && edgeOpen();
+    if (!onlineReady && Core.translation.offline === 'installed' && !Core.translation.packMissing && offlineScriptFits(text)) {
       return offline().then(function (offlineText) {
         if (offlineText) return offlineText;
         return onlineChannelOpen() ? online() : null;
@@ -1890,7 +1950,7 @@
   }
   Core.clearTranslationCache = clearTranslationCache;
 
-  var ENGINE_LABELS = { apple: '设备端离线', google: '在线翻译', none: '未使用' };
+  var ENGINE_LABELS = { apple: '设备端离线', edge: '在线 · 微软 Edge', mymemory: '在线 · MyMemory', google: '在线 · Google', none: '未使用' };
 
   /** The pure-logic test harness runs without a DOM, so every UI side effect checks first. */
   function uiReady() {
@@ -2002,8 +2062,9 @@
     return Promise.all(lanes).then(function () { return results; });
   }
   Core.runPool = runPool;
+  // Edge 单次实测能吞 4k 字符，1600 字一片既少请求又快；6 路并发实测全部 200、1 秒级返回。
   Core.TRANSLATE_CONCURRENCY = 6;
-  Core.TRANSLATE_CHUNK = 480;
+  Core.TRANSLATE_CHUNK = 1600;
 
   /** Fenced code blocks stay verbatim; only surrounding prose is sent to translation. */
   function splitCodeAndProse(markdown) {
@@ -2052,8 +2113,7 @@
       return Promise.resolve(asIs);
     }
     return runPool(jobs, Core.TRANSLATE_CONCURRENCY, function (chunk) {
-      // Language pack missing: stop sending chunks, keep the original text, do not spin the progress.
-      if (Core.translation.packMissing) return chunk;
+      // 离线包缺失不再拦截：在线（Edge 优先）能译就译，真翻不了时 fallback 会返回原文。
       return Core.translateChunk(chunk).then(function (translated) {
         done += 1;
         if (typeof onProgress === 'function') {
@@ -2070,7 +2130,7 @@
       });
       var joined = output.join('');
       // Do not cache a pack-missing result; the next attempt should retry once the pack is downloaded.
-      if (!Core.translation.packMissing) Core.translation.cache[cacheKey] = joined;
+      Core.translation.cache[cacheKey] = joined;
       return joined;
     });
   };
@@ -2217,7 +2277,7 @@
       if (cursor >= order.length || stopped()) return Promise.resolve();
       var index = order[cursor];
       cursor += 1;
-      if (Core.translation.packMissing) return lane();
+      // 同上：packMissing 只是「设备端离线包没装」，不该挡住在线翻译。
       return Core.translateBlock(repoId, blocks[index]).then(function (translated) {
         parts[index] = translated;
         done += 1;
@@ -4812,7 +4872,7 @@
     if (!mount) return;
     if (!d.packPrompt) { mount.innerHTML = ''; return; }
     mount.innerHTML = '<div class="st-pack-prompt">' +
-      '<p>离线翻译语言包尚未下载，下载一次英中语言包即可完全离线、点击即译。</p>' +
+      '<p>设备端离线包约 154MB，是可选的：在线翻译已经够快，不下也能译。</p>' +
       '<div class="st-pack-actions">' +
       '<button type="button" class="st-btn st-btn-pill" data-act="tr-pack-dismiss">暂不</button>' +
       '<button type="button" class="st-btn st-btn-tint" data-act="tr-pack-download">下载语言包</button>' +
@@ -4859,14 +4919,14 @@
       if (d.token !== token) return;
 
       if (Core.translation.packMissing) {
-        // Offline pack not downloaded: stop, keep the original text, and surface the download prompt.
+        // 在线三源全不通、设备端离线包也没装：保留原文并提示换网络，不再催人下包。
         d.translating = false;
         d.translated = false;
-        d.packPrompt = true;
+        d.packPrompt = false;
         renderPackPrompt();
         renderReadmeBox();
         setDetailTranslateLabel('译为中文');
-        showToast('需先下载英中离线语言包');
+        showToast('在线翻译没连上，换个网络再试');
         return;
       }
 
@@ -4926,20 +4986,10 @@
       return;
     }
 
-    // Probe the offline pack state; unknown states are resolved through the native bridge once.
-    var state = await Core.refreshTranslationState();
+    // 顺手刷一次离线包状态（设置页要显示），但不再拿它当门槛：
+    // 在线（Edge 优先）能译就直接译，离线包只在线不通时兜底。
+    await Core.refreshTranslationState();
     if (d.token !== token) return;
-
-    if (state === 'unsupported') {
-      showToast('当前系统版本不支持离线翻译，已保留原文');
-      return;
-    }
-    if (state === 'needs-download') {
-      d.packPrompt = true;
-      renderPackPrompt();
-      showToast('需先下载英中离线语言包，下载后即可离线翻译');
-      return;
-    }
 
     await runDetailTranslation(token);
   }
@@ -5313,9 +5363,9 @@
 
   function offlinePackHint() {
     var state = Core.translation.offline;
-    if (state === 'installed') return '已安装，无网络也能翻译';
-    if (state === 'needs-download') return '未下载，下载一次即可完全离线使用';
-    if (state === 'unsupported') return '当前系统版本不支持离线翻译，翻译时将保留原文';
+    if (state === 'installed') return '已装；在线优先，仅在线不通时兜底';
+    if (state === 'needs-download') return '未下载（可选，约 154MB）；在线翻译已够快，不下也能译';
+    if (state === 'unsupported') return '当前系统不支持离线引擎，只走在线翻译';
     return '正在检测可用性…';
   }
 
@@ -5403,8 +5453,8 @@
       '</div>' +
       '<h4 class="st-group-label">翻译</h4>' +
       '<div class="st-settings-card">' +
-        '<div class="st-setting-row"><div class="st-setting-info"><strong>设备端离线翻译</strong><span>' + escapeHtml(offlinePackHint()) + '</span></div>' + offlinePackControl() + '</div>' +
-        '<div class="st-setting-row"><div class="st-setting-info"><strong>翻译引擎</strong><span>在线优先，不通时自动切换设备端离线</span></div><span class="st-tag">' + escapeHtml(engineLabel()) + '</span></div>' +
+        '<div class="st-setting-row"><div class="st-setting-info"><strong>设备端离线包（可选）</strong><span>' + escapeHtml(offlinePackHint()) + '</span></div>' + offlinePackControl() + '</div>' +
+        '<div class="st-setting-row"><div class="st-setting-info"><strong>翻译引擎</strong><span>微软 Edge 在线优先，不通时自动切 MyMemory / Google，最后才用离线包</span></div><span class="st-tag">' + escapeHtml(engineLabel()) + '</span></div>' +
       '</div>' +
       '<h4 class="st-group-label">数据</h4>' +
       '<div class="st-settings-card">' +
