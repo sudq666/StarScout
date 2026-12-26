@@ -845,8 +845,19 @@
     };
   }
 
+  // 只认手机线：releases/latest 是全仓库最新，TV 版一发布就会把指针抢到 tv-vX，
+  // 手机端于是误报一条更新。这里改成拉列表、跳过 tv- 前缀，取第一条手机线正式版。
   Core.apiLatestRelease = function () {
-    return Core.requestGitHub('https://api.github.com/repos/' + UPDATE_REPO + '/releases/latest');
+    return Core.requestGitHub('https://api.github.com/repos/' + UPDATE_REPO + '/releases?per_page=30').then(function (list) {
+      var rows = list && typeof list.length === 'number' ? list : [];
+      for (var i = 0; i < rows.length; i++) {
+        var r = rows[i];
+        if (!r || r.draft || r.prerelease) continue;
+        if (/^tv-/i.test(String(r.tag_name || ''))) continue;
+        return r;
+      }
+      return null;
+    });
   };
 
   Core.checkForUpdate = function (opts) {
@@ -4855,7 +4866,7 @@
       onBlock: function (index, text, done, total, partial) {
         if (d.token !== token) return;
         d.readmeZh = partial;
-        if (d.translating) setDetailTranslateLabel('翻译中… ' + done + '/' + total);
+        if (d.translating) setDetailTranslateLabel(d.translated ? '显示原文' : '翻译中…');
         scheduleReadmeRender(token);
       }
     }).then(function (translated) {
@@ -4908,8 +4919,8 @@
           if (d.token !== token) return;
           // 第一块回来就切到中文，后面的段落边翻边补。
           d.readmeZh = partial;
-          if (!d.translated) { d.translated = true; d.zhFromRepo = false; setDetailTranslateLabel('显示原文'); }
-          setDetailTranslateLabel('翻译中… ' + done + '/' + total);
+          if (!d.translated) { d.translated = true; d.zhFromRepo = false; }
+          setDetailTranslateLabel(d.translated ? '显示原文' : '翻译中…');
           scheduleReadmeRender(token);
         }
       }).then(function (out) { return out || markdown; });
