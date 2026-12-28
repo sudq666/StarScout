@@ -796,7 +796,7 @@
       var repo = '';
       for (var k in state.pkgMap) { if (state.pkgMap[k] === a.pkg) { repo = k; break; } }
       return '' +
-        '<div class="row" data-f data-fkey="inst:' + esc(a.pkg) + '">' +
+        '<div class="row">' +
         '<span class="ico"><span class="letter" style="display:flex;align-items:center;justify-content:center;width:100%;height:100%">' + esc(letterOf(a.label || a.pkg)) + '</span></span>' +
         '<span class="grow"><span class="t">' + esc(a.label || a.pkg) + '</span>' +
         '<span class="d">' + esc(a.pkg) + ' · v' + esc(a.vn || a.vcode || '') + (repo ? ' · ' + esc(repo) : '') + '</span></span>' +

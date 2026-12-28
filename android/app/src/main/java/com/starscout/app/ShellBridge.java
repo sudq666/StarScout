@@ -11,6 +11,7 @@ import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageInstaller;
 import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
 import android.net.Uri;
 import android.os.Build;
 import android.text.TextUtils;
@@ -742,15 +743,40 @@ public class ShellBridge {
 
     private String launchApp(String pkg) {
         if (pkg == null || pkg.isEmpty()) return error("包名为空");
+        PackageManager pm = host.getPackageManager();
         try {
-            Intent i = host.getPackageManager().getLaunchIntentForPackage(pkg);
-            if (i == null) return error("该应用没有可启动的入口");
-            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            pm.getPackageInfo(pkg, 0);
+        } catch (PackageManager.NameNotFoundException e) {
+            return error("应用已不存在，回到列表后会自动刷新");
+        }
+        Intent i = pm.getLaunchIntentForPackage(pkg);
+        if (i == null) i = pickLauncherIntent(pm, pkg, Intent.CATEGORY_LAUNCHER);
+        if (i == null) i = pickLauncherIntent(pm, pkg, Intent.CATEGORY_LEANBACK_LAUNCHER);
+        if (i == null) return error("该应用没有可启动的入口");
+        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        try {
             host.startActivity(i);
             return ok();
         } catch (Throwable t) {
             return error("启动失败：" + shortMessage(t));
         }
+    }
+
+    /** getLaunchIntentForPackage 拿不到入口时，按标准/大屏启动类别遍历匹配包名兜底。 */
+    private Intent pickLauncherIntent(PackageManager pm, String pkg, String category) {
+        Intent probe = new Intent(Intent.ACTION_MAIN);
+        probe.addCategory(category);
+        List<ResolveInfo> list = pm.queryIntentActivities(probe, 0);
+        if (list == null) return null;
+        for (ResolveInfo ri : list) {
+            if (ri.activityInfo != null && pkg.equals(ri.activityInfo.packageName)) {
+                Intent i = new Intent(Intent.ACTION_MAIN);
+                i.addCategory(category);
+                i.setClassName(pkg, ri.activityInfo.name);
+                return i;
+            }
+        }
+        return null;
     }
 
     private String openUrl(String url) {
