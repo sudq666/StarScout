@@ -1668,7 +1668,7 @@
       state.trView = 'zh'; state.trErr = ''; state.trErrFor = '';
       // 记下进来之前停在哪张卡片、列表滚到哪：返回时原样还原，别弹回左上角
       var c0 = $('#content');
-      var curEl = $('.focused');
+      var curEl = $('[data-f].focused');
       var curKey = (curEl && curEl.dataset) ? (curEl.dataset.fkey || '') : '';
       if (!curKey || curKey.indexOf('d:') === 0) curKey = full;   // 鼠标/触屏直接点进来的，就按这个条目还原
       state.retSnap = {
@@ -2292,7 +2292,7 @@
     var key = state.focusKey;
     var target = key ? $('[data-fkey="' + key.replace(/"/g, '\\"') + '"]') : null;
     if (target && isVisible(target)) { focusEl(target); return; }
-    if (force || !$('.focused')) {
+    if (force || !$('[data-f].focused')) {
       var pool = focusPool();
       var first = pool.filter(function (el) { return domainKey(el) === 'body'; })[0] || pool[0];
       if (first) focusEl(first);
@@ -2387,7 +2387,7 @@
     state.moved = true;
     var pool = focusPool();
     if (!pool.length) return;
-    var cur = $('.focused');
+    var cur = $('[data-f].focused');
     if (!cur || pool.indexOf(cur) < 0) { focusEl(pool[0]); return; }
     if (cur.classList && cur.classList.contains('key')) { if (keyboardMove(cur, dir)) return; }
     // 输入框里：左右键移动文字光标，方便改中间的字（不是挪焦点）
@@ -2761,7 +2761,7 @@
     if (k === 'ArrowUp' || code === 38) { e.preventDefault(); move('up'); return; }
     if (k === 'ArrowDown' || code === 40) { e.preventDefault(); move('down'); return; }
     if (k === 'Enter' || k === ' ' || code === 13 || code === 23 || code === 66) {
-      var cur = $('.focused');
+      var cur = $('[data-f].focused');
       if (cur) { e.preventDefault(); cur.click(); }
       return;
     }
@@ -2793,7 +2793,7 @@
     if (state.view !== HOME_VIEW) { setView(HOME_VIEW); return true; }
     // 已经在首页：先归位到左上角，再按才提示退出
     var cont = $('#content');
-    var cur = $('.focused');
+    var cur = $('[data-f].focused');
     var onRail = !!(cur && cur.closest && cur.closest('#rail'));
     if ((!cont || cont.scrollTop <= 2) && onRail) {
       var now = Date.now();
