@@ -199,9 +199,9 @@ html[data-theme="light"] body{
 .row .grow{flex:1;min-width:0}
 .row .t{display:block;font-size:15px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .row .d{display:block;font-size:12.5px;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.row .tail{display:flex;gap:8px;align-items:center;font-size:12.5px;color:var(--dim);flex:0 0 auto;flex-shrink:0}
+.row .tail{display:flex;gap:8px;align-items:center;font-size:12.5px;color:var(--dim)}
 /* 已安装应用这类整行列表：焦点 = 整条铺主题色 + 行内按钮反色，默认态保持低亮 */
-.row .tail .btn{padding:7px 16px;font-size:13px;background:transparent;border-color:var(--line-strong);color:var(--fg);flex:0 0 auto;flex-shrink:0;white-space:nowrap}
+.row .tail .btn{padding:7px 16px;font-size:13px;background:transparent;border-color:var(--line-strong);color:var(--fg)}
 .row.focused{
   border-color:transparent;
   background:linear-gradient(96deg,var(--accent),var(--accent2));
