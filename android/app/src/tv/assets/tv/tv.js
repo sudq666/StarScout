@@ -796,7 +796,7 @@
       var repo = '';
       for (var k in state.pkgMap) { if (state.pkgMap[k] === a.pkg) { repo = k; break; } }
       return '' +
-        '<div class="row">' +
+        '<div class="row" data-f data-fkey="inst:' + esc(a.pkg) + '">' +
         '<span class="ico"><span class="letter" style="display:flex;align-items:center;justify-content:center;width:100%;height:100%">' + esc(letterOf(a.label || a.pkg)) + '</span></span>' +
         '<span class="grow"><span class="t">' + esc(a.label || a.pkg) + '</span>' +
         '<span class="d">' + esc(a.pkg) + ' · v' + esc(a.vn || a.vcode || '') + (repo ? ' · ' + esc(repo) : '') + '</span></span>' +
@@ -1215,44 +1215,94 @@
     if (!state.byFull[it.full]) state.byFull[it.full] = it;
     return it;
   }
+  // ── 查询词解析：识别 owner/repo 直查、判断是否像用户名（作者名兜底用）──
+  function repoRef(q) {
+    var m = /^([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)$/.exec(q);
+    return m ? m[1] + '/' + m[2] : '';
+  }
+  function hasQualifier(q) {
+    return /(^|\s)(in|user|org|repo|topic|topics|language|lang|stars|size|license|created|pushed)\s*:/.test(q);
+  }
+  function looksLogin(q) {
+    return /^[A-Za-z0-9_.-]{2,}$/.test(q) && !hasQualifier(q);
+  }
+  // 串行镜像兜底打一条仓库搜索表达式，resolve 原始 items 数组
+  function ghSearchExpr(expr) {
+    var direct = SEARCH_API + encodeURIComponent(expr) + '&sort=stars&order=desc&per_page=30';
+    var urls = ghToken() ? [direct] : [direct].concat(MIRRORS.map(function (m) { return m + direct; }));
+    var i = 0;
+    return new Promise(function (resolve, reject) {
+      (function next() {
+        if (i >= urls.length) { reject(new Error('接口都不通')); return; }
+        var u = urls[i++];
+        ghRequest(u, 9000).then(function (data) {
+          resolve((data && Array.isArray(data.items)) ? data.items : []);
+        }).catch(function () { next(); });
+      })();
+    });
+  }
+  // 直查单个仓库（owner/repo 直达）；full 里的 / 不能编码，路径原样保留
+  function ghRepo(full) {
+    var api = 'https://api.github.com/repos/' + full;
+    var urls = ghToken() ? [api] : [api].concat(MIRRORS.map(function (m) { return m + api; }));
+    var i = 0;
+    return new Promise(function (resolve, reject) {
+      (function next() {
+        if (i >= urls.length) { reject(new Error('仓库没取到')); return; }
+        var u = urls[i++];
+        ghRequest(u, 9000).then(resolve).catch(function () { next(); });
+      })();
+    });
+  }
+  function classifyErr(e) {
+    var msg = (e && e.message) || '不通';
+    return /40[13]|rate|limit/i.test(msg)
+      ? (ghToken() ? 'GitHub 暂时拒绝了这个请求（稍等再试）' : 'GitHub 限流了：未登录每分钟只有 10 次，可在设置里登录 GitHub 账号')
+      : ('网络不通（' + msg + '）');
+  }
   function onlineSearch(q) {
     q = (q || '').trim();
     if (!q) return;
     var had = state.oq && state.oq.q === q ? state.oq : null;
-    state.oq = { q: q, busy: true, done: false, err: (had ? '' : ''), list: had ? had.list : [] };
-    var tail = '&sort=stars&order=desc&per_page=30';
-    var enc = encodeURIComponent(q + ' in:name,description,topics');
-    var direct = SEARCH_API + enc + tail;
-    // 登录后只打直连（带令牌），镜像不透传 Authorization
-    var urls = ghToken() ? [direct] : [direct].concat(MIRRORS.map(function (m) { return m + direct; }));
-    var i = 0;
-    (function next() {
+    state.oq = { q: q, busy: true, done: false, err: '', list: had ? had.list : [] };
+    var seen = {}, merged = [];
+    function pushRows(rows) {
+      (rows || []).map(onlineItem).filter(Boolean).forEach(function (it) {
+        if (seen[it.full]) return;
+        seen[it.full] = 1; merged.push(it);
+      });
+    }
+    function finish(err) {
       var oq = state.oq;
       if (!oq || oq.q !== q) return;
-      if (i >= urls.length) {
-        oq.busy = false; oq.done = true;
-        if (!oq.err) oq.err = '接口都不通';
-        if (state.view === 'search') render();
-        return;
-      }
-      var u = urls[i++];
-      ghRequest(u, 9000).then(function (data) {
-        var cur = state.oq;
-        if (!cur || cur.q !== q) return;
-        var rows = (data && Array.isArray(data.items)) ? data.items : [];
-        cur.list = rows.map(onlineItem).filter(Boolean);
-        cur.busy = false; cur.done = true; cur.err = '';
-        if (state.view === 'search') render();
-      }).catch(function (e) {
-        var cur = state.oq;
-        if (!cur || cur.q !== q) return;
-        var msg = (e && e.message) || '不通';
-        cur.err = /40[13]|rate|limit/i.test(msg)
-          ? (ghToken() ? 'GitHub 暂时拒绝了这个请求（稍等再试）' : 'GitHub 限流了：未登录每分钟只有 10 次，可在设置里登录 GitHub 账号')
-          : ('网络不通（' + msg + '）');
-        next();
-      });
-    })();
+      oq.list = merged; oq.busy = false; oq.done = true; oq.err = err || '';
+      if (state.view === 'search') render();
+    }
+    // 关键词搜索：项目名/描述/话题；结果不足且词像用户名时，再按作者 user: 兜底
+    function keywordSearch() {
+      ghSearchExpr(q + ' in:name,description,topics').then(function (rows) {
+        pushRows(rows);
+        if (merged.length < 3 && looksLogin(q)) {
+          return ghSearchExpr('user:' + q).then(function (rows2) {
+            pushRows(rows2); finish('');
+          }, function () { finish(''); });
+        }
+        finish('');
+      }).catch(function (e) { finish(classifyErr(e)); });
+    }
+    var ref = repoRef(q);
+    if (ref && !hasQualifier(q)) {
+      // C：owner/repo 直查，命中直接进详情；查不到（404/改名/删除）回退关键词搜索
+      ghRepo(ref).then(function (r) {
+        var it = onlineItem(r);
+        if (!it) throw new Error('仓库不存在');
+        pushRows([r]);
+        finish('');
+        if (state.oq && state.oq.q === q) openDetail(it.full);
+      }).catch(function () { keywordSearch(); });
+      return;
+    }
+    keywordSearch();
   }
 
   function resultsHtml() {
@@ -1668,7 +1718,7 @@
       state.trView = 'zh'; state.trErr = ''; state.trErrFor = '';
       // 记下进来之前停在哪张卡片、列表滚到哪：返回时原样还原，别弹回左上角
       var c0 = $('#content');
-      var curEl = $('[data-f].focused');
+      var curEl = $('.focused');
       var curKey = (curEl && curEl.dataset) ? (curEl.dataset.fkey || '') : '';
       if (!curKey || curKey.indexOf('d:') === 0) curKey = full;   // 鼠标/触屏直接点进来的，就按这个条目还原
       state.retSnap = {
@@ -2292,7 +2342,7 @@
     var key = state.focusKey;
     var target = key ? $('[data-fkey="' + key.replace(/"/g, '\\"') + '"]') : null;
     if (target && isVisible(target)) { focusEl(target); return; }
-    if (force || !$('[data-f].focused')) {
+    if (force || !$('.focused')) {
       var pool = focusPool();
       var first = pool.filter(function (el) { return domainKey(el) === 'body'; })[0] || pool[0];
       if (first) focusEl(first);
@@ -2387,7 +2437,7 @@
     state.moved = true;
     var pool = focusPool();
     if (!pool.length) return;
-    var cur = $('[data-f].focused');
+    var cur = $('.focused');
     if (!cur || pool.indexOf(cur) < 0) { focusEl(pool[0]); return; }
     if (cur.classList && cur.classList.contains('key')) { if (keyboardMove(cur, dir)) return; }
     // 输入框里：左右键移动文字光标，方便改中间的字（不是挪焦点）
@@ -2761,7 +2811,7 @@
     if (k === 'ArrowUp' || code === 38) { e.preventDefault(); move('up'); return; }
     if (k === 'ArrowDown' || code === 40) { e.preventDefault(); move('down'); return; }
     if (k === 'Enter' || k === ' ' || code === 13 || code === 23 || code === 66) {
-      var cur = $('[data-f].focused');
+      var cur = $('.focused');
       if (cur) { e.preventDefault(); cur.click(); }
       return;
     }
@@ -2793,7 +2843,7 @@
     if (state.view !== HOME_VIEW) { setView(HOME_VIEW); return true; }
     // 已经在首页：先归位到左上角，再按才提示退出
     var cont = $('#content');
-    var cur = $('[data-f].focused');
+    var cur = $('.focused');
     var onRail = !!(cur && cur.closest && cur.closest('#rail'));
     if ((!cont || cont.scrollTop <= 2) && onRail) {
       var now = Date.now();
